@@ -12,6 +12,14 @@ exhaustive.
 
 ## [Unreleased]
 
+Planned version: **1.5.5**.
+
+### Changed
+
+- The AI chat input shows focus with a single accent-coloured frame. The Minimal and Ion skins no
+  longer draw a second frame around the text inside it. The send button is a plain icon until there
+  is text to send, and the stop button is neutral with a red square.
+
 ## [1.5.3] - 2026-10-30
 
 ### Added
