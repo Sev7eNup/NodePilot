@@ -4,8 +4,6 @@ A scheduled PowerShell task can use a group Managed Service Account without anyo
 
 This walkthrough writes a small JSON file to an SMB share and reads it back. It records the account, runtime and result locally, so a successful registration cannot be mistaken for a successful export.
 
-The account test, task registration and successful and denied SMB writes were exercised on Windows Server 2025 with Windows PowerShell 5.1.26100.1591 on 25 October 2026. The task used `RunLevel Limited`, with no interactive user session. Names and paths below are example values. PowerShell 7 and older Windows Server releases were not part of this test.
-
 ## Prepare the account and three separate permissions
 
 Start with an existing gMSA, an authorized domain-joined execution host and the ActiveDirectory module. The [gMSA setup guide](/en/blog/gmsa-service-accounts/) covers account creation and the KDS prerequisites. On the execution host, run an elevated Windows PowerShell session:
@@ -16,7 +14,7 @@ Install-ADServiceAccount -Identity 'gmsaExport'
 Test-ADServiceAccount -Identity 'gmsaExport'
 ```
 
-Continue when the test returns `True`. If it fails, first check host authorization and the prerequisites in the [gMSA setup guide](/en/blog/gmsa-service-accounts/). Microsoft documents this as a test of the account on the local computer, not of the export destination: [Test-ADServiceAccount](https://learn.microsoft.com/en-us/powershell/module/activedirectory/test-adserviceaccount?view=windowsserver2025-ps).
+Continue when the test returns `True`. If it fails, first check host authorization and the prerequisites using the [gMSA troubleshooting guide](/en/blog/gmsa-troubleshooting/). Microsoft documents this as a test of the account on the local computer, not of the export destination: [Test-ADServiceAccount](https://learn.microsoft.com/en-us/powershell/module/activedirectory/test-adserviceaccount?view=windowsserver2025-ps).
 
 | Permission | Identity receiving it | Purpose |
 |---|---|---|
@@ -121,6 +119,8 @@ $info | Select-Object LastRunTime, LastTaskResult
 ```
 
 The 45-second timeout only stops this observation; it does not cancel the task. In the resulting local JSON, check `identity`, `executable`, `success` and `error`. Match its `runId` to the file on the share, inspect that file's content and check its owner on the file server. A result of `0` is meaningful here because the probe returns it only after writing and reading back its own file.
+
+The [PowerShell try/catch tutorial](https://www.nodepilot.run/en/blog/powershell-try-catch/) shows how a script catches errors with `-ErrorAction Stop` and reports a failed process.
 
 The lab produced these contrasting results:
 

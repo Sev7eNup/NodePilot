@@ -4,8 +4,6 @@ Eine geplante PowerShell-Aufgabe kann unter einem gruppenverwalteten Dienstkonto
 
 Diese Anleitung schreibt eine kleine JSON-Datei auf eine SMB-Freigabe und liest sie zurück. Konto, Laufzeit und Ergebnis werden lokal protokolliert. So lässt sich die erfolgreiche Registrierung von einem tatsächlich erfolgreichen Export unterscheiden.
 
-Kontotest, Aufgabenregistrierung sowie erfolgreicher und verweigerter SMB-Zugriff wurden am 25. Oktober 2026 auf Windows Server 2025 mit Windows PowerShell 5.1.26100.1591 ausgeführt. Die Aufgabe lief mit `RunLevel Limited` ohne interaktive Benutzersitzung. Namen und Pfade unten sind Beispielwerte. PowerShell 7 und ältere Windows-Server-Versionen waren nicht Teil dieses Tests.
-
 ## Konto und drei getrennte Berechtigungen vorbereiten
 
 Vorausgesetzt werden ein vorhandenes gMSA, ein berechtigter Ausführungshost in der Domäne und das ActiveDirectory-Modul. Die [gMSA-Grundlagen](/blog/gmsa-service-accounts/) erklären Kontoanlage und KDS-Voraussetzungen. Auf dem Ausführungshost eine erhöhte Windows-PowerShell-Sitzung öffnen:
@@ -16,7 +14,7 @@ Install-ADServiceAccount -Identity 'gmsaExport'
 Test-ADServiceAccount -Identity 'gmsaExport'
 ```
 
-Erst bei `True` fortfahren. Bei einem Fehler zunächst die Hostfreigabe und die Voraussetzungen aus den [gMSA-Grundlagen](/blog/gmsa-service-accounts/) prüfen. Microsoft beschreibt den Test des Kontos auf dem lokalen Computer; die Exportfreigabe wird damit nicht geprüft: [Test-ADServiceAccount](https://learn.microsoft.com/en-us/powershell/module/activedirectory/test-adserviceaccount?view=windowsserver2025-ps).
+Erst bei `True` fortfahren. Bei einem Fehler zunächst die Hostfreigabe und die Voraussetzungen anhand der [gMSA-Fehlerdiagnose](/blog/gmsa-troubleshooting/) prüfen. Microsoft beschreibt den Test des Kontos auf dem lokalen Computer; die Exportfreigabe wird damit nicht geprüft: [Test-ADServiceAccount](https://learn.microsoft.com/en-us/powershell/module/activedirectory/test-adserviceaccount?view=windowsserver2025-ps).
 
 | Berechtigung | Empfänger | Zweck |
 |---|---|---|
@@ -121,6 +119,8 @@ $info | Select-Object LastRunTime, LastTaskResult
 ```
 
 Die 45-Sekunden-Grenze beendet nur diese Beobachtung; sie bricht die Aufgabe nicht ab. Im entstandenen lokalen JSON `identity`, `executable`, `success` und `error` prüfen. Die `runId` muss zur Datei auf der Freigabe passen. Dort den Inhalt und auf dem Dateiserver den Eigentümer kontrollieren. Ein Ergebnis von `0` hat hier Aussagekraft, weil die Probe es erst nach Schreiben und Zurücklesen ihrer eigenen Datei liefert.
+
+Wie ein Skript Fehler mit `-ErrorAction Stop` abfängt und als fehlgeschlagenen Prozess meldet, zeigt der [Praxisartikel zu PowerShell try/catch](https://www.nodepilot.run/blog/powershell-try-catch/).
 
 Im Labor entstanden diese gegensätzlichen Ergebnisse:
 
