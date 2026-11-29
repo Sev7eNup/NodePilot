@@ -12,7 +12,7 @@ It concerns the [Windows Server](./production) and [Desktop app](./desktop) oper
 |---|---|---|
 | A service running as LocalSystem writes `nodepilot_<hex>.ps1` to `%TEMP%`, hardens the ACL and executes the file with `-ExecutionPolicy Bypass` | both | The script file is blocked, the step runs into its timeout |
 | Process isolation starts the PowerShell host through `CreateProcessW` with an attribute list, inheritable pipes and a job object | both | Behavioural detection as a launcher pattern |
-| The installer unpacks a signature-verified artifact into `%TEMP%` and swaps the program directory | Server | A file handle prevents the move, the update aborts |
+| The installer unpacks a signature-verified artifact into `%TEMP%` and swaps the program directory | Server | A file handle prevents deleting or copying, the update aborts |
 | `postgres.exe` writes continuously into `pgdata\base` and `pgdata\pg_wal` | Desktop | Throughput loss, in extreme cases a write error |
 | Electron starts child processes with the same binary name and ships Chromium native DLLs | Desktop | A generic heuristic hit, the interface does not start |
 
@@ -33,7 +33,7 @@ One service: `NodePilot` (display name `NodePilot Orchestrator`), running as Loc
 |---|---|---|---|
 | `C:\Program Files\NodePilot` | The program directory, replaced wholesale during an update | Required | Only SYSTEM and Administrators have write access. Prefer a publisher rule over a path |
 | `C:\ProgramData\NodePilot` | Logs, archives, key material, runtime configuration | Required | Contains keys and tokens; protecting them is the ACL's job, not the scanner's |
-| `C:\Program Files\NodePilot.rollback.*`, `…NodePilot.backup.*` | Timestamped previous states (three are retained) | Recommended | Can be limited to the maintenance window |
+| `C:\Program Files\NodePilot.rollback.*`, `…NodePilot.backup.*` | Timestamped previous states (an update keeps the newest three `.backup.*`; an install removes its `.rollback.*` after success) | Recommended | Can be limited to the maintenance window |
 | `%TEMP%\nodepilot-artifact-*` (service: `C:\Windows\Temp\…`) | Staging of the signed artifact — ~2,900 files, ~2,650 of them under 64 KB. The **most expensive point of an update**: it is not the 114 MB that costs but the file count, and a real-time scan inspects every creation individually | Recommended | A restrictive DACL at creation; the contents are then verified file by file against the signed manifest. Can be limited to the maintenance window |
 
 ### Processes
@@ -43,7 +43,7 @@ One service: `NodePilot` (display name `NodePilot Orchestrator`), running as Loc
 | `C:\Program Files\NodePilot\NodePilot.Api.exe` | Required | Executes workflow PowerShell by design. Compensated by NodePilot's own roles, folder RBAC and audit log |
 | `powershell.exe` (`System32\WindowsPowerShell\v1.0`) | Required | Default host for local script steps (engine `auto`, `powershell`, isolated). Broad. Restrict it to the parent process `NodePilot.Api.exe` where possible |
 | `pwsh.exe` (`C:\Program Files\PowerShell\7`) | Required when steps use engine `pwsh` (`auto` uses it only when Windows PowerShell is missing) | As above |
-| `where.exe` | Recommended | A one-off path resolution at engine start, with no write access |
+| `where.exe` | Recommended | A path resolution per PowerShell host at engine start, with no write access |
 
 ### Behavioural rules
 
