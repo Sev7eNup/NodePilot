@@ -67,11 +67,14 @@ script engine and no new backend execution path.
   packaging/reuse layer, not a new capability.
 - **No `secret` input type.** Secrets must come via `{{globals.X}}` or credentials; free-form secret
   fields cannot be reliably redacted out of workflow JSON / export / backup / AI context.
-- `ScriptTemplate` is RCE-linted (`Invoke-Expression`, `& $var`, `$ExecutionContext.InvokeScript`)
-  on create/update/import/enable via `WorkflowScriptLinter.LintScript`; warnings are surfaced
-  (non-blocking, mirrors the workflow linter).
-- Local execution runs in the API process unless `Isolated` is set (Windows Job Object). Set a
-  timeout; consider enabling isolation for untrusted local scripts.
+- `ScriptTemplate` is RCE-linted (`Invoke-Expression`, `& $var`,
+  `$ExecutionContext.InvokeCommand.InvokeScript`) on create/update via
+  `WorkflowScriptLinter.LintScript`; warnings are returned in the save response (non-blocking,
+  mirrors the workflow linter). Import and enable do not lint.
+- Local execution runs as a separate PowerShell process (engine `auto`/`powershell` = Windows
+  PowerShell 5.1, `pwsh` = PowerShell 7); only engine `runspace` runs inside the API process.
+  `Isolated` additionally places the process in a Windows Job Object. Set a timeout; consider
+  enabling isolation for untrusted local scripts.
 - **Imported** definitions land disabled and require an Admin to review the script and enable them.
 
 ## API
@@ -88,7 +91,7 @@ script engine and no new backend execution path.
 | POST | `/api/custom-activities/{id}/enable` · `/disable` | Admin |
 | GET/POST | `/api/custom-activities/export` · `/import` | Admin/Op (import → disabled) |
 
-Audit codes: `CUSTOM_ACTIVITY_CREATED|UPDATED|DELETED|ENABLED|DISABLED|IMPORTED|ROLLED_BACK`.
+Audit codes: `CUSTOM_ACTIVITY_CREATED|UPDATED|DELETED|ENABLED|DISABLED|IMPORTED|EXPORTED|ROLLED_BACK`.
 
 ## Frontend
 
@@ -137,7 +140,8 @@ any restore write.
 
 ## AI awareness
 
-The chat assistant and workflow generator receive all enabled custom-activity definitions from
+The chat assistant and workflow generator receive the enabled custom-activity definitions (at most 40 entries / 10,000 characters,
+ordered by key; a note names how many were left out) from
 `ICustomActivityDefinitionStore`, rendered by `ActivityCatalogPromptRenderer` (name, remote flag,
 inputs and outputs). This includes definitions not yet used on the current canvas, so the
 assistant can propose new custom nodes and wire their inputs and outputs. Disabled definitions
@@ -145,7 +149,7 @@ are excluded.
 
 ## Known follow-ups (not in v1)
 
-- **`np` CLI**: no `custom-activity` command group yet; use the REST API or MCP.
+- **`np` CLI and MCP**: no `custom-activity` command group and no MCP tools yet; use the REST API.
 - **AI `list_activity_types` tool**: this read-only chat tool still lists only built-ins.
   Adding custom definitions to that tool remains a follow-up; the assistant and workflow
   generator already receive the enabled custom catalog through their system prompts.
