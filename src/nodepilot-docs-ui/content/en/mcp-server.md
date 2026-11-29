@@ -4,7 +4,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io) server that lets an 
 (Claude Desktop/Code or any MCP client) **control and edit NodePilot workflows** and **read data**.
 Like the `np` CLI it is a pure HTTP client against the existing REST API — **no new backend path**;
 every tool calls an existing endpoint or computes in-process against `NodePilot.Core`. 116 tools
-across 12 groups, plus 3 MCP resources.
+across 13 groups (one of them for the gated destructive tools), plus 3 MCP resources.
 
 ## Agent tools
 

@@ -92,9 +92,12 @@ no backend i18n store to stand up.
 
 ## Konsequenzen
 
-- The catalog gains one server-owned source of truth. The static frontend field catalog and its
-  name-only parity test are replaced by hydrating from `GET /api/alerting/system/catalog`; the parity
-  guard is rewritten to assert i18n keys cover the server catalog rather than deleted.
+- System policies gain one server-owned source of truth: the policy editor hydrates from
+  `GET /api/alerting/system/catalog`, and `SystemAlertCatalogTests` asserts that the DE/EN i18n keys
+  label every source and category. Custom rules keep the static frontend field catalog
+  (`eventFields.ts`) and its name parity test against `NotificationContext.ToFieldMap()`
+  (`AlertingCatalogFrontendSyncTests`), because their filter fields come from the execution context,
+  not from a descriptor.
 - Delivered in phases so each step is reviewable and non-destructive until the last: **(this PR)** the
   seam + descriptors + read-only `GET /api/alerting/system/catalog`, no schema change; then additive
   `NotificationRule` columns (`Kind`, `SystemSourceId`, …, nullable, existing rows backfilled

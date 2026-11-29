@@ -1,30 +1,36 @@
-# DB-Schema-Audit — offene Follow-ups
+# DB schema audit — open follow-ups
 
-> Die drei Findings unten sind als trigger-gated Posten in [`roadmap.md`](roadmap.md) geführt.
-> Diese Datei hält die Tiefe: Messquery je Provider, Schwellenwert, Fix und Wiederaufnahmebedingung.
+> The three findings below are tracked as trigger-gated items in [`roadmap.md`](roadmap.md).
+> This file holds the depth: measurement query per provider, threshold, fix and resumption condition.
 
-Ergebnis des DB-Schema-Audits vom **2026-07-14**. Die umgesetzten Findings **F1** (CompletedAt-Index),
-**F2** (committete Secrets entfernt), **F4** (Orphan-Tabellen-Cleanup-Migration) und **F6** (bounded
-Startup-Recovery) sind über **PR #153** auf `main`. Dieses Dokument hält die **nicht validierten,
-zurückgestellten** Findings fest.
+Result of the DB schema audit of **2026-07-14**. The implemented findings **F1** (CompletedAt index),
+**F2** (committed secrets removed), **F4** (orphan-table cleanup migration) and **F6** (bounded
+startup recovery) reached `main` through **PR #153**. Two of them have changed since:
 
-Die drei Findings unten sind **measure-first**: Sie wurden statisch gefunden, aber **nicht gegen eine
-Live-DB validiert** (Audit lief static-only). Erst messen, dann entscheiden — jeweils mit Messquery,
-Provider, Schwellenwert und Wiederaufnahmebedingung.
+- **F1:** `TrackTerminalNotificationCollection` (2026-10-28) dropped `IX_WorkflowExecutions_CompletedAt_Id`.
+  `IX_WorkflowExecutions_NotificationCollection (TerminalNotificationCollected, CompletedAt, Id)` replaces it.
+- **F4:** the cleanup migration is folded into `InitialBaseline`. `Baseline_DoesNotCreateRetiredTables_OnSqlite`
+  checks that the baseline does not create the retired tables.
 
-> **Voraussetzung für alle drei:** Observability aktivieren — `pg_stat_statements` (PostgreSQL) bzw.
-> Query Store (SQL Server) — und mindestens ~30 Tage repräsentativen Produktions-Traffic sammeln, bevor
-> eine Index-/Schema-Änderung abgeleitet wird. Ohne echte Statistik bleibt jede dieser Änderungen Spekulation.
+This document records the **unvalidated, deferred** findings.
+
+The three findings below are **measure-first**: they were found statically but **not validated against a
+live DB** (the audit ran static-only). Measure first, then decide — each with a measurement query,
+provider, threshold and resumption condition.
+
+> **Prerequisite for all three:** enable observability — `pg_stat_statements` (PostgreSQL) or
+> Query Store (SQL Server) — and collect at least ~30 days of representative production traffic before
+> deriving an index or schema change. Without real statistics every one of these changes stays speculation.
 
 ---
 
-## F3 — SupportEvents-Freitextsuche ist ein Full-Scan · Medium
+## F3 — SupportEvents free-text search is a full scan · Medium
 
-- **Evidenz:** `DiagnosticsController.cs:225` `LOWER(Message) LIKE '%q%'` auf ungeindextem
-  `nvarchar(8000)`; `:215` `LOWER(UserName)` (kein Index); `:207` `LOWER(WorkflowName)` (Index durch
-  `LOWER()` + führendes `%` neutralisiert). SupportEvents ist die Tabelle mit der höchsten Insert-Rate
-  (90 Tage Retention).
-- **Messquery (PostgreSQL):**
+- **Evidence:** `DiagnosticsController.cs:225` `LOWER(Message) LIKE '%q%'` on an unindexed
+  `nvarchar(8000)`; `:215` `LOWER(UserName)` (no index); `:207` `LOWER(WorkflowName)` (index neutralised by
+  `LOWER()` and the leading `%`). SupportEvents is the table with the highest insert rate
+  (90-day retention).
+- **Measurement query (PostgreSQL):**
   ```sql
   SELECT calls, mean_exec_time, max_exec_time, rows
   FROM pg_stat_statements
@@ -32,46 +38,47 @@ Provider, Schwellenwert und Wiederaufnahmebedingung.
   ORDER BY mean_exec_time DESC;
   SELECT reltuples::bigint AS approx_rows FROM pg_class WHERE relname = 'SupportEvents';
   ```
-  **SQL Server:** Query Store → gleiche Query nach `avg_duration`/`execution_count`; Zeilen via
+  **SQL Server:** Query Store → the same query by `avg_duration`/`execution_count`; rows via
   `sys.dm_db_partition_stats`.
-- **Schwellenwert (handeln, wenn):** `?q=`-Diagnose-Query p95 > ~500 ms **oder** SupportEvents > ~5 Mio.
-  Zeilen im Retention-Fenster, **und** die Suche wird real genutzt (`calls` nicht ~0).
-- **Fix (providerspezifisch):** **PostgreSQL** — `pg_trgm`-GIN auf `lower("Message")` / `lower("UserName")`
-  (bedient `LIKE '%…%'` echt). **SQL Server** — echte Full-Text-Suche (`CONTAINS`/`FREETEXT`, **braucht
-  Code-Änderung**, andere Query-Semantik); eine berechnete Lowercase-Spalte + Index hilft beim
-  **führenden** `%` **nicht**. Günstigste Zwischenlösung: verpflichtender Zeitfilter und/oder Mindestlänge
-  für `q`, damit ein nackter unbounded Scan unmöglich ist.
-- **Wiederaufnahme:** Sobald SupportEvents-Zeilenzahl/Query-Latenz die Schwelle reißt oder ein Nutzer
-  langsame Diagnose-Suche meldet.
+- **Threshold (act when):** the `?q=` diagnostics query p95 > ~500 ms **or** SupportEvents > ~5 million
+  rows in the retention window, **and** the search is actually used (`calls` not ~0).
+- **Fix (provider-specific):** **PostgreSQL** — a `pg_trgm` GIN index on `lower("Message")` / `lower("UserName")`
+  (genuinely serves `LIKE '%…%'`). **SQL Server** — real full-text search (`CONTAINS`/`FREETEXT`, **needs a
+  code change**, different query semantics); a computed lowercase column plus an index does **not** help with
+  the **leading** `%`. Cheapest interim fix: a mandatory time filter and/or a minimum length
+  for `q`, so a bare unbounded scan is impossible.
+- **Resumption:** as soon as the SupportEvents row count or query latency crosses the threshold, or a user
+  reports a slow diagnostics search.
 
-## F7 — AuditLog: 6 Indizes, teils vermutlich ungenutzt · Low (provisional)
+## F7 — AuditLog: 6 indexes, some probably unused · Low (provisional)
 
-- **Evidenz:** `NodePilotDbContext.cs:342-372` — 6 Indizes; `(IpAddress,Timestamp)` und
-  `(Username,Timestamp)` sind plausibel ungenutzt und kosten Write-Amplification (AuditLog schreibt
-  synchron pro mutierender Aktion — das ist gewollte Haltbarkeit, **kein** Defekt).
-- **Messquery (PostgreSQL):**
+- **Evidence:** `NodePilotDbContext.cs:342-372` — 6 indexes; `(IpAddress,Timestamp)` and
+  `(Username,Timestamp)` are plausibly unused and cost write amplification (AuditLog writes
+  synchronously per mutating action — that is intended durability, **not** a defect).
+- **Measurement query (PostgreSQL):**
   ```sql
   SELECT indexrelname, idx_scan, idx_tup_read
   FROM pg_stat_user_indexes
   WHERE relname = 'AuditLog'
   ORDER BY idx_scan;
   ```
-  **SQL Server:** `sys.dm_db_index_usage_stats` (Joins auf `sys.indexes`) nach `user_seeks + user_scans`
-  je AuditLog-Index.
-- **Schwellenwert (handeln, wenn):** `idx_scan = 0` (bzw. `user_seeks+user_scans = 0`) über ≥30 Tage
-  echten Traffic für einen konkreten Composite. Stats-Reset-Zeitpunkt notieren (`pg_stat_reset` /
-  Server-Neustart setzen die Zähler zurück).
-- **Fix:** Nur den **bestätigt** ungenutzten Composite droppen (einzelne Migration). Nichts droppen, was
-  Audit-Filter (`GET /api/audit?ipAddress=…` bzw. `/api/audit/export?ipAddress=…`) bedient; einen `username`-Filter bietet die Audit-API nicht.
-- **Wiederaufnahme:** Nach ≥30 Tagen Prod-Traffic mit aktivierten Usage-Stats.
+  **SQL Server:** `sys.dm_db_index_usage_stats` (joined on `sys.indexes`) by `user_seeks + user_scans`
+  per AuditLog index.
+- **Threshold (act when):** `idx_scan = 0` (or `user_seeks+user_scans = 0`) over ≥30 days of
+  real traffic for a specific composite. Note when the statistics were reset (`pg_stat_reset` and
+  a server restart reset the counters).
+- **Fix:** drop only the composite **confirmed** as unused (a single migration). Drop nothing that
+  serves the audit filters (`GET /api/audit?ipAddress=…` and `/api/audit/export?ipAddress=…`); the audit API
+  offers no `username` filter.
+- **Resumption:** after ≥30 days of production traffic with usage statistics enabled.
 
-## F9 — Zufalls-GUID-PKs & Clustered-Index-Fragmentierung · Low (provisional, nur SQL Server)
+## F9 — Random GUID PKs and clustered-index fragmentation · Low (provisional, SQL Server only)
 
-- **Evidenz:** Alle Hot-Insert-Tabellen (StepExecution, WorkflowExecution, AuditLog, SupportEvent) nutzen
-  zufällige `Guid.NewGuid()`-PKs. Auf **SQL Server** ist der PK per Default der **Clustered Index** →
-  zufällige Inserts an zufälligen Positionen → Page-Splits/Fragmentierung. **PostgreSQL**: PK ist
-  non-clustered (Heap) → nur Index-Bloat, deutlich milder → für PG **n/a**.
-- **Messquery (nur SQL Server):**
+- **Evidence:** all hot-insert tables (StepExecution, WorkflowExecution, AuditLog, SupportEvent) use
+  random `Guid.NewGuid()` PKs. On **SQL Server** the PK is the **clustered index** by default →
+  random inserts at random positions → page splits and fragmentation. **PostgreSQL**: the PK is
+  non-clustered (heap) → only index bloat, much milder → **n/a** for PostgreSQL.
+- **Measurement query (SQL Server only):**
   ```sql
   SELECT OBJECT_NAME(ips.object_id) AS table_name, i.name AS index_name,
          ips.avg_fragmentation_in_percent, ips.page_count
@@ -81,30 +88,32 @@ Provider, Schwellenwert und Wiederaufnahmebedingung.
         ('StepExecutions','WorkflowExecutions','AuditLog','SupportEvents')
     AND ips.index_id = 1;  -- clustered
   ```
-  Zusätzlich Page-Splits via `sys.dm_db_index_operational_stats(...).leaf_allocation_count`.
-- **Schwellenwert (handeln, wenn):** anhaltend `avg_fragmentation_in_percent` > ~30 % auf den Hot-Tabellen
-  **trotz** regelmäßigem Index-Rebuild, plus messbare Insert-Latenz-Regression.
-- **Fix:** Sequentielle GUIDs (`NEWSEQUENTIALID()`-Default) **oder** PK non-clustered lassen und auf einen
-  monotonen Schlüssel clustern. Provider-gated: **nur** SQL Server anfassen.
-- **Wiederaufnahme:** Nur auf einem **SQL-Server**-Deployment mit gemessener materieller Fragmentierung
-  (auf dem Default-PostgreSQL irrelevant).
+  Page splits additionally via `sys.dm_db_index_operational_stats(...).leaf_allocation_count`.
+- **Threshold (act when):** sustained `avg_fragmentation_in_percent` > ~30 % on the hot tables
+  **despite** regular index rebuilds, plus a measurable insert-latency regression.
+- **Fix:** sequential GUIDs (`NEWSEQUENTIALID()` default) **or** keep the PK non-clustered and cluster on a
+  monotonic key. Provider-gated: touch **only** SQL Server.
+- **Resumption:** only on a **SQL Server** deployment with measured material fragmentation
+  (irrelevant on the default PostgreSQL).
 
 ---
 
-## Weiteres
+## Further notes
 
-- **F2-Nachtrag — Passwort rotieren:** Das dev-Postgres-Passwort wurde aus `HEAD` entfernt (PR #153), steht
-  aber weiterhin in der **Git-Historie**. Rotation macht das alte Secret unwirksam; eine History-Bereinigung
-  (`git filter-repo`/BFG) wäre ein separater, koordinierter Vorgang, falls das Repo geteilt wird.
+- **F2 addendum — rotate the password:** the dev Postgres password was removed from `HEAD` (PR #153) but
+  remains in the **Git history**. Rotation makes the old secret useless; a history rewrite
+  (`git filter-repo`/BFG) would be a separate, coordinated operation if the repo is shared.
 
-- **Dev-Secret-Hygiene — `.claude/settings.local.json` statt `settings.json`:** Maschinenspezifische Befehle
-  mit Credentials (z. B. `PGPASSWORD=… psql …`) gehören in die **bereits gitignored**
-  `.claude/settings.local.json`, **nicht** in `.claude/settings.json` (inzwischen ebenfalls gitignored und nicht mehr getrackt). Für API-Aufrufe in
-  Allowlist-Befehlen keine fest eingebetteten Bearer-Tokens verwenden, sondern dynamischen Login bzw. eine
-  `$TOKEN`-Variable — eingebettete JWTs bleiben lesbar (Claims) und lassen Secret-Scanner anschlagen,
-  selbst wenn sie abgelaufen sind.
+- **Dev secret hygiene — `.claude/settings.local.json` instead of `settings.json`:** machine-specific commands
+  with credentials (e.g. `PGPASSWORD=… psql …`) belong in the **already gitignored**
+  `.claude/settings.local.json`, **not** in `.claude/settings.json` (now also gitignored and no longer tracked).
+  For API calls in allowlist commands do not use embedded bearer tokens; use a dynamic login or a
+  `$TOKEN` variable — embedded JWTs stay readable (claims) and trigger secret scanners
+  even after they have expired.
 
-- **Zugehöriger Guardrail (Top-Empfehlung des Audits):** Eine CI-Matrix, die den Migrations-Pfad
-  (Fresh-Install **und** Upgrade) tatsächlich gegen echte PostgreSQL- **und** SQL-Server-Container **ausführt**
-  — nicht nur `GenerateScript`. Die vorhandenen `MigrationDriftTests` generieren nur Skripte und fangen daher
-  keine reinen Laufzeitfehler (z. B. ein ungeschütztes `DropTable` auf einer divergierten DB — die F4-Klasse).
+- **Related guardrail (top recommendation of the audit):** run the migration path against real databases,
+  not just `GenerateScript`. Part of this exists: `MigrationDriftTests` run up/down/up on SQLite, and
+  `ProviderMigrationTests` apply the baseline and a full down/up round trip on a real PostgreSQL in the CI
+  `database` job. Still missing: SQL Server in CI (its cases skip there, see #577) and an **upgrade** from an
+  older or diverged real database — the class of runtime errors such as an unguarded `DropTable` on a
+  diverged DB (the F4 class).

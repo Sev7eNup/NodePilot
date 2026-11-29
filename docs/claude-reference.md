@@ -234,8 +234,10 @@ at 100 MB, keeping at most 7 files. Save it early when handling an incident.
 | HA and maintenance | [Enterprise features](enterprise-features.md), [HA](ha-active-passive.md) |
 | Coverage | [coverage.runsettings](../coverage.runsettings), [CI](../.github/workflows/ci.yml) |
 
-When merging coverage, include the assemblies `np` and `nodepilot-mcp` and
-normalise the differing `src/` prefixes. Migrations and generated code are excluded
+When merging coverage, include the assemblies `np` and `nodepilot-mcp`, as the CI
+`reportgenerator` step does. A script that reads the raw Cobertura files itself must strip the
+`src/` prefix first: the same source file appears as both `NodePilot.Core/…` and
+`src/NodePilot.Core/…`. Migrations and generated code are excluded
 through the runsettings. Code that cannot run in-process (a live SignalR connection,
 real cluster leadership, process-global state) carries
 `[ExcludeFromCodeCoverage(Justification = "...")]` and is excluded the same way. Scheduler and Remote tests live in

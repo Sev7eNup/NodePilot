@@ -1,6 +1,6 @@
 # AD SSO Preview
 
-> **Status: preview.** LDAP/LDAPS and Windows Negotiate are implemented, but only count as enterprise-ready once real AD, Kerberos, LDAPS and NTLM-rejection tests have been run over the production topology. OIDC and SCIM have a separate release gate.
+> **Status: preview.** LDAP/LDAPS and Windows Negotiate are implemented, but only count as enterprise-ready once real AD, Kerberos, LDAPS and NTLM-rejection tests have been run over the production topology. Windows SSO also does not yet check a TLS channel binding (see *Kerberos and HAProxy*). OIDC and SCIM have a separate release gate.
 
 This page describes central sign-in and provisioning. All external sign-in paths are disabled by default. A local break-glass admin account remains necessary for emergencies.
 
@@ -178,6 +178,8 @@ Browsers additionally have to treat the URL as an intranet target: `AuthServerAl
 
 Important for acceptance testing: a saved password in the Windows credential manager, or an enterprise SSO product that fills in dialogs automatically, makes the sign-in look seamless even though the browser policy is missing. Server-side the two cases are indistinguishable. The proof is therefore only meaningful on a client without such tooling and after a full browser restart.
 
+**No TLS channel binding yet.** The Negotiate handler of ASP.NET Core 10 does not check a channel binding (Extended Protection for Authentication) on Kestrel, so NodePilot cannot tell whether a Kerberos token was produced for this TLS connection. Whether that is exploitable in a given domain has not been verified. Two settings on your side narrow it down: enter the exact NodePilot host name in `AuthServerAllowlist`, never a wildcard, and restrict who may create DNS records in the AD-integrated zone. NodePilot enables channel binding once a .NET version supports it on Kestrel.
+
 In front of HAProxy, these additionally apply:
 
 - HTTP/1.1 and persistent connections on both hops;
@@ -219,4 +221,4 @@ At the IdP, register `https://<nodepilot>/signin-oidc` as the redirect URI.
 `/api/auth/oidc/callback` is only the internal landing URL after the OIDC handler has validated the
 code, state, nonce, issuer and signature.
 
-Before **AD SSO Preview** can be promoted, real tests over the target topology have to demonstrate: LDAP and Windows map the same SID to the same user, the Windows path ignores PAC groups in favour of the LDAPS snapshot, LDAPS rejects invalid certificates, Kerberos works through HAProxy, NTLM is rejected, and offboarding takes effect within 15 minutes. For OIDC/SCIM, HA failover with a shared data-protection key ring and complete membership heartbeats within 15 minutes are additionally part of the release gate.
+Before **AD SSO Preview** can be promoted, real tests over the target topology have to demonstrate: LDAP and Windows map the same SID to the same user, the Windows path ignores PAC groups in favour of the LDAPS snapshot, LDAPS rejects invalid certificates, Kerberos works through HAProxy, NTLM is rejected, the behaviour without a channel binding has been tested, and offboarding takes effect within 15 minutes. For OIDC/SCIM, HA failover with a shared data-protection key ring and complete membership heartbeats within 15 minutes are additionally part of the release gate.
