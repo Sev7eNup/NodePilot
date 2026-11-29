@@ -39,7 +39,7 @@ $ApiCsproj    = Join-Path $RepoRoot 'src\NodePilot.Api\NodePilot.Api.csproj'
 $PublishSettingsHygieneScript = Join-Path $RepoRoot 'deploy\Assert-PublishSettingsHygiene.ps1'
 # Publishes and payload validation share this pin. Self-contained binaries are not replaced by a
 # machine-wide .NET update, so only a rebuilt package moves an installation to a patched runtime.
-$DesktopRuntimeVersion = '10.0.14'
+$DesktopRuntimeVersion = '10.0.15'
 # The one place the bundled PostgreSQL major is written down. A cluster initialised by one major
 # cannot be opened by another, and this package upgrades in place over an existing pgdata.
 $DesktopPostgresMajorVersion = 16
