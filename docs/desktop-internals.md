@@ -44,7 +44,7 @@ open in the system browser. Implementation: [shell security](../src/nodepilot-de
 
 API, `np` and `nodepilot-mcp` are self-contained and carry their own .NET runtime; a
 machine-wide .NET or Windows update does not replace it. Only a rebuilt desktop package
-moves an installation to a patched runtime (10.0.14 since 1.5.4). The build publishes all
+moves an installation to a patched runtime (10.0.15 since 1.5.5). The build publishes all
 three at `$DesktopRuntimeVersion` and refuses a stage whose framework declarations or
 runtime binaries are older; [Test-DesktopRuntimePayload.ps1](../deploy/Test-DesktopRuntimePayload.ps1)
 covers that check.

@@ -49,6 +49,14 @@ exhaustive.
 - The CLI help and the `emailNotification` reference now describe what the commands and the
   activity actually do.
 
+### Security
+
+- The desktop package bundles .NET 10.0.15, the security update of November 2026, for the API,
+  `np` and `nodepilot-mcp`. The runtime is part of the package, so existing desktop installations
+  get it only by installing the new package. The server setup carries the 10.0.15 installers for
+  hosts without a .NET 10.0.11 or later runtime; a server with its own runtime is updated through
+  Microsoft Update as before.
+
 ## [1.5.4] - 2026-11-10
 
 ### Changed
