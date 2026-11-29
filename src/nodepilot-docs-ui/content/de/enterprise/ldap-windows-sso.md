@@ -1,6 +1,6 @@
 # AD SSO Preview
 
-> **Status: Preview.** LDAP/LDAPS und Windows Negotiate sind implementiert, gelten aber erst nach realen AD-, Kerberos-, LDAPS- und NTLM-Ablehnungstests über die Produktions-Topologie als Enterprise-ready. OIDC und SCIM haben ein separates Release-Gate.
+> **Status: Preview.** LDAP/LDAPS und Windows Negotiate sind implementiert, gelten aber erst nach realen AD-, Kerberos-, LDAPS- und NTLM-Ablehnungstests über die Produktions-Topologie als Enterprise-ready. Außerdem prüft Windows-SSO noch kein TLS-Channel-Binding (siehe *Kerberos und HAProxy*). OIDC und SCIM haben ein separates Release-Gate.
 
 Diese Seite beschreibt zentrale Anmeldung und Provisionierung. Alle externen Anmeldewege sind standardmäßig deaktiviert. Ein lokales Break-Glass-Admin-Konto bleibt für Notfälle erforderlich.
 
@@ -180,6 +180,8 @@ Zusätzlich müssen Browser die URL als Intranet-Ziel behandeln: `AuthServerAllo
 
 Wichtig für die Abnahme: ein gespeichertes Kennwort in der Windows-Anmeldeinformationsverwaltung oder ein Enterprise-SSO-Produkt, das Dialoge automatisch ausfüllt, lässt die Anmeldung nahtlos wirken, obwohl die Browser-Policy fehlt. Serverseitig sind beide Fälle nicht unterscheidbar. Der Nachweis ist deshalb nur auf einem Client ohne solche Werkzeuge und nach vollständigem Browser-Neustart aussagekräftig.
 
+**Noch kein TLS-Channel-Binding.** Der Negotiate-Handler von ASP.NET Core 10 prüft unter Kestrel kein Channel-Binding (Extended Protection for Authentication). NodePilot kann deshalb nicht erkennen, ob ein Kerberos-Token für genau diese TLS-Verbindung erzeugt wurde. Ob das in einer bestimmten Domäne ausnutzbar ist, ist nicht verifiziert. Zwei Einstellungen auf Betreiberseite grenzen es ein: in `AuthServerAllowlist` den exakten NodePilot-Hostnamen eintragen, nie einen Platzhalter, und einschränken, wer in der AD-integrierten Zone DNS-Einträge anlegen darf. NodePilot aktiviert Channel-Binding, sobald eine .NET-Version es unter Kestrel unterstützt.
+
 Vor HAProxy gelten zusätzlich:
 
 - HTTP/1.1 und persistente Verbindungen auf beiden Hops;
@@ -221,4 +223,4 @@ Beim IdP wird `https://<nodepilot>/signin-oidc` als Redirect URI registriert.
 `/api/auth/oidc/callback` ist nur die interne Landing-URL, nachdem der OIDC-Handler
 Code, State, Nonce, Issuer und Signatur validiert hat.
 
-Vor einer Hochstufung von **AD SSO Preview** müssen reale Tests über die Ziel-Topologie belegen: LDAP und Windows mappen dieselbe SID auf denselben Benutzer, der Windows-Pfad ignoriert PAC-Gruppen zugunsten des LDAPS-Snapshots, LDAPS lehnt ungültige Zertifikate ab, Kerberos funktioniert durch HAProxy, NTLM wird abgelehnt und Offboarding greift innerhalb von 15 Minuten. Für OIDC/SCIM gehören HA-Failover mit gemeinsamem Data-Protection-Keyring sowie vollständige Membership-Heartbeats innerhalb von 15 Minuten zusätzlich zum Release-Gate.
+Vor einer Hochstufung von **AD SSO Preview** müssen reale Tests über die Ziel-Topologie belegen: LDAP und Windows mappen dieselbe SID auf denselben Benutzer, der Windows-Pfad ignoriert PAC-Gruppen zugunsten des LDAPS-Snapshots, LDAPS lehnt ungültige Zertifikate ab, Kerberos funktioniert durch HAProxy, NTLM wird abgelehnt, das Verhalten ohne Channel-Binding ist getestet und Offboarding greift innerhalb von 15 Minuten. Für OIDC/SCIM gehören HA-Failover mit gemeinsamem Data-Protection-Keyring sowie vollständige Membership-Heartbeats innerhalb von 15 Minuten zusätzlich zum Release-Gate.

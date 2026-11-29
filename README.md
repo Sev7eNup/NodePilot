@@ -100,7 +100,7 @@ NodePilot is agentless workflow orchestration for Windows, built in the browser 
 - **Alerting**: notification rules for run events and system conditions, delivered by email or signed webhook.
 - **AI features** (opt-in): scripts and workflows generated from natural language, also with local models; a read-only chat that answers from the documentation, operational data and, if enabled, the database; and bounded agent/team workflow steps with evidence and reviews. [Agent guide](docs/ai-agents.md).
 - **CLI (`np`)**: every operation from the command line, for scripts and pipelines.
-- **MCP server for AI agents**: `nodepilot-mcp` lets Claude Code and other MCP clients drive NodePilot — 116 tools over 12 groups, destructive operations gated.
+- **MCP server for AI agents**: `nodepilot-mcp` lets Claude Code and other MCP clients drive NodePilot — 116 tools over 13 groups, destructive operations gated in a group of their own.
 - **Observability**: OpenTelemetry, Prometheus and a Grafana stack with 10 dashboards.
 - **Edit lock**: a workflow is checked out by one user at a time and published atomically, as in SCOrch.
 - **Versioning**: every edit is saved as a version, which can be compared and rolled back.

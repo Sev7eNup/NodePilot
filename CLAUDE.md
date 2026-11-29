@@ -6,7 +6,7 @@ Modern, lean replacement for Microsoft System Center Orchestrator. Agentless wor
 
 **Upkeep:** A feature PR adds at most one line here. Anyone who wants to write a paragraph writes it in `docs/claude-reference.md` and links it from here. No error flashbacks ("it used to be…"), no measurements as evidence — the same rule as for code comments. If an explanation already exists in `docs/`, only the pointer stands here. Size is capped by `DocumentationCountsTests`.
 
-**Language:** Repository documentation is English. Only the German website content (`src/nodepilot-docs-ui/content/de/`, `*.de.md`, the `de` dictionaries) is German.
+**Language:** Repository documentation is English. Only the German website content (`src/nodepilot-docs-ui/content/de/`, `*.de.md`, the `de` dictionaries) is German. Exception: dated records and working notes (`docs/audit-rounds/`, `docs/archived/`, `docs/testing/` reports, SEO and plan notes) keep their original language.
 
 ## Agent skills
 

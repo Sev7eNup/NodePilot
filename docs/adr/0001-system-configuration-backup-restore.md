@@ -1,6 +1,7 @@
 # ADR 0001 — System Configuration Backup & Restore
 
-**Status:** Implemented (phases 1–4), security contract amended for schema v4 — 2026-08-27
+**Status:** Implemented (phases 1–4), security contract amended for schema v4 — 2026-08-27; K2, K4, K14
+and the part list aligned with the code — 2026-11-29
 **Scope:** New top-level Backup feature (API + CLI + UI). Implementation in 4 phases.
 
 ## Context
@@ -22,7 +23,7 @@ Split by **intent**, share the code beneath:
 | Purpose | share *one* workflow | portable system configuration |
 | Location | Workflows page | its own admin entry `/backup` |
 | Secrets | redacted | rewrapped behind a passphrase |
-| Scope | workflows only | workflows+folders/sharing, machines, credentials, globals, users, settings |
+| Scope | workflows only | workflows+folders/sharing, machines, credentials, globals+their folders, users, custom activities, alerting rules, settings |
 
 The workflow export mapping moves into a shared helper; `/api/workflows/export` and the backup
 call the same code with different **SecretHandling**. No duplicated mapping, no export button per
@@ -54,8 +55,9 @@ non-secret metadata and are deliberately rejected by the current reader.
 ```
 
 The authenticated inner payload contains `backupKind: "configuration"`, `appVersion`,
-`createdAt`, `createdBy` and `sections`. Secret-bearing fields remain individually wrapped so the
-existing per-resource restore path never needs a plaintext intermediate file.
+`createdAt`, `createdBy` and `sections`. Inside it, secret-bearing fields stay individually wrapped
+(`$enc`) and each workflow definition is sealed as a whole (`$encDefinition`, K2), so the existing
+per-resource restore path never needs a plaintext intermediate file.
 
 ## Corrections to the first draft (binding before phase 1)
 
@@ -70,12 +72,15 @@ Workflow secrets live **inline in `DefinitionJson`** (`secret`, `apiKey`, `passw
 **not** write plaintext into the backup file. The workflow exporter gets:
 
 ```
-enum SecretHandling { Redact, EncryptForBackup, PlainInternal }
+enum SecretHandling { Redact, EncryptForBackup }
 ```
 
 - `Redact` — today's behaviour, for the context export / sharing.
-- `EncryptForBackup` — inline secret fields become `{"$enc":…}` (passphrase rewrap), for backups.
-- `PlainInternal` — internal only (round-trip tests, for example), never over the wire.
+- `EncryptForBackup` — the complete definition is sealed under the backup passphrase as one
+  authenticated `{"$encDefinition":…}` envelope. Free-form and executable fields cannot be
+  classified safely by key name, so no field-by-field selection is attempted.
+
+There is no plaintext mode.
 
 `targetMachineId`/`credentialId` are **not** secrets → no `$enc`, an ID remap instead (K3).
 
@@ -113,12 +118,14 @@ structure restore (K17) — hence users before folder structure. Order (everythi
 inside **one** database transaction):
 
 ```
-1. Users                           5. Global variables
-2. Folder structure (no grants;    6. Workflows  (refs via the maps — K13)
-   CreatedByUserId via userMap)     7. Folder grants/permissions (late, remapped)
-3. Credentials                     8. Settings  (separate, NOT in the TX — K8)
-4. Machines (DefaultCredentialId
+1. Users                            7. Custom activities
+2. Folder structure (no grants;     8. Workflows  (refs via the maps — K13)
+   CreatedByUserId via userMap)      9. Alerting rules (scope targets remapped)
+3. Credentials                     10. Folder grants/permissions (late, remapped)
+4. Machines (DefaultCredentialId   11. Settings  (separate, NOT in the TX — K8)
    via credentialMap)
+5. Global-variable folders
+6. Global variables
 ```
 
 An alternative for machines, if an ordering without the credentials precondition is wanted:
@@ -140,10 +147,11 @@ The same primitives as the existing AES-GCM provider. Passphrase → PBKDF2-SHA2
 iterations, random salt) → a 256-bit master secret.
 
 **K14 — key separation:** the PBKDF2 result is **not** reused directly for several purposes.
-Three subkeys are derived via HKDF-SHA256-Expand with distinct `info` labels: `encKey`
-(AES-256-GCM for the `$enc` fields), `macKey` (whole-file HMAC, K5) and `verifierKey` (GCM of a
-known token → passphrase check before every write). Salt, iterations and `verifier` live in the
-`crypto` header.
+Schema v4 uses two subkeys derived via HKDF-SHA256-Expand with distinct `info` labels: `encKey`
+(AES-256-GCM for the payload, the `$enc` fields and the `$encDefinition` envelopes) and
+`verifierKey` (GCM of a known token → passphrase check before every write). The v1–v3
+whole-file HMAC used a third subkey, `macKey`; K5 superseded it. Salt, iterations and `verifier`
+live in the `crypto` header.
 
 **Rewrap** exactly as in `CredentialStore.ReencryptAllCredentialsAsync`:
 - Export: decrypt with the running `ISecretProtector` → encrypt with the passphrase protector.
@@ -156,7 +164,8 @@ restored 1:1.
 ## Backend
 `IBackupPart` implementations in `NodePilot.Api/Services/Backup/`, one per resource
 (`FolderBackupPart`, `UserBackupPart`, `MachineBackupPart`, `CredentialBackupPart`,
-`GlobalVariableBackupPart`, `WorkflowBackupPart`, `SettingsBackupPart`), each with
+`GlobalVariableFolderBackupPart`, `GlobalVariableBackupPart`, `CustomActivityBackupPart`,
+`WorkflowBackupPart`, `AlertingBackupPart`, `SettingsBackupPart`), each with
 `Export / Preview / Restore(ConflictPolicy, IdMaps)`.
 
 `BackupController` (`[Authorize(Roles="Admin")]`):
@@ -288,7 +297,7 @@ minimum passphrase length is enforced.
 - Frontend: BackupPage — section selection, passphrase validation and authenticated preview diff.
 
 ## Phases
-1. Crypto (`PassphraseSecretProtector` + HKDF subkeys + MAC) + envelope (sourceId per section) +
+1. Crypto (`PassphraseSecretProtector` + HKDF subkeys + MAC, the MAC later superseded by K5) + envelope (sourceId per section) +
    `IBackupPart` (all sections) + workflow export refactor (SecretHandling) + export dependency
    auto-include (K12) + `GET /manifest` + `POST /export` + CLI `export`.
 2. `POST /preview` + `POST /restore` (two-phase ID remap K3/K13, conflict policy, dependency
