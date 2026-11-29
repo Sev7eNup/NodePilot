@@ -12,54 +12,42 @@ exhaustive.
 
 ## [Unreleased]
 
-Planned version: **1.5.5**.
+## [1.5.5] - 2026-11-29
 
 ### Added
 
-- **Experimental mode** for local script steps (`Engine:ExperimentalMode`, admin settings under
-  Performance, off by default, takes effect after a restart). Off, local scripts run as they did
-  in 1.5.4. On, two things change together:
-  - The PowerShell host starts with the same command line for every script; the path of the
-    script file is passed in the environment variable `NODEPILOT_SCRIPT_PATH`. Antivirus products
-    that look up each new command line no longer delay every step, and the starts no longer
-    queue behind one another. Measured on one server with Microsoft Defender: 50 scripts at once
-    in 5 instead of 31 seconds, 500 runs of a 118-step workflow in 342 instead of 1259 seconds.
-  - The number of PowerShell processes for local script steps is limited: four per core, and as
-    many as 40% of the detected memory holds at 80 MB each (15% in the desktop app); the smaller
-    value wins, at least 8 and never more than `Engine:MaxConcurrentSteps`. A script step beyond
-    the limit waits for a free place, and the wait does not count towards its `timeoutSeconds`.
-    `Engine:MaxScriptProcesses` sets the limit by hand, with and without manual tuning; `0`
-    keeps the derived value. `np settings effective-sizing` shows the limit in force.
-
-  The mode uses the whole CPU during a burst of scripts, so the web interface and the built-in
-  activities answer more slowly while it lasts. The performance documentation has the
-  measurements and the rule for `Engine:MaxScriptProcesses` under "Experimental mode". The
-  switch is meant for a transition period.
-- A warning in the server log and in the admin settings when `Engine:MaxConcurrentSteps` is set
-  by hand to more than twice the value automatic sizing would use. The performance
-  documentation has a new section, "Raising the limits by hand", with the measurements behind it.
+- **Experimental mode** for local script steps (admin settings under Performance, off by default,
+  takes effect after a restart). When many scripts start at once, they start faster, which helps
+  most on servers whose antivirus software checks every new program start. The number of
+  PowerShell processes running at the same time is limited, so a burst of scripts cannot exhaust
+  the machine; further script steps wait for a free place. The web interface can answer more
+  slowly while a burst lasts. The switch is meant for a transition period; the performance
+  documentation explains when to use it.
+- A warning in the server log and in the admin settings when the maximum number of concurrent
+  steps is set by hand far above what automatic sizing would choose.
 
 ### Changed
 
-- The AI chat input shows focus with a single accent-coloured frame. The Minimal and Ion skins no
-  longer draw a second frame around the text inside it. The send button is a plain icon until there
-  is text to send, and the stop button is neutral with a red square.
-- `startProgram` has no default timeout any more. Until now a step without `timeoutSeconds`
-  ended the program after 300 seconds; now it waits until the program ends. Set
-  `timeoutSeconds` on steps whose program must not run longer than a given time.
+- `startProgram` has no default timeout any more. Until now a step without `timeoutSeconds` ended
+  the program after 300 seconds; now it waits until the program ends. Set `timeoutSeconds` on steps
+  whose program must not run longer.
+- The properties panels of nodes and edges are more compact. Explanatory hints open from an info
+  button next to the field instead of taking permanent space. The script engine list of
+  `runScript` no longer offers "Windows PowerShell 5.1", because it was the same as the default;
+  existing workflows keep working unchanged.
+- The AI chat input is calmer: a single frame shows focus, the send button is a plain icon until
+  there is text to send, and the stop button is neutral.
+- Updated dependencies.
 
 ### Fixed
 
-- A step whose result could only be saved after a database outage no longer ends as `Failed`
-  with "Nullable object must have a value". The step keeps the result it had, and the run follows
-  the edges that belong to it.
-- A run no longer fails when the database is busy while the state of a step or of the run is
-  saved: every pooled connection in use, or the server out of memory, locks or log space. The
-  write is tried again until it gets through. Until now only a confirmed outage was waited out,
-  and a full connection pool under a burst of load ended the affected runs.
-- `waitForCondition` in script mode on the local machine no longer ends as failed when a single
-  check takes longer than its own time limit (twice `intervalSeconds`, at least 5 seconds). It
-  checks again until `timeoutSeconds` is over, as it already did against a remote machine.
+- A run no longer fails with "Nullable object must have a value" after a database outage, and no
+  longer fails when the database is only busy (for example a full connection pool under heavy
+  load). NodePilot waits and saves the state again.
+- `waitForCondition` in script mode on the local machine no longer fails when a single check is
+  slow. It keeps checking until `timeoutSeconds` is over, as it already did on remote machines.
+- The CLI help and the `emailNotification` reference now describe what the commands and the
+  activity actually do.
 
 ## [1.5.4] - 2026-11-10
 
@@ -2399,7 +2387,8 @@ multi-step automation in the browser, with no agents on the targets.
 - PostgreSQL or SQL Server; optional HA, LDAP / Windows SSO, ECS/SIEM logging
 - Licensed under Apache-2.0
 
-[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.4...main
+[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.5...main
+[1.5.5]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.5
 [1.5.4]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.4
 [1.5.3]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.3
 [1.5.2]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.2
