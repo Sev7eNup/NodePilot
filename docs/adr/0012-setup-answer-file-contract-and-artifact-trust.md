@@ -36,8 +36,8 @@ the schema (dotted-path `Required`/`Optional` key tables per mode, `install` and
 the splat mapping onto `Install-NodePilot.ps1`, SecureString construction for secret-bearing
 values, and the INI result file the wizard reads back. The parser is deliberately stricter
 than PowerShell binding: an unknown or misspelled key fails the run **before** installation
-starts, naming the offending dotted path. `Get-NodePilotAnswerFileKeys` exposes the table so
-the behavioural test and the documentation read the same source of truth. The contract is
+starts, naming the offending dotted path. The answer-file tables in `deploy/server/README.md`
+are maintained by hand against this schema; no generator or test reads them. The contract is
 guarded by `Test-SetupAdapter.ps1` — a behavioural test that runs non-admin, offline and
 without a database, executed in CI under **both** Windows PowerShell 5.1 and PowerShell 7
 (the wizard ships 5.1 hosts; developers run 7).

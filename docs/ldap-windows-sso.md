@@ -2,7 +2,7 @@
 
 > **Status: AD SSO Preview.** On 2026-08-02 the Kerberos/Negotiate path was verified against a real Active Directory (Windows Server 2025, domain/forest mode 2016, single DC) with NodePilot running under a gMSA and the test driven from a domain-joined Windows 11 client: a genuine `HTTP/<host>` service ticket, transitive `tokenGroups` admission, LDAP and Windows resolving to one user id, JIT create/update without duplicates, the allowed-group gate, and parallel first-logins. Evidence and the harness live in [`scripts/ad-sso-labtest/`](../scripts/ad-sso-labtest/README.md).
 >
-> The label stays **Preview** because the remainder of the matrix below is still open — most importantly the HAProxy path, multi-DC consensus, the NTLM denial (see item 4) and session revocation on group removal.
+> The label stays **Preview** because the remainder of the matrix below is still open — most importantly the HAProxy path, multi-DC consensus, the NTLM denial (see item 4), session revocation on group removal and the missing TLS channel binding (see item 11).
 
 NodePilot supports four login paths and one provisioning path:
 
@@ -26,6 +26,7 @@ All login paths issue the same server-side, revocable NodePilot session. Directo
 - LDAP uses port 636/LDAPS and full certificate validation against the API host's Windows certificate store — the DC certificate must chain to a CA the host trusts; there is no in-app bypass. Plaintext simple bind is refused unconditionally. LDAP referrals are never chased; every query is answered by the deliberately configured endpoint.
 - Multi-DC directory access is **all-DC consensus, not login failover**. The password bind tries the configured endpoints in order, but the authoritative SID/group lookup that follows every login queries *every* configured DC and requires them to agree on existence, enabled state and group membership. An unreachable or disagreeing DC makes the login fail closed (HTTP 503) — it does not fail over to a surviving DC. Configure only DCs you expect to be reachable together; a single always-on DC is the simplest correct topology. (Destructive offboarding likewise requires all-DC agreement so a partial outage never mass-revokes access.)
 - Windows SSO is Kerberos-only. `AllowNtlmFallback` must remain `false`, and startup requires `NtlmDisabledByPolicy=true` as an operator attestation that host/domain policy rejects incoming NTLM.
+- Windows SSO does not check a TLS channel binding (Extended Protection for Authentication). The ASP.NET Core 10 Negotiate handler passes none on Kestrel, so the server cannot tell whether a Kerberos token was produced for this TLS connection. Whether this is exploitable in a given domain is **not verified** (field-test item 11). Operator-side mitigations: list the exact NodePilot host in the browsers' integrated-authentication allowlist, never a wildcard, and restrict who may create DNS records in the AD-integrated zone. Channel binding gets enabled once the framework supports it on Kestrel (see the [roadmap](roadmap.md), Enterprise).
 - Memberships are authority-scoped server-side snapshots. AD sync runs every one to five minutes, and external authorization is rejected once the last authoritative snapshot is more than 15 minutes old.
 - Deactivation, tombstoning or access-group removal revokes sessions and stops pending, running or paused executions belonging to the effective user, including schedules, webhooks and external triggers.
 - Password length is bounded per authentication path, not globally. Local accounts end at 72 UTF-8 bytes — BCrypt truncates past that, so a longer secret is silently weaker than it looks and is refused at both the password-setting and the login end. Directory passwords are governed by the directory: NodePilot never truncates them and rejects a login payload only past 256 bytes, Active Directory's own maximum. A long AD passphrase therefore always reaches the bind.
@@ -303,6 +304,8 @@ Run this matrix against real AD and production-equivalent HAProxy—not a mock d
    *Not done — SCIM out of scope for that run.*
 10. Restart both HA nodes after changing authentication settings and verify discovery, readiness and provider-specific Admin UI state.
     *Not done — single-node lab.*
+11. Present a Kerberos token obtained for the NodePilot SPN over a different TLS connection and record whether NodePilot accepts it. Until this has run, the channel-binding limit (see *Security invariants*) counts as "not verified", not as "not affected".
+    *Not done.*
 
 Until all applicable checks pass and evidence is retained, use the status **AD SSO Preview**.
 

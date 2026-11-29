@@ -174,7 +174,7 @@ Files: `WorkflowEngine.cs` (signature + scheduler init), `Core/Models/StepExecut
 
 | # | Item | Content |
 |---|---|---|
-| 26 | **CI matrix: run migrations against real containers** | Top recommendation of the DB schema audit. **Run** the fresh install **and** the upgrade path against real PostgreSQL and SQL Server containers, not just `GenerateScript`. The existing `MigrationDriftTests` only generate scripts and therefore catch no pure runtime errors — e.g. an unguarded `DropTable` on a diverged DB. Closes an entire class of errors. |
+| 26 | **CI matrix: run the migration upgrade path against real databases** | Top recommendation of the DB schema audit. The fresh install already runs for real: `MigrationDriftTests` run up/down/up on SQLite, and `ProviderMigrationTests` apply the baseline with a full down/up round trip on a real PostgreSQL in the CI `database` job. Still open: an **upgrade** from an older or diverged real PostgreSQL and SQL Server database, which catches runtime errors such as an unguarded `DropTable` on a diverged DB. Running SQL Server in CI at all is tracked in #577. |
 
 ### Wave 8 — Delivery
 
@@ -292,7 +292,8 @@ Per-rule dedup key templates are already implemented (`DedupKeyTemplate`, "Group
 | RBAC stage B — `WorkflowPermissions` table for per-resource sharing | Concrete customer request. Stage A (folder RBAC incl. group SID integration) has been in `main` since May 2026. |
 | Active/Active cluster | Only on a need for **load** scaling. For availability, Active/Passive suffices (RTO 40–60 s). |
 | HashiCorp Vault Transit / KMIP / cloud KMS · HSM-backed AES key · per-row key ID | `ISecretProtector` is the prepared seam — a new provider is one class plus a DI line. No up-front work needed, can be retrofitted at any time. Details: [`secrets-providers.md`](secrets-providers.md). |
-| Windows SSO: remaining gaps until the "Preview" label is dropped | **Kerberos was verified against real AD on 2026-08-02** (Server 2025, gMSA, domain-joined client; 22 PASS — real `HTTP/<host>` ticket, transitive `tokenGroups`, LDAP↔Windows same UserId, JIT race, group gate). Harness + evidence: `scripts/ad-sso-labtest/`. **Still open:** HAProxy path, multi-DC consensus (lab has 1 DC), NTLM negative test (needs an SPN-free DNS alias — the lab attempt was inconclusive), session revocation on group removal, OIDC/SCIM, and HA restart. The label falls only when these points are cleared. |
+| Windows SSO: remaining gaps until the "Preview" label is dropped | **Kerberos was verified against real AD on 2026-08-02** (Server 2025, gMSA, domain-joined client; 22 PASS — real `HTTP/<host>` ticket, transitive `tokenGroups`, LDAP↔Windows same UserId, JIT race, group gate). Harness + evidence: `scripts/ad-sso-labtest/`. **Still open:** HAProxy path, multi-DC consensus (lab has 1 DC), NTLM negative test (needs an SPN-free DNS alias — the lab attempt was inconclusive), session revocation on group removal, the TLS channel-binding test, OIDC/SCIM, and HA restart. The label falls only when these points are cleared. |
+| Windows SSO: require a TLS channel binding (Extended Protection for Authentication) | A .NET version whose Negotiate handler supports channel binding on Kestrel (`NegotiateAuthenticationServerOptions.Binding`). Then enable it in `AuthenticationSetup.cs` and make "require" the default for Windows SSO. Until then the limit and the operator-side mitigations are documented in [`ldap-windows-sso.md`](ldap-windows-sso.md) (#862). |
 
 ### Quality & Operations
 
