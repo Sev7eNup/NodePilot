@@ -12,6 +12,8 @@ exhaustive.
 
 ## [Unreleased]
 
+Planned version: **1.5.6**.
+
 ## [1.5.5] - 2026-11-29
 
 ### Added
