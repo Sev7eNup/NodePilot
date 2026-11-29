@@ -12,7 +12,7 @@ Betroffen sind die Betriebsarten [Windows-Server](./production) und [Desktop-App
 |---|---|---|
 | Dienst unter LocalSystem schreibt `nodepilot_<hex>.ps1` nach `%TEMP%`, härtet die ACL und führt die Datei mit `-ExecutionPolicy Bypass` aus | beide | Blockade der Skriptdatei, Schritt läuft in den Timeout |
 | Prozess-Isolation startet den PowerShell-Host über `CreateProcessW` mit Attribute-List, vererbbaren Pipes und Job Object | beide | Verhaltenserkennung als Launcher-Muster |
-| Installer entpackt ein signaturgeprüftes Artefakt nach `%TEMP%` und tauscht das Programmverzeichnis | Server | Dateihandle verhindert Verschieben, Update bricht ab |
+| Installer entpackt ein signaturgeprüftes Artefakt nach `%TEMP%` und tauscht das Programmverzeichnis | Server | Dateihandle verhindert Löschen oder Kopieren, Update bricht ab |
 | `postgres.exe` schreibt dauerhaft in `pgdata\base` und `pgdata\pg_wal` | Desktop | Durchsatzverlust, im Extremfall Schreibfehler |
 | Electron startet Kindprozesse desselben Binärnamens und liefert Chromium-Nativ-DLLs | Desktop | Generischer Heuristik-Treffer, Oberfläche startet nicht |
 
@@ -33,7 +33,7 @@ Ein Dienst: `NodePilot` (Anzeigename `NodePilot Orchestrator`), ausgeführt als 
 |---|---|---|---|
 | `C:\Program Files\NodePilot` | Programmverzeichnis, wird beim Update vollständig getauscht | Pflicht | Nur SYSTEM und Administratoren haben Schreibrechte. Publisher-Regel statt Pfad bevorzugen |
 | `C:\ProgramData\NodePilot` | Logs, Archive, Schlüsselmaterial, Laufzeitkonfiguration | Pflicht | Enthält Schlüssel und Tokens; deren Schutz liegt bei der ACL, nicht beim Scanner |
-| `C:\Program Files\NodePilot.rollback.*`, `…NodePilot.backup.*` | Zeitgestempelte Vorgängerstände (drei werden aufbewahrt) | Empfohlen | Auf das Wartungsfenster befristbar |
+| `C:\Program Files\NodePilot.rollback.*`, `…NodePilot.backup.*` | Zeitgestempelte Vorgängerstände (ein Update behält die neuesten drei `.backup.*`; eine Installation entfernt ihr `.rollback.*` nach Erfolg) | Empfohlen | Auf das Wartungsfenster befristbar |
 | `%TEMP%\nodepilot-artifact-*` (Dienst: `C:\Windows\Temp\…`) | Staging des signierten Artefakts — ~2900 Dateien, davon ~2650 unter 64 KB. Die **teuerste Stelle eines Updates**: nicht die 114 MB kosten, sondern die Dateianzahl, und ein Echtzeit-Scan prüft jede Erzeugung einzeln | Empfohlen | Restriktive DACL bei der Erzeugung; der Inhalt wird direkt danach Datei für Datei gegen das signierte Manifest geprüft. Auf das Wartungsfenster befristbar |
 
 ### Prozesse
@@ -43,7 +43,7 @@ Ein Dienst: `NodePilot` (Anzeigename `NodePilot Orchestrator`), ausgeführt als 
 | `C:\Program Files\NodePilot\NodePilot.Api.exe` | Pflicht | Führt konstruktionsbedingt Workflow-PowerShell aus. Kompensiert durch NodePilot-eigene Rollen, Folder-RBAC und Audit-Log |
 | `powershell.exe` (`System32\WindowsPowerShell\v1.0`) | Pflicht | Standard-Host lokaler Skript-Schritte (Engine `auto`, `powershell`, isoliert). Weitreichend. Wo möglich auf den Elternprozess `NodePilot.Api.exe` einschränken |
 | `pwsh.exe` (`C:\Program Files\PowerShell\7`) | Pflicht, wenn Schritte die Engine `pwsh` nutzen (`auto` nutzt ihn nur, wenn Windows PowerShell fehlt) | wie oben |
-| `where.exe` | Empfohlen | Einmalige Pfadauflösung beim Engine-Start, kein Schreibzugriff |
+| `where.exe` | Empfohlen | Pfadauflösung je PowerShell-Host beim Engine-Start, kein Schreibzugriff |
 
 ### Verhaltensregeln
 

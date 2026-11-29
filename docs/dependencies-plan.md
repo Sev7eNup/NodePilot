@@ -23,7 +23,7 @@ Die Ansicht verspricht **potenziell betroffene Automatisierungen**, keine Ausfal
 4. **Variable umbenennen:** Variable wählen → Verwendungen in Workflow-Konfiguration und Custom-Activity-Vorlagen samt Feld/Fundstelle sehen. Werte, insbesondere geheime Werte, sind für die Analyse nicht erforderlich.
 5. **Unklare Referenz untersuchen:** Workflow wählen → „Verwendet“ → nicht zuordenbare oder dynamische Ziele sehen → zur Konfiguration des verursachenden Schritts springen.
 
-Direkte Einstiege „Abhängigkeiten anzeigen“ kommen auf die bestehenden Objektflächen. Für Zugangsdaten liegen diese derzeit in den Einstellungen; ein eigener Zugangsdaten-Menüpunkt ist keine Voraussetzung.
+Direkte Einstiege „Abhängigkeiten anzeigen“ kommen auf die bestehenden Objektflächen. Zugangsdaten haben eine eigene Seite unter **Infrastruktur → Credentials** (`/credentials`, nur Admin/Operator) mit diesem Einstieg.
 
 ## 3. Seitenaufbau und Interaktion
 

@@ -20,8 +20,8 @@ Provider, Schwellenwert und Wiederaufnahmebedingung.
 
 ## F3 — SupportEvents-Freitextsuche ist ein Full-Scan · Medium
 
-- **Evidenz:** `DiagnosticsController.cs:209` `LOWER(Message) LIKE '%q%'` auf ungeindextem
-  `nvarchar(8000)`; `:199` `LOWER(UserName)` (kein Index); `:191` `LOWER(WorkflowName)` (Index durch
+- **Evidenz:** `DiagnosticsController.cs:225` `LOWER(Message) LIKE '%q%'` auf ungeindextem
+  `nvarchar(8000)`; `:215` `LOWER(UserName)` (kein Index); `:207` `LOWER(WorkflowName)` (Index durch
   `LOWER()` + führendes `%` neutralisiert). SupportEvents ist die Tabelle mit der höchsten Insert-Rate
   (90 Tage Retention).
 - **Messquery (PostgreSQL):**
@@ -46,7 +46,7 @@ Provider, Schwellenwert und Wiederaufnahmebedingung.
 
 ## F7 — AuditLog: 6 Indizes, teils vermutlich ungenutzt · Low (provisional)
 
-- **Evidenz:** `NodePilotDbContext.cs:277-309` — 6 Indizes; `(IpAddress,Timestamp)` und
+- **Evidenz:** `NodePilotDbContext.cs:342-372` — 6 Indizes; `(IpAddress,Timestamp)` und
   `(Username,Timestamp)` sind plausibel ungenutzt und kosten Write-Amplification (AuditLog schreibt
   synchron pro mutierender Aktion — das ist gewollte Haltbarkeit, **kein** Defekt).
 - **Messquery (PostgreSQL):**
@@ -62,7 +62,7 @@ Provider, Schwellenwert und Wiederaufnahmebedingung.
   echten Traffic für einen konkreten Composite. Stats-Reset-Zeitpunkt notieren (`pg_stat_reset` /
   Server-Neustart setzen die Zähler zurück).
 - **Fix:** Nur den **bestätigt** ungenutzten Composite droppen (einzelne Migration). Nichts droppen, was
-  Audit-Export-Filter (`GET /api/audit?ipAddress=…&username=…`) bedient.
+  Audit-Filter (`GET /api/audit?ipAddress=…` bzw. `/api/audit/export?ipAddress=…`) bedient; einen `username`-Filter bietet die Audit-API nicht.
 - **Wiederaufnahme:** Nach ≥30 Tagen Prod-Traffic mit aktivierten Usage-Stats.
 
 ## F9 — Zufalls-GUID-PKs & Clustered-Index-Fragmentierung · Low (provisional, nur SQL Server)
@@ -99,7 +99,7 @@ Provider, Schwellenwert und Wiederaufnahmebedingung.
 
 - **Dev-Secret-Hygiene — `.claude/settings.local.json` statt `settings.json`:** Maschinenspezifische Befehle
   mit Credentials (z. B. `PGPASSWORD=… psql …`) gehören in die **bereits gitignored**
-  `.claude/settings.local.json`, **nicht** in die getrackte `.claude/settings.json`. Für API-Aufrufe in
+  `.claude/settings.local.json`, **nicht** in `.claude/settings.json` (inzwischen ebenfalls gitignored und nicht mehr getrackt). Für API-Aufrufe in
   Allowlist-Befehlen keine fest eingebetteten Bearer-Tokens verwenden, sondern dynamischen Login bzw. eine
   `$TOKEN`-Variable — eingebettete JWTs bleiben lesbar (Claims) und lassen Secret-Scanner anschlagen,
   selbst wenn sie abgelaufen sind.

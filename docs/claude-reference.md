@@ -147,7 +147,8 @@ Certificates: [Database certificates](../src/nodepilot-docs-ui/content/en/deploy
 Retention runs in seven services: the six `LeaderGatedRetentionService` subclasses
 (executions, audit log, notifications, support events, trigger receipts, workflow
 versions), which sweep only on the cluster leader and take their windows from
-`Retention:*`, and `IdempotencyKeyCleanupService`, which always runs and has no setting.
+`Retention:*`, and `IdempotencyKeyCleanupService`, which also sweeps only on the leader
+but has no `Enabled` switch and no setting.
 
 All other hosted loops are `BackgroundService` subclasses in `NodePilot.Api` and
 `NodePilot.Scheduler`. Those that use the database wait in `WaitUntilServableAsync`
@@ -237,5 +238,5 @@ When merging coverage, include the assemblies `np` and `nodepilot-mcp` and
 normalise the differing `src/` prefixes. Migrations and generated code are excluded
 through the runsettings. Code that cannot run in-process (a live SignalR connection,
 real cluster leadership, process-global state) carries
-`[ExcludeFromCodeCoverage(Justification = "...")]` and is excluded the same way. Scheduler, Remote and Telemetry tests
-live in Engine.Tests and Api.Tests respectively.
+`[ExcludeFromCodeCoverage(Justification = "...")]` and is excluded the same way. Scheduler and Remote tests live in
+Engine.Tests, Telemetry tests in Api.Tests.

@@ -11,8 +11,8 @@ Zeitbudget realistisch: **2–3 Werktage** für ein solides Mental Model.
 Bevor du eine einzige Klasse liest, schau dir die Karte an:
 
 1. [CLAUDE.md](../CLAUDE.md) — Tech-Stack, Modul-Graph, Activity-Typen-Tabelle, Edit-Lifecycle. **Wichtigster Single-Source-of-Truth-Read.**
-2. [CONTEXT.md](../CONTEXT.md) — Architektur-Narrativ, was NodePilot überhaupt ist und welche Probleme es löst.
-3. [ADR-Index](adr/README.md) — Entscheidungen zu Backup, HA, Identität, API-Verträgen, Hosting und Engine-Semantik. Der Index führt die Records 0001–0015 und ihren jeweiligen Status; ADR 0003 wurde durch 0009 abgelöst. Für den Runtime-Einstieg besonders [0013 — Junction Fan-In](adr/0013-explicit-junction-fan-in.md), [0014 — Durable Execution Dispatch](adr/0014-durable-execution-dispatch.md) und [0015 — Fail-Closed Edge Conditions](adr/0015-fail-closed-edge-conditions.md) lesen.
+2. [CONTEXT.md](../CONTEXT.md) — Glossar der Domänenbegriffe, die in Architekturdiskussionen und im Code verwendet werden.
+3. [ADR-Index](adr/README.md) — Entscheidungen zu Backup, HA, Identität, API-Verträgen, Hosting und Engine-Semantik. Der Index führt die Records 0001–0018 und ihren jeweiligen Status; ADR 0003 wurde durch 0009 abgelöst, die sequenziellen Teams aus 0016 durch 0017. Für den Runtime-Einstieg besonders [0013 — Junction Fan-In](adr/0013-explicit-junction-fan-in.md), [0014 — Durable Execution Dispatch](adr/0014-durable-execution-dispatch.md) und [0015 — Fail-Closed Edge Conditions](adr/0015-fail-closed-edge-conditions.md) lesen.
 4. Den Dependency-Graph aus CLAUDE.md einprägen, insbesondere: `Api → Ai, Engine, Scheduler, Data, Remote, Core, Telemetry`; `Ai → Core`. Core referenziert kein anderes NodePilot-Projekt, enthält aber gemeinsame Logik und Client-Infrastruktur.
 
 **Ziel:** Du sollst auf „warum gibt es Engine **und** Scheduler separat?" und „wer kennt wen?" sofort antworten können.
@@ -32,7 +32,7 @@ Core enthält Models, Enums und Interfaces sowie gemeinsam genutzte Logik: Workf
    - [Workflow.cs](../src/NodePilot.Core/Models/Workflow.cs) — Was ist eine Workflow-Row? Achte auf `DefinitionJson`, `IsEnabled`, `CheckedOutByUserId`/`CheckedOutAt` (Edit-Lock).
    - [WorkflowExecution.cs](../src/NodePilot.Core/Models/WorkflowExecution.cs) + [StepExecution.cs](../src/NodePilot.Core/Models/StepExecution.cs) — Lauf-Historie.
 3. Das JSON-Graph-Modell (das, was im `DefinitionJson` parst):
-   - [WorkflowGraph.cs](../src/NodePilot.Core/Models/WorkflowGraph.cs) — `nodes[]` + `edges[]`. **Hier liegt das eigentliche Workflow-Format.** Vergleiche mit dem JSON-Snippet in CLAUDE.md Abschnitt „Workflow-JSON Format".
+   - [WorkflowGraph.cs](../src/NodePilot.Core/Models/WorkflowGraph.cs) — die Klassen `WorkflowNode`, `WorkflowNodeData` und `WorkflowEdge`. **Hier liegt das eigentliche Workflow-Format**; geparst wird es in `WorkflowDefinitions/WorkflowDefinitionParser.cs`. Vergleiche mit dem JSON-Snippet in CLAUDE.md Abschnitt „Workflow JSON format".
 4. Die zwei Engine-Interfaces:
    - [IWorkflowEngine.cs](../src/NodePilot.Core/Interfaces/IWorkflowEngine.cs) — Engine-Public-API.
    - [IActivityExecutor.cs](../src/NodePilot.Core/Interfaces/IActivityExecutor.cs) — Contract, das jede Activity erfüllt. **Eine `ActivityType`-Property und `ExecuteAsync` beschreiben den Executor-Vertrag; Ergebnis und Ausführungskontext stehen in derselben Datei.**
@@ -46,8 +46,8 @@ Core enthält Models, Enums und Interfaces sowie gemeinsam genutzte Logik: Workf
 
 1. [src/NodePilot.Data/NodePilotDbContext.cs](../src/NodePilot.Data/NodePilotDbContext.cs) — alle `DbSet<>`s + `OnModelCreating` für Indexes/Constraints überfliegen. **Achte auf composite Indexes und Unique-Constraints** — die erzählen die Geschäftsregeln.
 2. [src/NodePilot.Data/MigrationBootstrapper.cs](../src/NodePilot.Data/MigrationBootstrapper.cs) — wie wird die DB beim Start aktualisiert. Kurz.
-3. [src/NodePilot.Data/CredentialStore.cs](../src/NodePilot.Data/CredentialStore.cs) — DPAPI-Encrypt/Decrypt. Das ist der einzige Ort, an dem Klartext-Passwörter durchlaufen.
-4. [src/NodePilot.Data/Migrations/](../src/NodePilot.Data/Migrations/) — nur die **drei jüngsten** Migrations öffnen, nicht alle. Du willst nur ein Gefühl bekommen, wie EF-Migrations hier aussehen (provider-agnostisch — siehe CLAUDE.md „Datenbank").
+3. [src/NodePilot.Data/CredentialStore.cs](../src/NodePilot.Data/CredentialStore.cs) — Ver-/Entschlüsselung über den konfigurierten `ISecretProtector` (`Secrets:Provider` = `Dpapi`|`AesGcm`). Hier werden die Credential-Passwörter ver- und entschlüsselt (globale Variablen und Notification-Regeln nutzen denselben `ISecretProtector`).
+4. [src/NodePilot.Data/Migrations/](../src/NodePilot.Data/Migrations/) — nur die **drei jüngsten** Migrations öffnen, nicht alle. Du willst nur ein Gefühl bekommen, wie EF-Migrations hier aussehen (provider-agnostisch — siehe CLAUDE.md „Database").
 
 ---
 
@@ -80,12 +80,12 @@ Mehr brauchst du anfangs nicht. WinRM-Tiefe lohnt erst, wenn du an `runScript` o
 
 **Schritt 4 — der Orchestrator:**
 
-- [StepRunner.cs](../src/NodePilot.Engine/Execution/StepRunner.cs) — führt **einen** Step aus (Retry-Loop, Timeout, Redaction, Persist).
+- [StepRunner.cs](../src/NodePilot.Engine/Execution/StepRunner.cs) — führt **einen** Step aus (Retry-Loop, Redaction, Persist); Step-Timeouts setzen die Activities selbst um (z. B. `config.timeoutSeconds` in `RunScriptActivity`).
 - [WorkflowEngine.cs](../src/NodePilot.Engine/WorkflowEngine.cs) — **die Datei**, die du dir Zeit nehmen musst. Such gezielt nach:
-  - `ExecuteWorkflowAsync` — Entry-Point eines Laufs.
-  - Wie wird die Ready-Queue gefüllt, was sind „Roots"? (siehe CLAUDE.md → „WorkflowEngine — Execution-Modell").
-  - Wie funktioniert das `inFlight`-Dict?
-  - Per-Step-DI-Scope: such die Stelle, an der pro Step ein neuer `IServiceScope` erzeugt wird.
+  - `ExecuteAsync` — Entry-Point eines Laufs.
+  - Wie wird die Ready-Queue gefüllt, was sind „Roots"? (siehe CLAUDE.md → „WorkflowEngine — execution model").
+  - Wie funktioniert das `inFlight`-Dict? (liegt in `Execution/WorkflowScheduler.cs`)
+  - Per-Step-DI-Scope: such die Stelle, an der pro Step ein neuer `IServiceScope` erzeugt wird (`CreateAsyncScope` in `Execution/StepRunner.cs`).
 - [StartupRecovery.cs](../src/NodePilot.Engine/Execution/StartupRecovery.cs) — Crash-Recovery beim Boot.
 
 **Schritt 5 — DI-Registrierung:**
@@ -102,7 +102,7 @@ Nur kurz, weil meiste Logik in Engine bleibt:
 
 1. [src/NodePilot.Scheduler/](../src/NodePilot.Scheduler/) — Ordnerstruktur ansehen.
 2. `TriggerOrchestrator` (BackgroundService, 5s-Scan-Loop) — die einzige Klasse, die du wirklich lesen musst.
-3. Eine `ITriggerSource`-Implementierung als Beispiel: Schedule oder Webhook.
+3. Eine `ITriggerSource`-Implementierung als Beispiel: Schedule oder FileWatcher (Webhooks laufen über den `WebhooksController`, nicht über eine Trigger-Source).
 
 ---
 
@@ -115,7 +115,7 @@ Nur kurz, weil meiste Logik in Engine bleibt:
   - Auth-Konfiguration (JWT + optional LDAP/Windows)
   - SignalR-Hub-Mapping (`/hubs/execution`)
   - SPA-Fallback (`MapFallbackToFile("index.html")`)
-- [AuthenticationSetup.cs](../src/NodePilot.Api/Hosting/AuthenticationSetup.cs) — JWT-Cookie + Bearer + CSRF.
+- [AuthenticationSetup.cs](../src/NodePilot.Api/Hosting/AuthenticationSetup.cs) — JWT-Cookie + Bearer; CSRF liegt in `Api/Security/CsrfMiddleware.cs`.
 
 **Schritt 2 — DTOs (vor den Controllern!):**
 
@@ -124,9 +124,9 @@ Nur kurz, weil meiste Logik in Engine bleibt:
 **Schritt 3 — Controller in der **richtigen** Reihenfolge:**
 
 1. [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — Login/Logout/Me, JWT-Cookie-Setting.
-2. [WorkflowsController.cs](../src/NodePilot.Api/Controllers/WorkflowsController.cs) — der Brot-und-Butter-Controller. CRUD + `/execute` + `/duplicate` + Edit-Lock-Endpoints (`/lock`, `/unlock`, `/publish`, `/force-unlock`).
-3. [WorkflowEditingController.cs](../src/NodePilot.Api/Controllers/WorkflowEditingController.cs) — Edit-Lock-Lifecycle. Lies parallel CLAUDE.md → „Edit-Lifecycle (SCOrch-style Edit-Lock)".
-4. [ExecutionsController.cs](../src/NodePilot.Api/Controllers/ExecutionsController.cs) — List, Cancel, Retry, Resume.
+2. [WorkflowsController.cs](../src/NodePilot.Api/Controllers/WorkflowsController.cs) — der Brot-und-Butter-Controller. CRUD + `/duplicate` + `/enable`/`/disable` + `/concurrency-limit` + `/contract`. Die Edit-Lock-Endpoints (`/lock`, `/unlock`, `/publish`, `/force-unlock`) liegen in `WorkflowEditingController.cs`.
+3. [WorkflowEditingController.cs](../src/NodePilot.Api/Controllers/WorkflowEditingController.cs) — Edit-Lock-Lifecycle. Lies parallel CLAUDE.md → „Edit lifecycle (SCOrch-style edit lock)".
+4. [ExecutionsController.cs](../src/NodePilot.Api/Controllers/ExecutionsController.cs) — List, `/execute`, Cancel, `/cancel-all`, Retry; Resume liegt in `ExecutionDebugController.cs`.
 5. [WebhooksController.cs](../src/NodePilot.Api/Controllers/WebhooksController.cs) + [ExternalTriggerController.cs](../src/NodePilot.Api/Controllers/ExternalTriggerController.cs) — anonyme Eingangstore.
 6. Den Rest überfliegen — sind alle nach gleichem Muster gebaut.
 
@@ -140,7 +140,7 @@ Nur kurz, weil meiste Logik in Engine bleibt:
 
 ### 2A. Bootstrap
 
-1. [main.tsx](../src/nodepilot-ui/src/main.tsx) — Vite-Entry, Provider-Stack.
+1. [main.tsx](../src/nodepilot-ui/src/main.tsx) — Vite-Entry (CSS, i18n, Telemetrie-Bootstrap); der Provider-Stack liegt in `App.tsx`.
 2. [App.tsx](../src/nodepilot-ui/src/App.tsx) — **die Routing-Karte**. Hier siehst du alle Pages auf einen Blick.
 3. [vite.config.ts](../src/nodepilot-ui/vite.config.ts) — Proxy-Konfiguration (5173 → 5000).
 
@@ -161,14 +161,14 @@ Starte mit **einfach**, eskaliere zu **komplex**:
 
 ### 2C. Designer-Komponenten (nur wenn du am Editor arbeitest)
 
-- [src/nodepilot-ui/src/components/designer/nodes/](../src/nodepilot-ui/src/components/designer/nodes/) — `ActivityNode`, `TriggerNode`, `JunctionNode` etc.
-- [src/nodepilot-ui/src/components/designer/edges/](../src/nodepilot-ui/src/components/designer/edges/) — Custom Edge mit Label und dem Pen-Tool (siehe CLAUDE.md → „Edge-Reshape").
-- [src/nodepilot-ui/src/components/designer/properties/](../src/nodepilot-ui/src/components/designer/properties/) — `PropertiesPanel` + per-Activity Config-Komponenten.
+- [src/nodepilot-ui/src/components/designer/nodes/](../src/nodepilot-ui/src/components/designer/nodes/) — `ActivityNode` (rendert auch Trigger und Junctions), `AgentTeamNode`, `GroupNode`, `StickyNoteNode`.
+- [src/nodepilot-ui/src/components/designer/edges/](../src/nodepilot-ui/src/components/designer/edges/) — Custom Edge mit Label und dem Pen-Tool (siehe [Styleguide § 7.2](workflow-styleguide.md)).
+- [src/nodepilot-ui/src/components/designer/properties/](../src/nodepilot-ui/src/components/designer/properties/) — per-Activity- und per-Trigger-Config-Komponenten; das `PropertiesPanel` selbst liegt in `components/designer/PropertiesPanel.tsx`.
 
 ### 2D. API-Client & State
 
 - [src/nodepilot-ui/src/api/](../src/nodepilot-ui/src/api/) — wie wird HTTP gegen Backend aufgerufen, wo lebt der Auth-Header.
-- Find Usages auf `useDesignStore` zeigt dir, was global im Zustand liegt vs. was per-Page-State ist.
+- `src/stores/` zeigt dir, was global im Zustand liegt vs. was per-Page-State ist (`useDesignStore` hält nur die gespeicherten Designer-Darstellungseinstellungen).
 
 ---
 
@@ -179,10 +179,10 @@ Starte mit **einfach**, eskaliere zu **komplex**:
 Nimm dir den User-Flow „User klickt **Run** auf einen Workflow" und folge dem Pfad:
 
 1. **UI:** Run-Button in WorkflowEditorPage oder WorkflowsPage → API-Call `POST /api/workflows/{id}/execute`.
-2. **Controller:** `WorkflowsController.Execute(...)` → erzeugt `WorkflowExecution`-Row mit Status=`Pending`/`Queued` → returnt 202.
+2. **Controller:** `ExecutionsController.Execute(...)` → erzeugt über die Execution-Dispatch die `WorkflowExecution`-Row mit Status=`Pending` → returnt 202.
 3. **Dispatch:** Verfolge `ExecutionDispatchOutboxItem` vom atomaren Admission-Commit über `ExecutionDispatchWorker` bis zum `IWorkflowEngine`.
-4. **Engine:** `WorkflowEngine.ExecuteWorkflowAsync` → Roots ermitteln → Ready-Queue füllen → `StepRunner` pro Node → Activity-Resolution via DI-Scope.
-5. **Activity:** `RunScriptActivity.ExecuteAsync` → Variable-Resolution → WinRM-Session → Output-Redaction → Result.
+4. **Engine:** `WorkflowEngine.ExecuteAsync` → Roots ermitteln → Ready-Queue füllen → `StepRunner` pro Node → Activity-Resolution via DI-Scope.
+5. **Activity:** `RunScriptActivity.ExecuteAsync` → Variable-Resolution → lokaler PowerShell-Prozess oder (mit Zielmaschine) WinRM-Session → Result; die Output-Redaction erfolgt danach im `StepRunner`.
 6. **Persist:** `StepExecution` wird mit Output + ErrorOutput + OutputParametersJson geschrieben.
 7. **Notify:** `IExecutionNotifier.StepCompletedAsync` → SignalR-Push an `/hubs/execution`.
 8. **UI:** ExecutionsPage / WorkflowEditorPage hört SignalR-Events ab und re-rendert.
@@ -195,8 +195,8 @@ Mach dir dabei eine handschriftliche Skizze (oder draw.io). **Wer eine eigene Sk
 
 Wenn du nur liest, vergisst du. Drei kleine Aufgaben, sortiert nach steigender Tiefe:
 
-1. **Trivial:** Setze einen Breakpoint in `RunScriptActivity.ExecuteAsync`, starte API+UI lokal (Postgres-Cluster vorher hochfahren, siehe CLAUDE.md „Projekt starten"), trigger einen Test-Workflow, beobachte die Variable-Resolution.
-2. **Mittel:** Füge eine neue Activity hinzu — z.B. `currentTime` die einfach `DateTime.UtcNow` als Output liefert. Folge der Checkliste in CLAUDE.md → „Architektur-Konventionen → Neue Activity". Du wirst genau einmal an jeder relevanten Stelle vorbeikommen.
+1. **Trivial:** Setze einen Breakpoint in `RunScriptActivity.ExecuteAsync`, starte API+UI lokal (Postgres-Cluster vorher hochfahren, siehe CLAUDE.md „Running the project"), trigger einen Test-Workflow, beobachte die Variable-Resolution.
+2. **Mittel:** Füge eine neue Activity hinzu — z.B. `currentTime` die einfach `DateTime.UtcNow` als Output liefert. Folge der Checkliste in CLAUDE.md → „Architecture conventions → New activity". Du wirst genau einmal an jeder relevanten Stelle vorbeikommen.
 3. **Anspruchsvoll:** Lies einen offenen Issue im GitHub-Tracker ([docs/agents/issue-tracker.md](agents/issue-tracker.md) für Setup) und versuche, ohne zu coden, allein aus dem Wissen welche Files angefasst werden müssten.
 
 ---
@@ -206,9 +206,9 @@ Wenn du nur liest, vergisst du. Drei kleine Aufgaben, sortiert nach steigender T
 Diese liest du, wenn du sie wirklich brauchst — nicht prophylaktisch:
 
 - **Sicherheit/Auth:** [docs/ldap-windows-sso.md](ldap-windows-sso.md), [src/NodePilot.Api/Security/](../src/NodePilot.Api/Security/)
-- **HA Active/Passive:** Cluster-Leader-Election (Memory-Pointer `project_ha_active_passive.md`)
+- **HA Active/Passive:** Cluster-Leader-Election ([ADR 0002](adr/0002-active-passive-ha.md), [enterprise-features.md](enterprise-features.md))
 - **Audit-Pipeline:** [src/NodePilot.Core/Audit/](../src/NodePilot.Core/Audit/) (`IAuditStager`) + [src/NodePilot.Api/Audit/](../src/NodePilot.Api/Audit/) (`AuditWriter`)
-- **KI-Features:** [docs/ai-features.md](ai-features.md), [src/NodePilot.Ai/](../src/NodePilot.Ai/) (LLM-Stack) + [src/NodePilot.Api/Ai/](../src/NodePilot.Api/Ai/) (nur HTTP-Glue: SSE-Writer, Error-Codes)
+- **KI-Features:** [docs/ai-features.md](ai-features.md), [src/NodePilot.Ai/](../src/NodePilot.Ai/) (LLM-Stack) + [src/NodePilot.Api/Ai/](../src/NodePilot.Api/Ai/) (HTTP-Glue: SSE-Writer, Error-Codes, plus die Knowledge-Reader für SQL/Settings und die Agent-Team-Draft-Auflösung)
 - **Deployment:** [deploy/README.md](../deploy/README.md)
 - **CLI:** [src/NodePilot.Cli/](../src/NodePilot.Cli/) — komplett eigenständig, nur HTTP-Client
 - **Testing-Patterns:** [tests/NodePilot.Engine.Tests/](../tests/NodePilot.Engine.Tests/) — schau dir 2–3 Tests an, dann hast du das Naming + Mocking-Pattern

@@ -6,7 +6,7 @@ curated set of tools. It is a thin HTTP client against the existing NodePilot RE
 like the `np` CLI — so it adds no new backend surface; every tool calls an existing endpoint (or
 computes in-process against `NodePilot.Core`).
 
-- **Project:** `src/NodePilot.Mcp/` (`net10.0-windows`, packaged as the dotnet tool `nodepilot-mcp`).
+- **Project:** `src/NodePilot.Mcp/` (`net10.0-windows`, executable `nodepilot-mcp.exe`, distributed via `dotnet publish`; not a dotnet tool).
 - **Transport:** stdio (default). Streamable HTTP is a documented future option (see [Transport](#transport)).
 - **Tests:** `tests/NodePilot.Mcp.Tests/` (xUnit + WireMock.Net + a stdio-process MCP smoke test).
 
@@ -143,7 +143,7 @@ authenticated user.)
 
 ### Workflow read (Viewer+)
 `list_workflows` · `get_workflow` · `get_workflow_definition` (redacted) · `get_workflow_contract` ·
-`list_workflow_versions` · `get_workflow_version` · `export_workflow`
+`list_workflow_versions` · `get_workflow_version` · `export_workflow` (Admin/Operator)
 
 ### Workflow editing (Operator+, lock→edit→publish)
 `validate_workflow_definition` (in-proc) · `lock_workflow` · `unlock_workflow` · `publish_workflow` ·
