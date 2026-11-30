@@ -106,7 +106,7 @@ Each run performs these steps:
 1. Check the signing-test contract, artifact integrity and deployment templates.
 2. Download pinned PostgreSQL 16.15 binaries and Inno Setup 6.7.4 from their official
    sources, checking SHA-256 before extraction or execution. Inno Setup must also
-   have a valid Authenticode signature. Stage the .NET and ASP.NET Core 10.0.13
+   have a valid Authenticode signature. Stage the .NET and ASP.NET Core 10.0.14
    installers through `Get-DotnetRuntimePayload.ps1`, verifying the vendor hashes,
    committed SHA-512 pins and Microsoft Authenticode signatures. Pass these exact
    runtime files to the server build instead of selecting the newest release.
