@@ -828,7 +828,7 @@
   {
     "slug": "powershell-try-catch",
     "status": "published",
-    "next": true,
+    "next": false,
     "source": "powershell-try-catch",
     "solution": "powershell-automation",
     "docs": "activities-reference",
@@ -871,8 +871,8 @@
   },
   {
     "slug": "powershell-execution-policy",
-    "status": "draft",
-    "next": false,
+    "status": "published",
+    "next": true,
     "source": "powershell-execution-policy",
     "solution": "powershell-automation",
     "docs": "activities-reference",
@@ -886,7 +886,7 @@
       "gmsa-scheduled-task",
       "powershell-51-and-7"
     ],
-    "publishedAt": null,
+    "publishedAt": "2026-12-01",
     "modifiedAt": null,
     "text": {
       "de": {
