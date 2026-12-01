@@ -849,7 +849,7 @@ function ExecutionStepRow({ step, mobile }: Readonly<{ step: StepExecution; mobi
   const output = (
     <>
       {step.errorOutput ? (
-        <span className="text-error">{step.errorOutput}</span>
+        <span data-step-error className="text-error">{step.errorOutput}</span>
       ) : step.output ? (
         <pre className="text-on-surface-variant whitespace-pre-wrap max-h-32 overflow-y-auto bg-surface-high rounded p-1.5 text-[11px] font-mono">{step.output}</pre>
       ) : !hasOutput ? (

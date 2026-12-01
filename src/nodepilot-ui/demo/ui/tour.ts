@@ -99,6 +99,10 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
   function evidenceRow(step: string) {
     return document.querySelector<HTMLElement>(`#np-main-scroll [data-step-id="${step}"]`);
   }
+  function scrollToEvidence(row: HTMLElement) {
+    const error = row.querySelector('[data-step-error]');
+    (error ?? row).scrollIntoView({ block: error ? 'center' : 'start', inline: 'nearest' });
+  }
   function syncEvidence() {
     if (!active || stage !== 'diagnose') { shownFailure = null; return; }
     for (const control of panel.querySelectorAll<HTMLButtonElement>('button[data-step]')) {
@@ -108,7 +112,7 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
     if (row && row !== shownFailure) {
       // The desktop list measures the expanded virtual row on its next frame.
       requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (row === shownFailure && row.isConnected) row.scrollIntoView({ block: 'center', inline: 'nearest' });
+        if (row === shownFailure && row.isConnected) scrollToEvidence(row);
       }));
     }
     shownFailure = row;
@@ -151,7 +155,7 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
           if (!row) return;
           row.tabIndex = -1;
           row.focus({ preventScroll: true });
-          row.scrollIntoView({ block: 'start', inline: 'nearest' });
+          scrollToEvidence(row);
         }, true);
         control.dataset.step = step;
         panel.append(control);
