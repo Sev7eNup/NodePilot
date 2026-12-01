@@ -5,6 +5,7 @@ import { groupOf, navGroupKey, navTitleKey, pageByPath } from '../data/nav'
 interface TopBarProps {
   /** Active content path, e.g. "getting-started/introduction". */
   current: string
+  menuOpen: boolean
   onOpenMenu: () => void
 }
 
@@ -12,7 +13,7 @@ interface TopBarProps {
  * Slim header above the content column. Brand, search, theme, language and repo link live
  * in the sidebar, so this carries only the mobile menu trigger and the breadcrumb.
  */
-export default function TopBar({ current, onOpenMenu }: TopBarProps) {
+export default function TopBar({ current, menuOpen, onOpenMenu }: TopBarProps) {
   const { t } = useTranslation()
   const page = pageByPath(current)
   const group = groupOf(current)
@@ -22,13 +23,15 @@ export default function TopBar({ current, onOpenMenu }: TopBarProps) {
       <button
         type="button"
         onClick={onOpenMenu}
+        aria-expanded={menuOpen}
+        aria-controls="doc-chapters"
         className="-ml-1 grid h-8 w-8 shrink-0 place-items-center rounded-lg text-on-surface-variant transition-colors hover:bg-surface-highest hover:text-on-surface lg:hidden"
         aria-label={t('ui.openNav')}
       >
         <Menu size={18} />
       </button>
 
-      <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm">
+      <nav aria-label={t('ui.breadcrumb')} className="flex min-w-0 items-center gap-1.5 text-sm">
         <span className="shrink-0 text-on-surface-variant">{t('ui.breadcrumbRoot')}</span>
         {group && (
           // Hidden on phones so the limited width goes to the page title.

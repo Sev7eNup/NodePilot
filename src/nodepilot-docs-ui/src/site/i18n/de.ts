@@ -165,8 +165,6 @@ export const de = {
     originalUi: 'Original-Web-UI',
     pause: 'Animation pausieren',
     resume: 'Animation abspielen',
-    pauseLabel: 'Animation des Ablaufbeispiels pausieren',
-    resumeLabel: 'Animation des Ablaufbeispiels abspielen',
     idle: 'Lokales Ablaufbeispiel · keine Systemverbindung',
     running: 'Simulierter Lauf · keine Systemverbindung',
     nodes: {

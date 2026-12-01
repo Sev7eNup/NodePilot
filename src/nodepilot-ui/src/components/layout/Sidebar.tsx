@@ -195,6 +195,7 @@ export function Sidebar({ mobileOpen = false, onClose }: Readonly<{ mobileOpen?:
 
   return (
     <aside
+      inert={isMobile && !mobileOpen}
       className={`np-sidebar flex flex-col h-full transition-all duration-200 ease-in-out ${
         isMobile
           ? `fixed inset-y-0 left-0 z-40 w-72 ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}`
@@ -228,7 +229,7 @@ export function Sidebar({ mobileOpen = false, onClose }: Readonly<{ mobileOpen?:
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="font-headline text-[16px] font-bold leading-none truncate bg-gradient-to-r from-primary to-primary-container bg-clip-text text-transparent">NodePilot</h1>
+                <span className="font-headline text-[16px] font-bold leading-none truncate bg-gradient-to-r from-primary to-primary-container bg-clip-text text-transparent">NodePilot</span>
                 <span className="np-brand-edition shrink-0">{t('nav:enterprise')}</span>
               </div>
               {/* Tagline is long enough to clip in the rail; small type plus wrapping keeps it fully readable. */}

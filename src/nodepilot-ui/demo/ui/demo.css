@@ -1,25 +1,21 @@
-/*
- * Demo chrome. Uses the app's design tokens so the bar follows the active skin instead of
- * fighting it; the hardcoded fallbacks only apply before the theme is attached.
- */
-
 .np-demo-bar {
   position: fixed;
   inset: auto 0 0 0;
-  z-index: 2147483000;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 0.75rem;
   padding: 0.5rem 1rem;
   font-size: 0.8125rem;
   line-height: 1.35;
-  color: var(--np-text, #e6edf3);
-  background: var(--np-surface-high, #161b22);
-  border-top: 1px solid var(--np-border, #30363d);
+  color: var(--color-on-surface);
+  background: var(--color-surface-high);
+  border-top: 1px solid var(--color-outline-variant);
   box-shadow: 0 -2px 12px rgb(0 0 0 / 25%);
 }
 
-.np-demo-bar--hidden {
+:is(.np-demo-bar, .np-demo-pill).np-demo-bar--hidden,
+body.np-tour-open .np-demo-bar__tour {
   display: none;
 }
 
@@ -30,8 +26,8 @@
   font-weight: 600;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--np-accent-on, #04121f);
-  background: var(--np-accent, #4493f8);
+  color: var(--color-on-primary);
+  background: var(--color-primary);
   border-radius: 999px;
 }
 
@@ -41,8 +37,8 @@
 }
 
 .np-demo-bar__actions {
-  flex: none;
   display: flex;
+  flex-wrap: wrap;
   gap: 0.375rem;
 }
 
@@ -50,57 +46,54 @@
 .np-demo-pill {
   padding: 0.25rem 0.75rem;
   font: inherit;
-  color: inherit;
+  color: var(--color-on-surface);
   cursor: pointer;
   background: transparent;
-  border: 1px solid var(--np-border, #30363d);
+  border: 1px solid var(--color-outline);
   border-radius: 6px;
 }
 
 .np-demo-bar__button:hover,
 .np-demo-pill:hover {
-  background: var(--np-surface-hover, #21262d);
+  background: var(--color-surface-highest);
 }
 
 .np-demo-bar__button--quiet {
   border-color: transparent;
-  opacity: 0.75;
 }
 
 .np-demo-pill {
   position: fixed;
   right: 1rem;
   bottom: 1rem;
-  z-index: 2147483000;
-  background: var(--np-surface-high, #161b22);
+  z-index: 20;
+  background: var(--color-surface-high);
   box-shadow: 0 2px 12px rgb(0 0 0 / 25%);
 }
 
-/* The bar covers the bottom edge; give the app room so nothing is hidden behind it. */
-body:has(.np-demo-bar:not(.np-demo-bar--hidden)) {
-  padding-bottom: 2.5rem;
+body:has(.np-demo-bar) #root .h-screen {
+  height: calc(100dvh - var(--np-demo-bar-height, 0px) - var(--np-tour-reserve, 0px));
 }
 
 @media (width <= 640px) {
   .np-demo-bar {
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 0.5rem;
+    max-height: 36dvh;
+    overflow: auto;
+    padding: 0.5rem 0.75rem max(0.5rem, env(safe-area-inset-bottom));
   }
 
-  .np-demo-bar__message {
-    flex-basis: 100%;
-    order: 3;
+  .np-demo-bar__actions {
+    grid-column: 1 / -1;
   }
 
-  /* The bar is two rows once it wraps. The single-row reserve above leaves the last few
-     pixels of the page underneath it, where a button can no longer be clicked. */
-  body:has(.np-demo-bar:not(.np-demo-bar--hidden)) {
-    padding-bottom: 5rem;
-  }
-
-  /* The app scrolls inside #np-main-scroll, so the body reserve above does not push its last
-     row clear of the bar. Every extra action here costs a row and buries another control, so
-     the way back to the website stays on wider viewports; the guided tour carries its own. */
-  .np-demo-bar__home {
-    display: none;
+  .np-demo-bar__button,
+  .np-demo-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 }

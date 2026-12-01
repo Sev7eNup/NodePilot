@@ -117,7 +117,7 @@ export function prerenderDocs(outDir, origin) {
       const home = `${prefix}${page.lang}/getting-started/introduction/`
       const navigation = corpusPaths(contentDir, page.lang).map(path =>
         `<li><a href="${prefix}${page.lang}/${path}/">${escapeText(locale.nav.pages[path])}</a></li>`).join('')
-      const body = `<div class="np-shell min-h-screen text-on-surface"><main class="mx-auto max-w-3xl px-6 py-8"><nav aria-label="Breadcrumb"><a href="${home}">NodePilot ${page.lang === 'de' ? 'Dokumentation' : 'Documentation'}</a></nav><article class="np-prose">${content}</article><details><summary>${page.lang === 'de' ? 'Alle Kapitel' : 'All chapters'}</summary><ul>${navigation}</ul></details></main></div>`
+      const body = `<div class="np-shell min-h-screen text-on-surface"><a class="np-skip" href="#doc-main">${escapeText(locale.ui.skipArticle)}</a><main class="mx-auto max-w-3xl px-6 py-8"><nav aria-label="${escapeText(locale.ui.breadcrumb)}"><a href="${home}">NodePilot ${page.lang === 'de' ? 'Dokumentation' : 'Documentation'}</a></nav><article id="doc-main" tabindex="-1" class="np-prose">${content}</article><details><summary>${page.lang === 'de' ? 'Alle Kapitel' : 'All chapters'}</summary><ul>${navigation}</ul></details></main></div>`
       html = html.replace('<div id="root"></div>', `<div id="root">${body}</div>`)
       const url = pageUrl(origin, address(page.lang, page.path), true)
       const schema = JSON.stringify({ '@context': 'https://schema.org', '@type': 'TechArticle', headline: navTitle, description: summarize(markdown), inLanguage: page.lang, url, mainEntityOfPage: url }).replace(/</g, '\\u003c')

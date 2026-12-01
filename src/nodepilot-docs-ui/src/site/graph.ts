@@ -62,22 +62,22 @@ export const LAYOUTS: { wide: GraphLayout; compact: GraphLayout } = {
     height: 315,
     nodes: {
       start: { x: 58, y: 150, box: 56 },
-      script: { x: 196, y: 150, box: 52 },
-      check: { x: 332, y: 150, box: 52 },
-      result: { x: 505, y: 74, box: 56 },
-      error: { x: 505, y: 228, box: 54 },
+      script: { x: 184, y: 150, box: 52 },
+      check: { x: 344, y: 150, box: 52 },
+      result: { x: 542, y: 74, box: 56 },
+      error: { x: 542, y: 238, box: 54 },
     },
-    minimap: { x: 548, y: 253, width: 80, height: 50 },
+    minimap: { x: 12, y: 253, width: 80, height: 50 },
   },
   compact: {
-    width: 420,
-    height: 340,
+    width: 288,
+    height: 394,
     nodes: {
-      start: { x: 48, y: 142, box: 48 },
-      script: { x: 148, y: 142, box: 44 },
-      check: { x: 248, y: 142, box: 44 },
-      result: { x: 362, y: 70, box: 48 },
-      error: { x: 362, y: 240, box: 46 },
+      start: { x: 60, y: 48, box: 44 },
+      script: { x: 228, y: 76, box: 44 },
+      check: { x: 60, y: 203, box: 44 },
+      result: { x: 228, y: 177, box: 44 },
+      error: { x: 228, y: 326, box: 44 },
     },
     minimap: null,
   },
@@ -128,9 +128,27 @@ export function edgeGeometry(sx: number, sy: number, tx: number, ty: number): Ed
   return { path, arrow, labelX: round(labelX), labelY: round(labelY) }
 }
 
-/** Edge geometry between two nodes of a layout, from the right edge of one box to the left edge of the other. */
+/** The compact diagram returns from the script's lower-left corner to the top of the service check.
+ * Both outgoing branches can then use the check's right-hand port. */
+function nextRowEdge(source: NodeLayout, target: NodeLayout): EdgeGeometry {
+  const sx = source.x - source.box / 2
+  const sy = source.y + source.box / 4
+  const tx = target.x
+  const ty = target.y - target.box / 2
+  const endY = ty - ARROW.length + 1
+  const bendX = (sx + tx) / 2
+  const bendY = (sy + endY) / 2
+  return {
+    path: `M${sx} ${sy} C${bendX} ${sy} ${tx} ${bendY} ${tx} ${endY}`,
+    arrow: `${tx},${ty} ${tx - ARROW.halfWidth},${ty - ARROW.length} ${tx + ARROW.halfWidth},${ty - ARROW.length}`,
+    labelX: round((sx + 3 * bendX + 4 * tx) / 8),
+    labelY: round((4 * sy + 3 * bendY + endY) / 8),
+  }
+}
+
 export function layoutEdge(layout: GraphLayout, from: NodeKey, to: NodeKey): EdgeGeometry {
   const source = layout.nodes[from]
   const target = layout.nodes[to]
+  if (target.x < source.x) return nextRowEdge(source, target)
   return edgeGeometry(source.x + source.box / 2, source.y, target.x - target.box / 2, target.y)
 }

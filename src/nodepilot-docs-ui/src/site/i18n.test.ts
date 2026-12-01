@@ -107,7 +107,7 @@ describe('static markup', () => {
   it('points docs links at existing docs pages', () => {
     const paths = [...markup.matchAll(/data-docs-path="([^"]*)"/g)].map((match) => match[1])
     expect(paths).toContain('')
-    expect(paths).toContain('getting-started/installation')
+    expect(paths).toContain('deployment/production')
     for (const path of paths.filter(Boolean)) expect(allPages.map((page) => page.path)).toContain(path)
     for (const [tag] of markup.matchAll(/<a\b[^>]*data-docs-path="[^"]*"[^>]*>/g)) {
       const path = tag.match(/data-docs-path="([^"]*)"/)?.[1] ?? ''

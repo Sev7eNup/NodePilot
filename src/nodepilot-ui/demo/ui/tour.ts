@@ -1,6 +1,6 @@
 import { FILE_WORKFLOW_ID } from '../run/fileScenario';
 import { getWorld, subscribeWorld } from '../state/world';
-import { demoLanguage } from './strings';
+import { demoLanguage, websiteHref } from './strings';
 import './tour.css';
 import { MOBILE_BREAKPOINT } from '../../src/hooks/useMediaQuery';
 import type { createBrowserRouter } from 'react-router';
@@ -26,7 +26,7 @@ const COPY = {
     wrong: 'Schau noch einmal auf die erfolgreichen Schritte vor File Copy und auf die Meldung „Access denied“.',
     doneTitle: 'Ursache gefunden', done: 'PowerShell hat die Datei erzeugt. File Copy scheitert an den Schreibrechten im Zielordner unter System32. Prüfe Zielpfad und Berechtigungen des Ausführungskontos. Ein erneuter Lauf ohne Änderung würde wieder scheitern.',
     takeaway: 'Du hast einen Workflow gestartet, seine Ausgaben geprüft und einen Fehler auf die betroffene Activity eingegrenzt.',
-    directTitle: 'Finde die Ursache', directDiagnose: 'Dieser vorbereitete Lauf ist fehlgeschlagen. Suche in der Tabelle den roten Schritt „File Copy: configuration“. Vergleiche seine Fehlermeldung mit dem erfolgreichen PowerShell-Schritt davor. Warum konnte die Datei nicht kopiert werden?',
+    directTitle: 'Finde die Ursache', directDiagnose: 'Dieser vorbereitete Lauf ist fehlgeschlagen. Lies bei „File Copy: configuration“ die Fehlermeldung. Vergleiche sie mit dem erfolgreichen PowerShell-Schritt davor. Warum konnte die Datei nicht kopiert werden?',
     directTakeaway: 'Du hast einen vorhandenen Fehler untersucht und die Ursache anhand der Schritt-Ergebnisse eingegrenzt.', overview: 'Alle zehn Aufgaben',
     website: 'Zurück zur NodePilot-Website', explore: 'Demo frei erkunden', restart: 'Datei-Beispiel ausprobieren', failedTitle: 'Dieser Lauf ist nicht erfolgreich', failed: 'Öffne die Ausführung und prüfe ihre Fehlermeldung. Du kannst danach zum Workflow zurückkehren und mit environment = Test erneut starten.',
     progress: 'Activities abgeschlossen', resume: 'Zur Aufgabe zurück',
@@ -47,7 +47,7 @@ const COPY = {
     wrong: 'Look again at the successful steps before File Copy and the “Access denied” message.',
     doneTitle: 'You found the cause', done: 'PowerShell created the file. File Copy fails because the execution account cannot write to the destination under System32. Check the destination and account permissions. Retrying without a change would fail again.',
     takeaway: 'You started a workflow, checked its outputs and traced a failure to the activity responsible.',
-    directTitle: 'Find the cause', directDiagnose: 'This prepared execution failed. Find the red “File Copy: configuration” step in the table. Compare its error with the successful PowerShell step before it. Why could the file not be copied?',
+    directTitle: 'Find the cause', directDiagnose: 'This prepared execution failed. Read the error from “File Copy: configuration”. Compare it with the successful PowerShell step before it. Why could the file not be copied?',
     directTakeaway: 'You investigated an existing failure and traced its cause using the step results.', overview: 'All ten tasks',
     website: 'Back to the NodePilot website', explore: 'Explore the demo', restart: 'Try the file example', failedTitle: 'This execution did not succeed', failed: 'Open the execution and inspect its error. You can then return to the workflow and run again with environment = Test.',
     progress: 'activities completed', resume: 'Return to the task',
@@ -58,27 +58,21 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
   const additional = mountAdditionalTours(router);
   const panel = document.createElement('aside');
   panel.className = 'np-tour'; panel.hidden = true;
-  panel.setAttribute('aria-label', COPY[demoLanguage()].title);
   let stage: Stage = 'start';
   let active = false;
   let baseline = new Set<string>();
   let executionId: string | null = null;
   let feedback = false;
   let activeMode: 'file' | 'diagnose' = 'file';
-  const requestedLanguage = new URLSearchParams(location.search).get('lang');
   const workflowRoute = `/workflows/${FILE_WORKFLOW_ID}`;
   const mobile = window.matchMedia(MOBILE_BREAKPOINT);
+  let shownFailure: HTMLElement | null = null;
   const startRoute = () => mobile.matches ? '/workflows' : workflowRoute;
   const failure = () => getWorld().executions.find(run => run.workflowId === FILE_WORKFLOW_ID && run.status === 'Failed' && baseline.has(run.id));
   const navigate = (path: string, replace = false) => {
     const target = new URL(path, location.origin);
-    const current = new URLSearchParams(router.state.location.search);
-    for (const key of ['lang', 'tour']) {
-      const value = current.get(key);
-      if (value && !target.searchParams.has(key)) target.searchParams.set(key, value);
-    }
     if (active) target.searchParams.set('tour', activeMode);
-    if (requestedLanguage && !target.searchParams.has('lang')) target.searchParams.set('lang', requestedLanguage);
+    target.searchParams.set('lang', demoLanguage());
     void router.navigate(target.pathname + target.search, { replace });
   };
   const resultRoute = (id: string) => `/executions?id=${encodeURIComponent(id)}`;
@@ -102,10 +96,28 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
     if (!run) return;
     stage = 'diagnose'; feedback = false; navigate(resultRoute(run.id)); render();
   }
+  function evidenceRow(step: string) {
+    return document.querySelector<HTMLElement>(`#np-main-scroll [data-step-id="${step}"]`);
+  }
+  function syncEvidence() {
+    if (!active || stage !== 'diagnose') { shownFailure = null; return; }
+    for (const control of panel.querySelectorAll<HTMLButtonElement>('button[data-step]')) {
+      control.disabled = !evidenceRow(control.dataset.step!);
+    }
+    const row = evidenceRow('fileCopy');
+    if (row && row !== shownFailure) {
+      // The desktop list measures the expanded virtual row on its next frame.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (row === shownFailure && row.isConnected) row.scrollIntoView({ block: 'center', inline: 'nearest' });
+      }));
+    }
+    shownFailure = row;
+  }
   function render() {
     if (!active) return;
     document.body.classList.toggle('np-tour-execution', router.state.location.pathname === '/demo/executions');
     const copy = COPY[demoLanguage()];
+    panel.setAttribute('aria-label', copy.title);
     const focusedAction = panel.contains(document.activeElement) ? (document.activeElement as HTMLElement)?.dataset.tourAction : undefined;
     panel.replaceChildren(); panel.dataset.stage = stage; panel.dataset.tour = activeMode;
     const header = text('div', ''); header.className = 'np-tour-header';
@@ -131,6 +143,19 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
     }
     if (stage === 'case') panel.append(button(copy.openFailure, 'failure', showFailure));
     if (stage === 'diagnose') {
+      const de = demoLanguage() === 'de';
+      for (const [step, label] of [['fileCopy', de ? 'Fehler bei File Copy anzeigen' : 'Show the File Copy error'],
+        ['powershell', de ? 'PowerShell-Ergebnis anzeigen' : 'Show the PowerShell result']]) {
+        const control = button(label, step, () => {
+          const row = evidenceRow(step);
+          if (!row) return;
+          row.tabIndex = -1;
+          row.focus({ preventScroll: true });
+          row.scrollIntoView({ block: 'start', inline: 'nearest' });
+        }, true);
+        control.dataset.step = step;
+        panel.append(control);
+      }
       for (const choice of ['script', 'permission', 'service'] as const) panel.append(button(copy[choice], choice, () => {
         if (choice === 'permission') stage = 'done'; else feedback = true;
         render();
@@ -142,7 +167,7 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
       // The tour covers the demo banner, so its own way back to the project website belongs
       // here — a visitor who came straight into the tour has none otherwise.
       const home = text('a', copy.website);
-      home.href = '/';
+      home.href = websiteHref();
       home.target = '_blank';
       home.rel = 'noopener noreferrer';
       home.dataset.tourAction = 'website';
@@ -165,6 +190,7 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
     const atTask = currentUrl.pathname === expectedUrl.pathname && currentUrl.searchParams.get('id') === expectedUrl.searchParams.get('id');
     if (!atTask && !['success', 'failed'].includes(stage)) panel.append(button(copy.resume, 'resume', () => navigate(route), true));
     const notice = text('small', copy.notice); notice.className = 'np-tour-notice'; panel.append(notice);
+    syncEvidence();
     if (focusedAction) panel.querySelector<HTMLElement>(`[data-tour-action="${focusedAction}"]`)?.focus({ preventScroll: true });
   }
   function start(mode: 'file' | 'diagnose' = 'file') {
@@ -184,10 +210,16 @@ export function mountTour(router: ReturnType<typeof createBrowserRouter>): { sta
     stage = current.status === 'Running' ? 'running' : current.status === 'Succeeded' ? 'success' : 'failed';
     render();
   });
-  const resize = new ResizeObserver(() => document.body.style.setProperty('--np-tour-height', `${panel.getBoundingClientRect().height}px`));
+  const resize = new ResizeObserver(() => {
+    if (active) document.body.style.setProperty('--np-tour-height', `${panel.getBoundingClientRect().height}px`);
+  });
   resize.observe(panel);
   const unsubscribeRouter = router.subscribe(render);
+  const stepsWatch = new MutationObserver(syncEvidence);
+  stepsWatch.observe(document.getElementById('root')!, { childList: true, subtree: true });
+  const languageWatch = new MutationObserver(render);
+  languageWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   const requested = new URLSearchParams(location.search).get('tour');
   if (requested === 'file' || requested === 'diagnose') start(requested);
-  return { start(mode = 'file') { if (isNewMissionId(mode)) additional.start(mode); else start(mode); }, dispose() { unsubscribeRouter(); end(); unsubscribe(); resize.disconnect(); panel.remove(); additional.dispose(); } };
+  return { start(mode = 'file') { if (isNewMissionId(mode)) additional.start(mode); else start(mode); }, dispose() { unsubscribeRouter(); end(); unsubscribe(); resize.disconnect(); languageWatch.disconnect(); stepsWatch.disconnect(); panel.remove(); additional.dispose(); } };
 }

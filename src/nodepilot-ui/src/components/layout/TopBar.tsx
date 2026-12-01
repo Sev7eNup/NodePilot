@@ -225,7 +225,7 @@ function HostIdentityInfo() {
 function Field({ label, value }: Readonly<{ label: string; value: string }>) {
   return (
     <span className="inline-flex items-baseline gap-1">
-      <span className="text-[10px] font-label uppercase tracking-wide text-outline">{label}</span>
+      <span className="text-xs font-label uppercase tracking-wide text-on-surface-variant">{label}</span>
       <span className="font-medium text-on-surface-variant">{value}</span>
     </span>
   );

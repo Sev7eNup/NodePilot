@@ -26,6 +26,18 @@ test.describe('static SEO content', () => {
     expect(sitemap).toContain(`<loc>${baseURL}/tutorials/</loc>`)
     expect(sitemap).toContain(`<loc>${baseURL}/en/tutorials/</loc>`)
   })
+  test('the native mobile menu works without the site script', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/en/blog/')
+    await expect(page.locator('#sidebar')).toBeHidden()
+    const menu = page.locator('.static-nav')
+    await menu.locator('summary').focus()
+    await page.keyboard.press('Enter')
+    const tour = menu.locator('a[href="/en/walkthrough/"]')
+    await expect(tour).toBeVisible()
+    await tour.click()
+    await expect(page).toHaveURL('/en/walkthrough/')
+  })
   for (const language of ['de', 'en']) {
     test(`${language}: every page contains its content, self canonical and reciprocal languages without JS`, async ({ page, request, baseURL }) => {
       for (const route of siteRoutes) {
@@ -77,9 +89,13 @@ test.describe('static SEO content', () => {
 test('language URLs, navigation metadata, history and article links stay consistent', async ({ page, baseURL }) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
-  await page.goto('/blog/first-workflow/?source=test#3-powershell-skript-hinterlegen')
+  await page.goto('/blog/first-workflow/?source=test')
+  const section = page.locator('#article-body h2').nth(2)
+  const fragment = await section.getAttribute('id')
+  await page.evaluate(id => { location.hash = id! }, fragment)
   await page.locator('.header-lang [data-lang="en"]').click()
   await expect(page).toHaveURL(/\/en\/blog\/first-workflow\/\?source=test#/)
+  expect(decodeURIComponent(new URL(page.url()).hash.slice(1))).toBe(await section.getAttribute('id'))
   await expect(page.locator('#article-title')).toHaveText('Creating a first workflow with NodePilot')
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', `${baseURL}/en/blog/first-workflow/`)
   await page.reload()
@@ -107,6 +123,20 @@ for (const width of [390, 1440]) {
     }
   })
 }
+
+test('an article follows the system colour until the reader chooses a skin', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/blog/first-workflow/')
+  const toggle = page.locator('#theme-toggle')
+  await expect(toggle).toHaveAccessibleName('Dark-Modus')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(toggle).toHaveAccessibleName('Light-Modus')
+  await toggle.click()
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(toggle).toHaveAccessibleName('Dark-Modus')
+  await expect(page.locator('html')).not.toHaveClass(/\bdark\b/)
+})
 
 test('article navigation loads only the selected body and keeps body text out of shared JavaScript', async ({ page, request }) => {
   await page.goto('/blog/first-workflow/')

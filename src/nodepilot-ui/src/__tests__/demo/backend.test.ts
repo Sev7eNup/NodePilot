@@ -396,6 +396,13 @@ describe('contracts read through the real clients', () => {
     expect(steps).toEqual([...steps].sort((a, b) => b - a));
   });
 
+  it('filters the whole execution history by ID before returning a page', async () => {
+    const oldest = getWorld().executions.at(-1)!;
+    const page = await getPage<{ id: string }>(`/executions?search=${oldest.id.toUpperCase()}`, 1, 1);
+    expect(page.total).toBe(1);
+    expect(page.items.map(row => row.id)).toEqual([oldest.id]);
+  });
+
   it('rejects an unknown execution sort like the server does', async () => {
     await expect(api.get('/executions?sortBy=bogus')).rejects.toMatchObject({ status: 400 });
     await expect(api.get('/executions?sortBy=started&sortDir=sideways')).rejects.toMatchObject({ status: 400 });

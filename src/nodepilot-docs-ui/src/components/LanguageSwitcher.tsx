@@ -2,6 +2,7 @@ import { useLocation, useNavigate } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { LANGUAGES, LANGUAGE_LABELS, persistLang, type Lang } from '../i18n/languages'
 import { docPath } from '../lib/docPath'
+import { sectionPosition } from '../lib/sections'
 
 /**
  * Language control for the sidebar footer: a segmented `DE | EN`.
@@ -29,7 +30,12 @@ export default function LanguageSwitcher({ lang, current }: { lang: Lang; curren
             // Confirming the active language also makes it an explicit preference.
             onClick={() => {
               persistLang(code)
-              if (!active) navigate(`${docPath(code, current)}${location.search}${location.hash}`)
+              if (!active) {
+                const section = sectionPosition(location.hash)
+                navigate(`${docPath(code, current)}${location.search}${section === -1 ? location.hash : ''}`, {
+                  state: section === -1 ? null : { section },
+                })
+              }
             }}
             className={active ? 'is-active' : undefined}
             aria-current={active ? 'true' : undefined}

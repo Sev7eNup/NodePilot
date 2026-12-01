@@ -35,3 +35,6 @@ html.dark .experience-mission{--mission-text:var(--mission-accent)}
 @media(max-width:900px){.experience-missions{grid-template-columns:1fr}.experience-intro{padding:24px 0}.experience-mission{padding:26px}.experience-mission h2{max-width:calc(100% - 92px);font-size:26px}.experience-mission-number{font-size:60px}}
 /* On a phone the corner number would leave the title too little room; it is decoration only. */
 @media(max-width:520px){.experience-mission-number{display:none}.experience-mission h2{max-width:none;margin-top:0}}
+
+@media(min-width:1024px){.mission-mobile-only{display:none}}
+@media(max-width:1023px){.mission-desktop-only{display:none}}

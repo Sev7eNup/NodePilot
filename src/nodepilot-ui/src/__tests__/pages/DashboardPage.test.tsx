@@ -119,7 +119,7 @@ describe('DashboardPage', () => {
         status: 'Running', startedAt: new Date().toISOString(), triggeredBy: 'manual' }],
     })));
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: /Live workflow/ }));
+    await userEvent.click(await screen.findByRole('link', { name: /Live workflow/ }));
     expect(screen.getByTestId('location')).toHaveTextContent('/workflows/wf-live');
   });
 
@@ -189,9 +189,9 @@ describe('DashboardPage', () => {
       ],
     })));
     renderPage();
-    const scheduled = await screen.findByRole('button', { name: /Scheduled run/ });
+    const scheduled = await screen.findByRole('link', { name: /Scheduled run/ });
     expect(within(scheduled).getByTitle('scheduleTrigger')).toBeInTheDocument();
-    const queued = screen.getByRole('button', { name: /Queued run/ });
+    const queued = screen.getByRole('link', { name: /Queued run/ });
     expect(within(queued).getByText('Pending')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Currently Running/ })).toHaveTextContent('2');
   });

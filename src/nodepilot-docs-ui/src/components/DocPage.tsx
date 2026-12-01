@@ -1,27 +1,73 @@
-import { useEffect, useRef } from 'react'
-import { Link, useLocation } from 'react-router'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { Trans, useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight } from '@carbon/icons-react'
 import DocMarkdown from './DocMarkdown'
 import { getContent, hasTranslation } from '../lib/content'
-import { navTitleKey, neighbors } from '../data/nav'
+import { navTitleKey, neighbors, pageByPath } from '../data/nav'
 import { DEFAULT_LANG, type Lang } from '../i18n/languages'
 import { docPath } from '../lib/docPath'
 import Toc from './Toc'
+import { updateDocsHead } from '../lib/docs-head'
+import { fragmentId, headingSelector } from '../lib/sections'
 
-export default function DocPage({ lang, path }: { lang: Lang; path: string }) {
+export default function DocPage({ lang, path, initialMarkdown }: { lang: Lang; path: string; initialMarkdown?: string }) {
   const { t } = useTranslation()
-  const markdown = getContent(lang, path)
+  const [markdown, setMarkdown] = useState(initialMarkdown)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const exists = hasTranslation(lang, path) || hasTranslation(DEFAULT_LANG, path)
   const articleRef = useRef<HTMLElement>(null)
-  const { hash } = useLocation()
+  const location = useLocation()
+  const passage = location.state?.passage
+  const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!exists || markdown !== undefined) return
+    let active = true
+    getContent(lang, path).then(source => {
+      if (active) setMarkdown(source)
+    }).catch(() => { if (active) setLoadFailed(true) })
+    return () => { active = false }
+  }, [exists, lang, path, markdown])
+
+  useEffect(() => {
+    if (exists && markdown === undefined) return
+    const title = pageByPath(path) ? `${t(navTitleKey(path))}${t('meta.titleSuffix')}` : t('meta.title')
+    updateDocsHead(lang, path, title, markdown)
+  }, [exists, markdown, lang, path, t])
 
   // Reset scroll on navigation. The document is the scroller; an inner scroller would break
   // `scroll-padding-top` for TOC jumps and deep links.
   useEffect(() => {
-    if (hash) {
-      try { document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView() } catch { /* Invalid fragment: keep the page usable. */ }
+    if (markdown === undefined) return
+    const mark = articleRef.current?.querySelector<HTMLElement>('mark.np-search-passage')
+    if (mark && passage) {
+      const headings = Array.from(articleRef.current!.querySelectorAll(headingSelector))
+      const heading = headings.filter(h => h.contains(mark) || h.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)
+      if (heading && fragmentId(location.hash) !== heading.id) {
+        navigate({ pathname: location.pathname, search: location.search, hash: heading.id }, { replace: true, state: location.state })
+        return
+      }
+      mark.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
+      mark.focus({ preventScroll: true })
+      return
+    }
+    const section = location.state?.section
+    if (Number.isInteger(section)) {
+      const target = articleRef.current?.querySelectorAll(headingSelector)[section]
+      navigate({ pathname: location.pathname, search: location.search, hash: target?.id ?? '' }, { replace: true, state: null })
+    } else if (location.hash) {
+      const target = document.getElementById(fragmentId(location.hash))
+      target?.scrollIntoView({ block: 'start' })
+      target?.focus({ preventScroll: true })
     } else window.scrollTo({ top: 0, behavior: 'instant' })
-  }, [path, lang, hash])
+  }, [markdown, location, navigate, passage])
+
+  if (exists && markdown === undefined) {
+    return <p role="status" className="p-6">{loadFailed
+      ? <a href={window.location.href}>{t('ui.retryArticle')}</a>
+      : t('ui.loading')}</p>
+  }
 
   if (!markdown) {
     return (
@@ -63,11 +109,11 @@ export default function DocPage({ lang, path }: { lang: Lang; path: string }) {
             </div>
           )}
 
-          <DocMarkdown markdown={markdown} lang={lang} path={path} />
+          <DocMarkdown markdown={markdown} lang={lang} path={path} passage={passage} />
 
           <hr className="my-10" />
 
-          <nav className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <nav aria-label={t('ui.adjacentChapters')} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {prev ? (
               <FooterLink kind="prev" lang={lang} path={prev.path} />
             ) : (

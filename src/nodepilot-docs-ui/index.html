@@ -51,8 +51,7 @@
          Must stay a classic, non-deferred script; a module (or defer/async) runs after parsing
          and the flash returns. It is a file rather than inline because the API serves this
          bundle at /docs under a `script-src 'self'` CSP with no nonce, which blocks inline
-         script — see src/lib/document-head.test.ts. useTheme seeds its state from the class it
-         sets. -->
+         script — see src/lib/document-head.test.ts. -->
     <script src="/theme-init.js"></script>
   </head>
   <body>

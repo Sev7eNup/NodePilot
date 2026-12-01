@@ -56,12 +56,16 @@ describe('workflow example geometry', () => {
     }
   })
 
-  it('connects edges from left to right', () => {
+  it('attaches each arrowhead to the receiving port', () => {
     for (const layout of Object.values(LAYOUTS)) {
       for (const [, from, to] of EDGES) {
         const edge = layoutEdge(layout, from, to)
-        const start = Number(edge.path.split(' ')[0].slice(1))
-        expect(start).toBeLessThan(layout.nodes[to].x - layout.nodes[to].box / 2)
+        const target = layout.nodes[to]
+        const topPort = layout === LAYOUTS.compact && from === 'script'
+        const tip = parsePoints(edge.arrow)[0]
+        expect(tip).toEqual(topPort
+          ? [target.x, target.y - target.box / 2]
+          : [target.x - target.box / 2, target.y])
       }
     }
   })

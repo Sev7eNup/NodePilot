@@ -42,6 +42,13 @@ for (const width of [390, 768, 1440]) {
     await page.goto('/walkthrough/')
     await expect(page.locator('[data-tour="file"]')).toBeVisible()
     await expect(page.locator('[data-tour="maintenance"]')).toBeVisible()
+    const build = page.locator('[data-mission="build"]')
+    if (width < 1024) {
+      await expect(build.locator('[data-tour="build"]')).toBeHidden()
+      await expect(build.getByRole('link', { name: /Mobile Tour/ })).toHaveAttribute('href', '/demo/?tour=diagnose&lang=de')
+    } else {
+      await expect(build.locator('[data-tour="build"]')).toBeVisible()
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.screenshot({ path: test.info().outputPath(`entry-${width}.png`), fullPage: true })
   })

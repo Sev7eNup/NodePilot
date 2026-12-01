@@ -22,6 +22,7 @@ import { installAnchorGuard } from './net/anchors';
 import { demoRoutes } from './handlers';
 import { createFakeHubConnection } from './hub/fakeHub';
 import { mountDemoBanner } from './ui/banner';
+import { demoLanguage } from './ui/strings';
 import { mountTour } from './ui/tour';
 
 function bootstrap(): void {
@@ -36,7 +37,7 @@ function bootstrap(): void {
   installAnchorGuard();
   setExecutionHubFactory(createFakeHubConnection);
 
-  setDocsHref('/docs/');
+  setDocsHref(() => `/docs/${demoLanguage()}/getting-started/introduction/`);
 }
 
 void (async () => {

@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const demoUrl = `http://127.0.0.1:${process.env.DEMO_PORT ?? 4180}/demo/`;
+
 /**
  * Playwright config for the browser demo.
  *
@@ -17,14 +19,14 @@ export default defineConfig({
   workers: 1,
   reporter: process.env.CI ? [['html', { open: 'never' }], ['github']] : 'list',
   use: {
-    baseURL: 'http://127.0.0.1:4180/demo/',
+    baseURL: demoUrl,
     trace: 'on-first-retry',
     viewport: { width: 1440, height: 900 },
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     command: 'npm run build:demo && node e2e/demo-server.mjs',
-    url: 'http://127.0.0.1:4180/demo/',
+    url: demoUrl,
     // Never reuse: reusing a server someone left running serves a stale `dist-demo`, and the
     // suite then reports green for a bundle that is not the one under test. The build takes
     // seconds; a false pass costs far more.

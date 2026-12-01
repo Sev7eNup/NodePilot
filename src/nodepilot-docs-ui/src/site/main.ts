@@ -76,7 +76,7 @@ const videoDialog = $<HTMLDialogElement>('#video-dialog')
 const videoPlayer = $<HTMLVideoElement>('#video-player')
 const sidebar = $('#sidebar')
 const menuButton = $<HTMLButtonElement>('#menu-button')
-const backdrop = $<HTMLButtonElement>('#nav-backdrop')
+const backdrop = $<HTMLElement>('#nav-backdrop')
 const main = $('#main-content')
 const toast = $('#toast')
 const screenreaderStatus = $('#screenreader-status')
@@ -114,17 +114,6 @@ for (const body of $$('[data-legal]')) {
   body.innerHTML = LEGAL_TEXTS[`./legal/${body.dataset.legal}.de.html`] ?? ''
 }
 
-// The compact icon rail hides the labels, so each item carries its label as name and tooltip.
-function labelNavItems(): void {
-  for (const link of $$('.nav-item')) {
-    const label = link.querySelector('span')?.textContent?.trim()
-    if (label) {
-      link.setAttribute('aria-label', label)
-      link.title = label
-    }
-  }
-}
-
 function setMenu(open: boolean, restoreFocus = false): void {
   const mobile = window.innerWidth <= 760
   const isOpen = open && mobile
@@ -133,6 +122,8 @@ function setMenu(open: boolean, restoreFocus = false): void {
   document.body.classList.toggle('menu-open', isOpen)
   menuButton.setAttribute('aria-expanded', String(isOpen))
   renderMenuLabel()
+  main.inert = isOpen
+  for (const element of $$('.site-header .brand, .header-middle, .header-actions > :not(#menu-button), .skip-link')) element.inert = isOpen
   sidebar.inert = mobile && !isOpen
   if (isOpen) requestAnimationFrame(() => $('.main-nav a', sidebar).focus())
   else if (restoreFocus && mobile) menuButton.focus()
@@ -144,6 +135,9 @@ function renderMenuLabel(): void {
 
 // The documentation reads the same key, so the choice carries over between the two.
 const THEME_KEY = 'np-docs-theme'
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+let selectedTheme = false
+try { selectedTheme = ['dark', 'light'].includes(localStorage.getItem(THEME_KEY) ?? '') } catch { /* Storage is optional. */ }
 const themeToggle = $<HTMLButtonElement>('#theme-toggle')
 
 // The button names the mode a click switches to.
@@ -153,7 +147,15 @@ function renderThemeToggle(): void {
   themeToggle.title = label
 }
 
+systemTheme.addEventListener('change', event => {
+  if (selectedTheme) return
+  document.documentElement.classList.toggle('dark', event.matches)
+  renderThemeToggle()
+  setProductTab(currentProductTab)
+})
+
 themeToggle.addEventListener('click', () => {
+  selectedTheme = true
   const dark = !document.documentElement.classList.contains('dark')
   document.documentElement.classList.toggle('dark', dark)
   try {
@@ -536,7 +538,7 @@ function layoutEdgeLabels(): void {
 function renderGraph(): void {
   const width = $('.flow-canvas').clientWidth
   if (!width) return
-  graphLayout = width < 430 ? LAYOUTS.compact : LAYOUTS.wide
+  graphLayout = width < 560 ? LAYOUTS.compact : LAYOUTS.wide
   const layout = graphLayout
   $<SVGSVGElement>('#workflow-svg').setAttribute('viewBox', `0 0 ${layout.width} ${layout.height}`)
   for (const key of NODE_KEYS) renderNode(key, layout)
@@ -643,7 +645,6 @@ function renderDemo(): void {
   if (!playButton) return
   const demo = t().demo
   $('span', playButton).textContent = demoPaused ? demo.resume : demo.pause
-  playButton.setAttribute('aria-label', demoPaused ? demo.resumeLabel : demo.pauseLabel)
   playButton.classList.toggle('is-paused', demoPaused)
   $('#simulation-label').textContent = demoRun ? demo.running : demo.idle
 }
@@ -802,13 +803,30 @@ function currentPath(): string {
   return path.startsWith(basePath) ? path.slice(basePath.length) : path.replace(/^\/+/, '')
 }
 
+function translatedFragment(): string {
+  let id: string
+  try { id = decodeURIComponent(location.hash.slice(1)) } catch { return location.hash }
+  const translated = document.getElementById(id)?.dataset.translatedId
+  return translated ? `#${encodeURIComponent(translated)}` : location.hash
+}
+
+function updateLanguageLinks(): void {
+  for (const link of $$<HTMLAnchorElement>('a[data-lang]')) {
+    const url = new URL(link.href)
+    url.search = location.search
+    url.searchParams.delete('lang')
+    url.hash = link.dataset.lang === currentLang() ? location.hash : translatedFragment()
+    link.href = url.href
+  }
+}
+
 /** Opens this page in the chosen language, keeping query and fragment, and remembers the choice. */
 function setLanguage(link: HTMLAnchorElement): void {
   const value = link.dataset.lang
   if (!isLang(value)) return
   persistLang(value)
   if (value === currentLang()) return
-  location.assign(`${link.href}${location.search}${location.hash}`)
+  location.assign(link.href)
 }
 
 window.addEventListener('pagehide', () => {
@@ -820,10 +838,11 @@ let route = resolveRoute(currentPath())
 const urlLang = routeLanguage(currentPath())
 // Explicit English links keep their language. Unprefixed addresses stay German unless the visitor saved
 // a choice: redirecting by browser language would also send search engine crawlers to the English page.
-const preferredLang = urlLang === 'en' ? 'en' : (readStoredLang() ?? 'de')
+const requestedLang = new URLSearchParams(location.search).get('lang')
+const preferredLang = urlLang === 'en' ? 'en' : requestedLang && isLang(requestedLang) ? requestedLang : (readStoredLang() ?? 'de')
 const preferredPath = localizedPath(route, preferredLang)
 if (route.page !== 'notfound' && routeLanguage(preferredPath) !== urlLang) {
-  location.replace(`${basePath}${preferredPath}/${location.search}${location.hash}`)
+  location.replace(`${basePath}${preferredPath}/${location.search}${translatedFragment()}`)
 } else {
   setBasePrefix(basePrefix)
   applyLanguage(urlLang)
@@ -833,7 +852,16 @@ if (route.page !== 'notfound' && routeLanguage(preferredPath) !== urlLang) {
   if (!document.getElementById(`${route.page}-page`)) route = { page: 'notfound' }
   renderSiteContent(document, route, currentLang(), basePath)
   renderSiteHead(document, route, currentLang(), siteOrigin)
-  labelNavItems()
+  updateLanguageLinks()
+  window.addEventListener('hashchange', updateLanguageLinks)
+  const tableObserver = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      const area = target as HTMLElement
+      area.tabIndex = area.scrollWidth > area.clientWidth ? 0 : -1
+    }
+  })
+  for (const area of $$('.article-table-scroll')) tableObserver.observe(area)
+  document.documentElement.classList.add('site-ready')
   setMenu(false)
   setProductTab(currentProductTab)
   applyBlogFilter(false)

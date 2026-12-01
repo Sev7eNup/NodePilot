@@ -6,14 +6,13 @@ import TopBar from './components/TopBar'
 import DocPage from './components/DocPage'
 import SearchModal from './components/SearchModal'
 import { availablePages } from './lib/content'
-import { navTitleKey, pageByPath } from './data/nav'
 import { detectLang, parseLocation } from './i18n/languages'
 import { docPath } from './lib/docPath'
-import { updateDocsHead } from './lib/docs-head'
+import type { Lang } from './i18n/languages'
 
 const FALLBACK_HOME = 'getting-started/introduction'
 
-export default function App() {
+export default function App({ initialChapter }: { initialChapter: { lang: Lang | null; path: string; markdown?: string } }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const location = useLocation()
@@ -37,18 +36,12 @@ export default function App() {
     document.documentElement.lang = lang
   }, [lang, i18n])
 
-  // Every address is its own prerendered file and carries its own title; navigating inside the
-  // page has to keep that true, or the tab and any bookmark keep the title of the page before.
-  useEffect(() => {
-    if (!lang) return
-    updateDocsHead(lang, page, pageByPath(page) ? `${t(navTitleKey(page))}${t('meta.titleSuffix')}` : t('meta.title'))
-  }, [lang, page, t])
-
   // Close mobile drawer on navigation.
   useEffect(() => setMenuOpen(false), [location.pathname])
 
   // Global Ctrl/Cmd+K toggles the search modal.
   const openSearch = useCallback(() => setSearchOpen(true), [])
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -65,29 +58,21 @@ export default function App() {
 
   return (
     <div className="np-shell flex min-h-screen text-on-surface">
+      <a className="np-skip" href="#doc-main">{t('ui.skipArticle')}</a>
       <Sidebar
         lang={lang}
         current={page}
         open={menuOpen}
-        onClose={() => setMenuOpen(false)}
+        onClose={closeMenu}
         onOpenSearch={openSearch}
       />
 
-      {/* Drawer backdrop: below the rail (z-40), above the sticky TopBar (z-20). */}
-      {menuOpen && (
-        <button
-          type="button"
-          aria-label={t('ui.closeNav')}
-          onClick={() => setMenuOpen(false)}
-          className="fixed inset-0 z-30 bg-black/40 backdrop-blur-sm lg:hidden"
-        />
-      )}
-
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar current={page} onOpenMenu={() => setMenuOpen(true)} />
+        <TopBar current={page} menuOpen={menuOpen} onOpenMenu={() => setMenuOpen(true)} />
 
-        <main className="min-w-0 flex-1">
-          <DocPage lang={lang} path={page} />
+        <main id="doc-main" tabIndex={-1} className="min-w-0 flex-1">
+          <DocPage key={`${lang}/${page}`} lang={lang} path={page}
+            initialMarkdown={initialChapter.lang === lang && initialChapter.path === page ? initialChapter.markdown : undefined} />
         </main>
 
         <footer className="border-t border-outline-variant/60 px-6 py-5 text-center text-xs text-on-surface-variant">
@@ -95,7 +80,8 @@ export default function App() {
         </footer>
       </div>
 
-      <SearchModal lang={lang} open={searchOpen} onClose={() => setSearchOpen(false)} />
+      {searchOpen && <SearchModal lang={lang} onClose={() => setSearchOpen(false)}
+        onChoose={() => { setSearchOpen(false); setMenuOpen(false) }} />}
     </div>
   )
 }

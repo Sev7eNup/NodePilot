@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { Asleep, ChevronRight, Close, Download, Home, Light, LogoGithub, PlayFilledAlt, Search } from '@carbon/icons-react'
@@ -6,6 +6,7 @@ import { navGroups, navGroupKey, navTitleKey, type NavPage } from '../data/nav'
 import { useTheme } from '../lib/useTheme'
 import { siteRoot } from '../lib/siteContext'
 import { docPath } from '../lib/docPath'
+import { cycleDialogFocus } from '../lib/dialogFocus'
 import LanguageSwitcher from './LanguageSwitcher'
 import type { Lang } from '../i18n/languages'
 import logoLight from '../assets/logo-light.png'
@@ -22,26 +23,34 @@ interface SidebarProps {
   onOpenSearch: () => void
 }
 
-/**
- * Full-height navigation rail. One <aside> serves both layouts: a sticky 292px rail from
- * `lg` up and an off-canvas drawer below it. The mobile branch uses `max-lg:` instead of
- * `lg:` overrides because a `translate` surviving into the desktop layout would make the
- * element a containing block for `position: fixed` descendants and its own stacking context.
- */
+const mobileWidth = '(width < 64rem)'
+function subscribeWidth(notify: () => void) {
+  const media = window.matchMedia(mobileWidth)
+  media.addEventListener('change', notify)
+  return () => media.removeEventListener('change', notify)
+}
+
 export default function Sidebar({ lang, current, open, onClose, onOpenSearch }: SidebarProps) {
   const { theme, toggle } = useTheme()
   // Read once per mount: the marker is baked into the served HTML and never changes.
   const root = siteRoot()
   const { t } = useTranslation()
   const logo = theme === 'dark' ? logoDark : logoLight
+  const mobile = useSyncExternalStore(subscribeWidth, () => window.matchMedia(mobileWidth).matches)
+  const modal = useRef<HTMLDialogElement>(null)
 
-  return (
+  useLayoutEffect(() => {
+    if (!open) return
+    if (!mobile) { onClose(); return }
+    const dialog = modal.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [open, mobile, onClose])
+
+  const rail = (
     <aside
-      className={`np-sidebar np-sidebar-expanded flex flex-col
-        max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:w-72
-        max-lg:duration-200 max-lg:ease-in-out
-        ${open ? 'max-lg:translate-x-0' : 'is-closed max-lg:invisible max-lg:-translate-x-full'}
-        lg:sticky lg:top-0 lg:h-screen lg:shrink-0`}
+      id="doc-chapters"
+      className="np-sidebar np-sidebar-expanded flex h-full flex-col lg:sticky lg:top-0 lg:h-screen lg:shrink-0"
     >
       {/* Brand */}
       <div className="flex items-start gap-2 px-[18px] pt-[22px] pb-0">
@@ -56,7 +65,7 @@ export default function Sidebar({ lang, current, open, onClose, onOpenSearch }: 
               </span>
               <span className="np-brand-edition shrink-0">{t('ui.brandEdition')}</span>
             </div>
-            <p className="mt-1 truncate text-[10px] font-semibold uppercase leading-none tracking-[0.09em] text-on-surface-variant/70">
+            <p className="mt-1 truncate text-xs font-semibold uppercase leading-tight tracking-[0.04em] text-on-surface-variant">
               {t('ui.tagline')}
             </p>
           </div>
@@ -89,7 +98,7 @@ export default function Sidebar({ lang, current, open, onClose, onOpenSearch }: 
       </div>
 
       {/* Nav scrolls on its own so the footer controls stay pinned. */}
-      <nav className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-[22px] pt-1">
+      <nav aria-label={t('ui.chapters')} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-[22px] pt-1">
         {navGroups.map((group, gi) => (
           <SidebarGroup
             key={group.id}
@@ -135,10 +144,10 @@ export default function Sidebar({ lang, current, open, onClose, onOpenSearch }: 
             shipped inside the product has no such neighbours, so it renders neither link. */}
         {root && (
           <>
-            <a href={root} className="np-skin-btn" aria-label={t('ui.website')} title={t('ui.website')}>
+            <a href={`${root}${lang === 'en' ? 'en/' : '?lang=de'}`} className="np-skin-btn" aria-label={t('ui.website')} title={t('ui.website')}>
               <Home size={16} />
             </a>
-            <a href={`${root}demo/`} className="np-skin-btn" aria-label={t('ui.liveDemo')} title={t('ui.liveDemo')}>
+            <a href={`${root}demo/?lang=${lang}`} className="np-skin-btn" aria-label={t('ui.liveDemo')} title={t('ui.liveDemo')}>
               <PlayFilledAlt size={16} />
             </a>
           </>
@@ -156,6 +165,14 @@ export default function Sidebar({ lang, current, open, onClose, onOpenSearch }: 
       </div>
     </aside>
   )
+
+  if (!mobile) return rail
+  return <dialog ref={modal} className="np-drawer" aria-label={t('ui.chapters')}
+    onKeyDown={cycleDialogFocus}
+    onCancel={event => { event.preventDefault(); onClose() }}
+    onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+    {rail}
+  </dialog>
 }
 
 function SidebarGroup({

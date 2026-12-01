@@ -9,7 +9,7 @@ const FENCE = /^(```|~~~)/
 const SKIP_LINE = /^(#|>|\||:::|<!--|\s*[-*+]\s|\s*\d+\.\s|\s*$)/
 
 /** Inline markdown that would read as noise in a search result. */
-function stripInline(text: string): string {
+export function stripInline(text: string): string {
   return text
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -22,7 +22,7 @@ function stripInline(text: string): string {
 }
 
 /** Cuts at the last word boundary that still fits, so no word is left half-written. */
-function truncate(text: string, max: number): string {
+export function truncate(text: string, max: number): string {
   if (text.length <= max) return text
   const cut = text.slice(0, max - 1)
   const lastSpace = cut.lastIndexOf(' ')

@@ -4,11 +4,15 @@ import { additionalMissions } from './missions'
 
 export function experienceMarkup(lang: Lang, base: string): string {
   const copy = messages[lang].experience
+  const mobileTours = new Set(['diagnose', 'file', 'machine', 'maintenance'])
+  const desktopHint = lang === 'de' ? 'Diese Tour braucht den Desktop-Designer.' : 'This tour requires the desktop designer.'
+  const mobileAction = lang === 'de' ? 'Mobile Tour: Fehler untersuchen' : 'Mobile tour: diagnose a failure'
   const card = (mission: { id: string; title: string; text: string; steps: readonly string[]; duration: string }, number: number) => `<article class="experience-mission" data-mission="${mission.id}">
     <span class="experience-mission-number" aria-hidden="true">${String(number).padStart(2, '0')}</span>
     <h2>${mission.title}</h2><p>${mission.text}</p>
     <ol>${mission.steps.map(step => `<li>${step}</li>`).join('')}</ol>
-    <div class="experience-mission-action"><a class="button ${number === 1 ? 'button-primary' : 'button-secondary'}" data-tour="${mission.id}">${copy.moreAction}</a><span class="experience-mission-duration">${mission.duration}</span></div>
+    <div class="experience-mission-action${mobileTours.has(mission.id) ? '' : ' mission-desktop-only'}"><a class="button ${number === 1 ? 'button-primary' : 'button-secondary'}" data-tour="${mission.id}">${copy.moreAction}</a><span class="experience-mission-duration">${mission.duration}</span></div>
+    ${mobileTours.has(mission.id) ? '' : `<div class="mission-mobile-only"><p>${desktopHint}</p><a class="button button-secondary" href="${base}demo/?tour=diagnose&amp;lang=${lang}">${mobileAction}</a></div>`}
   </article>`
   const build = additionalMissions[lang].find(mission => mission.id === 'build')!
   const extra = additionalMissions[lang].filter(mission => mission.id !== 'build').map((mission, index) => card(mission, index + 4)).join('')

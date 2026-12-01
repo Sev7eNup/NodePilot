@@ -88,11 +88,18 @@ describe('prerenderDocs', () => {
 
   it('ships the actual chapter with heading anchors and links before JavaScript runs', () => {
     const page = read('de/getting-started/quickstart/index.html')
-    expect(page).toContain('<h1 id="schnelleinstieg">Schnelleinstieg</h1>')
+    expect(page).toMatch(/<h1 id="schnelleinstieg" tabindex="-1">Schnelleinstieg<\/h1>/i)
     expect(page).toContain('hostInfo')
     expect(page).toContain('href="../../../de/getting-started/installation/"')
     expect(page).toContain('"@type":"TechArticle"')
     expect(page).not.toContain('<div id="root"></div>')
+  })
+
+  it('keeps section positions aligned across translated chapter outlines', () => {
+    const outline = html => Array.from(html.matchAll(/<h([1-6]) id="/g), match => match[1])
+    for (const { path } of allPages) {
+      expect(outline(read(`de/${path}/index.html`)), path).toEqual(outline(read(`en/${path}/index.html`)))
+    }
   })
 
   it('points each page at itself and at its translation', () => {
