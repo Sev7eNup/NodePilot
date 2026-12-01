@@ -8,7 +8,7 @@
  * the same thing — the button just makes that discoverable.
  */
 import './demo.css';
-import { demoStrings } from './strings';
+import { demoStrings, websiteHref } from './strings';
 
 const HIDDEN_CLASS = 'np-demo-bar--hidden';
 
@@ -59,7 +59,7 @@ export function mountDemoBanner(onReset: () => void, onTour?: () => void): () =>
   // same-origin link that would leave the demo through the patched fetch instead.
   const home = document.createElement('a');
   home.className = 'np-demo-bar__button np-demo-bar__button--quiet np-demo-bar__home';
-  home.href = '/';
+  home.href = websiteHref();
   home.target = '_blank';
   home.rel = 'noopener noreferrer';
   home.textContent = strings.website;
@@ -68,6 +68,7 @@ export function mountDemoBanner(onReset: () => void, onTour?: () => void): () =>
   const restore = button(strings.restore, strings.restore, 'np-demo-pill', () => {
     bar.classList.remove(HIDDEN_CLASS);
     restore.classList.add(HIDDEN_CLASS);
+    dismissButton.focus();
   });
   restore.classList.add(HIDDEN_CLASS);
 
@@ -75,14 +76,20 @@ export function mountDemoBanner(onReset: () => void, onTour?: () => void): () =>
   const dismissButton = button(strings.dismiss, strings.dismiss, 'np-demo-bar__button np-demo-bar__button--quiet', () => {
     bar.classList.add(HIDDEN_CLASS);
     restore.classList.remove(HIDDEN_CLASS);
+    restore.focus();
   });
   const tourButton = onTour ? button(strings.tour, strings.tour, 'np-demo-bar__button', onTour) : null;
+  if (tourButton) tourButton.classList.add('np-demo-bar__tour');
 
   actions.append(home, resetButton, dismissButton);
   if (tourButton) actions.prepend(tourButton);
 
   bar.append(badge, message, actions);
   document.body.append(bar, restore);
+  const resize = new ResizeObserver(() => {
+    document.body.style.setProperty('--np-demo-bar-height', `${bar.getBoundingClientRect().height}px`);
+  });
+  resize.observe(bar);
 
   // The banner is plain DOM and is built once, so a visitor switching the language inside the
   // app left it in the language it started in. The app writes its language onto <html>, which
@@ -92,6 +99,7 @@ export function mountDemoBanner(onReset: () => void, onTour?: () => void): () =>
     badge.textContent = next.badge;
     message.textContent = next.message;
     home.textContent = next.website;
+    home.href = websiteHref();
     home.title = next.website;
     resetButton.textContent = next.reset;
     resetButton.title = next.resetTitle;
@@ -108,6 +116,8 @@ export function mountDemoBanner(onReset: () => void, onTour?: () => void): () =>
   languageWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 
   return () => {
+    resize.disconnect();
+    document.body.style.removeProperty('--np-demo-bar-height');
     languageWatch.disconnect();
     bar.remove();
     restore.remove();

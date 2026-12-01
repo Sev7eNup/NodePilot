@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contentByLang, getContent, hasTranslation } from './content'
+import { chapters, getContent, hasTranslation } from './content'
 import { allPages, navGroups } from '../data/nav'
 import de from '../i18n/locales/de.json'
 import en from '../i18n/locales/en.json'
@@ -29,7 +29,7 @@ describe('content / nav parity', () => {
     const known = new Set(allPages.map((p) => p.path))
     const orphans: string[] = []
     for (const lang of LANGUAGES) {
-      for (const path of Object.keys(contentByLang[lang])) {
+      for (const path of Object.keys(chapters[lang])) {
         if (!known.has(path)) orphans.push(`${lang}/${path}`)
       }
     }
@@ -37,7 +37,7 @@ describe('content / nav parity', () => {
   })
 
   it('keeps both language trees on the same set of paths', () => {
-    const [first, ...rest] = LANGUAGES.map((lang) => Object.keys(contentByLang[lang]).sort())
+    const [first, ...rest] = LANGUAGES.map((lang) => Object.keys(chapters[lang]).sort())
     for (const other of rest) expect(other).toEqual(first)
   })
 
@@ -84,28 +84,27 @@ describe('content / nav parity', () => {
 })
 
 describe('getContent', () => {
-  it('returns the requested language', () => {
+  it('returns the requested language', async () => {
     const path = allPages[0].path
-    expect(getContent('de', path)).toBe(contentByLang.de[path])
-    expect(getContent('en', path)).toBe(contentByLang.en[path])
-    expect(getContent('de', path)).not.toBe(getContent('en', path))
+    expect(await getContent('de', path)).toContain('NodePilot')
+    expect(await getContent('de', path)).not.toBe(await getContent('en', path))
   })
 
-  it('falls back to the default language for an untranslated page', () => {
+  it('falls back to the default language for an untranslated page', async () => {
     // Simulated instead of fixtured because the corpus is complete, as asserted above.
     // This pins the fallback that keeps a half-translated page readable.
     const path = allPages[0].path
-    const original = contentByLang.de[path]
+    const original = chapters.de[path]
     try {
-      delete contentByLang.de[path]
+      delete chapters.de[path]
       expect(hasTranslation('de', path)).toBe(false)
-      expect(getContent('de', path)).toBe(contentByLang[DEFAULT_LANG][path])
+      expect(await getContent('de', path)).toBe(await getContent(DEFAULT_LANG, path))
     } finally {
-      contentByLang.de[path] = original
+      chapters.de[path] = original
     }
   })
 
-  it('returns undefined for an unknown page in every language', () => {
-    for (const lang of LANGUAGES) expect(getContent(lang, 'does/not/exist')).toBeUndefined()
+  it('returns undefined for an unknown page in every language', async () => {
+    for (const lang of LANGUAGES) expect(await getContent(lang, 'does/not/exist')).toBeUndefined()
   })
 })

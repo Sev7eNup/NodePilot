@@ -78,6 +78,8 @@ test.describe('explicit language choices', () => {
       await page.goto(path)
       await expect(page.locator('html')).toHaveAttribute('lang', 'de')
       await expect(page.locator('h1')).toBeVisible()
+      await expect(page.locator('.header-lang')).toHaveText('Nur Deutsch')
+      await expect(page.locator('a[data-lang]')).toHaveCount(0)
       expect(new URL(page.url()).pathname).toBe(path)
       expect(await page.evaluate(key => localStorage.getItem(key), STORAGE_KEY)).toBeNull()
     }

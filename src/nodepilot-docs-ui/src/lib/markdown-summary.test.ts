@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { summarize } from './markdown-summary'
-import { contentByLang } from './content'
+import { searchCorpus } from './content'
 import { LANGUAGES } from '../i18n/languages'
 
 describe('summarize', () => {
@@ -60,9 +60,9 @@ describe('summarize', () => {
     expect(summary).not.toMatch(/\s…$/)
   })
 
-  it('gives every documentation page a description', () => {
+  it('gives every documentation page a description', async () => {
     for (const lang of LANGUAGES) {
-      for (const [path, markdown] of Object.entries(contentByLang[lang])) {
+      for (const [path, markdown] of Object.entries(await searchCorpus(lang))) {
         const summary = summarize(markdown)
         // Shorter than this, a result snippet says little and SEO checks flag it.
         expect(summary.length, `${lang}/${path}`).toBeGreaterThanOrEqual(120)

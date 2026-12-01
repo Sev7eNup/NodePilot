@@ -12,6 +12,34 @@ for (const id of IDS) {
   });
 }
 
+test('saves the maintenance task on a phone with the notice visible', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto('./?tour=maintenance&lang=en');
+  const card = page.getByTestId('mobile-card-list').locator('.np-card').filter({ hasText: 'Patch night' });
+  await card.getByTitle('Edit').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type="time"]').first().fill('23:00');
+  await dialog.getByRole('button', { name: 'Update', exact: true }).click();
+  await expect(page.locator('.np-tour')).toHaveAttribute('data-stage', 'done');
+  await expect(card).toContainText('23:00');
+});
+
+for (const lang of ['de', 'en']) {
+  test(`desktop tasks offer a working mobile alternative in ${lang}`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 740 });
+    for (const id of ['build', 'decision', 'parallel', 'service', 'live', 'versions']) {
+      await page.goto(`./?tour=${id}&lang=${lang}`);
+      const guide = page.locator('.np-tour');
+      await expect(guide).toHaveAttribute('data-stage', 'desktop');
+      await expect(guide).toContainText('1024');
+      await guide.getByRole('link', { name: /auf diesem gerät|on this device/i }).click();
+      await expect(guide).toHaveAttribute('data-stage', 'diagnose');
+      await guide.locator('[data-tour-action="permission"]').click();
+      await expect(guide).toHaveAttribute('data-stage', 'done');
+    }
+  });
+}
+
 // The designer ignores a Run click until the workflow has loaded, and the name field fills from it.
 async function waitForLoadedWorkflow(page: import('@playwright/test').Page) {
   await expect(page.getByRole('textbox', { name: /Workflow name/ })).not.toHaveValue('');

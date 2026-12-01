@@ -28,7 +28,7 @@ const server = createServer((request, response) => {
   const { pathname } = new URL(request.url, `http://localhost:${PORT}`)
 
   // A sibling of the demo, so the in-app documentation link has somewhere real to point.
-  if (pathname === '/docs/' || pathname === '/docs') {
+  if (/^\/docs\/(?:de|en)\/getting-started\/introduction\/$/.test(pathname)) {
     response.writeHead(200, { 'content-type': TYPES['.html'] })
     response.end('<!doctype html><title>Docs</title><h1>Documentation</h1>')
     return

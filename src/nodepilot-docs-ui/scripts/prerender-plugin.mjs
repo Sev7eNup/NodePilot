@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseHTML } from 'linkedom'
 import { keepPage, llmsTxt, originPrefix, rewriteRelativeUrls, robots, routePages, setBaseMeta, sitemap } from '../src/site/prerender.ts'
-import { renderSiteContent, renderSiteHead } from '../src/site/seo.ts'
+import { renderSiteContent, renderSiteHead, sectionHeadings } from '../src/site/seo.ts'
 import { resolveRoute } from '../src/site/router.ts'
 import { experienceMarkup } from '../src/site/experience/markup.ts'
 
@@ -39,6 +39,19 @@ export function prerenderSite(outDir, origin, preview = process.env.NP_BLOG_PREV
     previewMeta.setAttribute('content', preview ? '1' : '0')
     document.head.appendChild(previewMeta)
     renderSiteContent(document, page.route, page.lang, prefix, page.route.page === 'article' ? articleBody(page.route.slug, page.lang) : undefined)
+    if (page.route.page === 'article') {
+      const other = page.lang === 'de' ? 'en' : 'de'
+      const alternate = document.createElement('div')
+      alternate.innerHTML = articleBody(page.route.slug, other)
+      const headings = sectionHeadings(document.getElementById('article-body'))
+      const translations = sectionHeadings(alternate)
+      // Paired editions share their outline. Preserve explicit IDs in independently structured translations.
+      const parallel = headings.length === translations.length && headings.every((h, i) => h.tagName === translations[i].tagName)
+      for (const [index, heading] of headings.entries()) {
+        const translated = parallel ? translations[index] : translations.find(candidate => candidate.id === heading.id)
+        if (translated) heading.setAttribute('data-translated-id', translated.id)
+      }
+    }
     renderSiteHead(document, page.route, page.lang, origin)
     const target = join(root, page.file)
     mkdirSync(dirname(target), { recursive: true })

@@ -85,11 +85,8 @@ export default function Toc({
       <ul className="border-l border-outline-variant text-sm">
         {headings.map((h) => (
           <li key={h.id} className="-ml-px">
-            <button
-              type="button"
-              onClick={() =>
-                document.getElementById(h.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              }
+            <a href={`#${encodeURIComponent(h.id)}`}
+              aria-current={active === h.id ? 'location' : undefined}
               className={`-ml-px block w-full border-l-2 py-1 text-left transition-colors ${
                 h.level === 3 ? 'pl-6' : 'pl-3'
               } ${
@@ -99,7 +96,7 @@ export default function Toc({
               }`}
             >
               {h.text}
-            </button>
+            </a>
           </li>
         ))}
       </ul>

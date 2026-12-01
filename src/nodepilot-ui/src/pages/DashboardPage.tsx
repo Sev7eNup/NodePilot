@@ -23,7 +23,7 @@ import {
 } from '@carbon/icons-react';
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import { api } from '../api/client';
@@ -261,7 +261,7 @@ export function DashboardPage() {
         </div>
         <div className="np-fade-up flex flex-col" style={{ animationDelay: '90ms' }}>
           <div className="np-card p-4 flex flex-col overflow-hidden flex-1">
-            <h3 className="font-semibold text-on-surface mb-2 flex items-center gap-2 shrink-0">
+            <h2 className="font-semibold text-on-surface mb-2 flex items-center gap-2 shrink-0">
               <CircleDash size={16} className="text-blue-500 animate-spin" />
               {t('dashboard:currentlyRunning')}
               {stats.running.length > 0 && (
@@ -269,11 +269,11 @@ export function DashboardPage() {
                   {stats.running.length}
                 </span>
               )}
-            </h3>
+            </h2>
             {/* Keep the long list out of grid intrinsic sizing; it scrolls inside the row height. */}
             <div className="relative flex-1 min-h-[220px] xl:min-h-0">
               <div className="absolute inset-0 overflow-y-auto">
-                <RunningList items={stats.running} longRunningSeconds={stats.longRunningSeconds} onOpen={(id) => navigate(`/workflows/${id}`)} />
+                <RunningList items={stats.running} longRunningSeconds={stats.longRunningSeconds} />
               </div>
             </div>
           </div>
@@ -282,10 +282,10 @@ export function DashboardPage() {
       {/* Trend over the selected window, drawn as a gradient area chart. */}
       <div className="np-card p-5 mb-5 np-fade-up" style={{ animationDelay: '120ms' }} aria-busy={windowStatus === 'loading'}>
         <div className="flex items-center justify-between mb-2">
-          <h3 className="font-semibold text-on-surface flex items-center gap-2">
+          <h2 className="font-semibold text-on-surface flex items-center gap-2">
             <Activity size={16} className="text-primary" />
             {t('dashboard:executionsWindow', { window: windowLabel })}
-          </h3>
+          </h2>
           <div className="flex items-center gap-3 text-xs text-on-surface-variant">
             <span className="flex items-center gap-1"><span className="w-2 h-2 bg-green-500 rounded-sm" /> {t('dashboard:succeeded')}</span>
             <span className="flex items-center gap-1"><span className="w-2 h-2 bg-red-500 rounded-sm" /> {t('dashboard:failed')}</span>
@@ -319,15 +319,15 @@ export function DashboardPage() {
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 mb-5">
         <Panel title={t('dashboard:armedTriggers')} icon={FlashFilled} iconClass="text-amber-500" divided>
-          <ArmedTriggersList items={stats.armedTriggers ?? []} onOpen={(id) => navigate(`/workflows/${id}`)} />
+          <ArmedTriggersList items={stats.armedTriggers ?? []} />
         </Panel>
 
         <Panel title={t('dashboard:topWorkflows')} icon={Growth} iconClass="text-emerald-500" divided>
-          <TopWorkflowsList items={stats.topWorkflows} onOpen={(id) => navigate(`/workflows/${id}`)} />
+          <TopWorkflowsList items={stats.topWorkflows} />
         </Panel>
 
         <Panel title={t('dashboard:failingWorkflows')} icon={DocumentUnknown} iconClass="text-red-500" divided>
-          <FailingWorkflowsList items={stats.failingWorkflows} onOpen={(id) => navigate(`/workflows/${id}`)} />
+          <FailingWorkflowsList items={stats.failingWorkflows} />
         </Panel>
       </div>
       <div className="mb-5">
@@ -357,7 +357,7 @@ export function DashboardPage() {
         )}
 
         <Panel title={t('dashboard:editLocks')} icon={Locked} iconClass="text-indigo-500">
-          <EditLocksList items={stats.editLocks} onOpen={(id) => navigate(`/workflows/${id}`)} />
+          <EditLocksList items={stats.editLocks} />
         </Panel>
       </div>
     </div>
@@ -408,9 +408,9 @@ function HeroGauge({
   const runningSuffix = running > 0 ? ` · ${running}↻` : '';
   return (
     <div className="np-card np-card-hero p-4 sm:p-6 h-full flex flex-col" aria-busy={windowStatus === 'loading'}>
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant">
+      <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-on-surface-variant">
         <CheckmarkFilled size={12} className="shrink-0" style={{ color }} />
-        <span className="truncate">{t('dashboard:successRateWindow', { window: windowLabel })}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{t('dashboard:successRateWindow', { window: windowLabel })}</span>
       </div>
       <div className="relative flex-1 min-h-[150px] sm:min-h-[210px]">
         {windowStatus !== 'ready' ? <WindowPending status={windowStatus} className="absolute inset-0 flex items-center justify-center" /> : <>
@@ -451,7 +451,7 @@ function KpiGrid({ stats, windowLabel, windowStatus }: Readonly<{ stats: Dashboa
         icon={Screen} iconColor="text-on-surface-variant"
         label={t('dashboard:machines')} value={formatNumber(stats.machinesTotal)}
         hint={t('dashboard:machinesReachable', { count: stats.machinesReachable })}
-        hintColor={machinesAllOnline ? undefined : 'text-amber-600'}
+        hintColor={machinesAllOnline ? undefined : 'text-on-warning-container'}
       />
       <RetryKpiCard retryStats={stats.retryStats} windowLabel={windowLabel} windowStatus={windowStatus} />
       <QueueKpiCard stats={stats} />
@@ -502,7 +502,7 @@ function QueueKpiCard({ stats }: Readonly<{ stats: DashboardStats }>) {
   const { t } = useTranslation(['dashboard']);
   return (
     <div className="np-card p-4 min-w-0 flex flex-col justify-center">
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant">
+      <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-on-surface-variant">
         <TaskComplete size={12} className="shrink-0" />
         <span>{t('dashboard:queueDepth')}</span>
       </div>
@@ -574,9 +574,9 @@ function KpiCard({
   const { t } = useTranslation(['dashboard']);
   return (
     <div className="np-card p-4 min-w-0 flex flex-col justify-center" aria-busy={windowStatus ? windowStatus === 'loading' : undefined}>
-      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-on-surface-variant">
+      <div className="flex items-center gap-1.5 text-xs uppercase tracking-wider font-semibold text-on-surface-variant">
         <Icon size={12} className={`${iconColor} shrink-0`} />
-        <span className={description ? 'min-w-0 flex-1 whitespace-normal tracking-normal' : 'truncate'}>{label}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
       </div>
       {windowStatus && windowStatus !== 'ready' ? <WindowPending status={windowStatus} className="mt-2.5" /> : <>
         <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -601,7 +601,7 @@ function KpiCard({
           )}
         </div>
         {hint && (
-          <p className={`text-xs mt-2 flex items-center gap-1 ${hintColor ?? 'text-outline'}`}>
+          <p className={`text-xs mt-2 flex items-center gap-1 ${hintColor ?? 'text-on-surface-variant'}`}>
             {HintIcon && <HintIcon size={10} className="shrink-0" />}
             <span className={description ? '[overflow-wrap:anywhere]' : 'truncate'} title={hint}>{hint}</span>
           </p>
@@ -611,7 +611,7 @@ function KpiCard({
   );
 }
 
-function RunningList({ items, onOpen, longRunningSeconds }: Readonly<{ items: RunningExecutionInfo[]; onOpen: (id: string) => void; longRunningSeconds: number }>) {
+function RunningList({ items, longRunningSeconds }: Readonly<{ items: RunningExecutionInfo[]; longRunningSeconds: number }>) {
   const { t } = useTranslation(['dashboard']);
   // One clock for the whole list. Each row used to own a 1 Hz interval, so a busy system meant
   // dozens of timers and dozens of separate re-renders per second.
@@ -622,15 +622,10 @@ function RunningList({ items, onOpen, longRunningSeconds }: Readonly<{ items: Ru
   return (
     <ul className="divide-y divide-outline-variant/30">
       {items.map((r) => (
-        <li
-          key={r.id}
-          className="np-row py-1.5 cursor-pointer -mx-2 px-2 rounded-md"
-          onClick={() => onOpen(r.workflowId)}
-          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(r.workflowId)}
-          role="button"
-          tabIndex={0}
-        >
-          <RunningRow run={r} longRunningSeconds={longRunningSeconds} nowMs={nowMs} />
+        <li key={r.id}>
+          <Link to={`/workflows/${r.workflowId}`} className="block np-row py-1.5 -mx-2 px-2 rounded-md">
+            <RunningRow run={r} longRunningSeconds={longRunningSeconds} nowMs={nowMs} />
+          </Link>
         </li>
       ))}
     </ul>
@@ -824,7 +819,7 @@ function RunningRow({ run: r, longRunningSeconds, nowMs }: Readonly<{ run: Runni
   );
 }
 
-function TopWorkflowsList({ items, onOpen }: Readonly<{ items: TopWorkflow[]; onOpen: (id: string) => void }>) {
+function TopWorkflowsList({ items }: Readonly<{ items: TopWorkflow[] }>) {
   const { t } = useTranslation(['dashboard']);
   if (items.length === 0) {
     return <EmptyState text={t('dashboard:noExecutions7d')} />;
@@ -836,36 +831,31 @@ function TopWorkflowsList({ items, onOpen }: Readonly<{ items: TopWorkflow[]; on
         const pct = terminal > 0 ? (w.successCount / terminal) * 100 : 0;
         const barClass = terminal === 0 ? '' : pct >= 95 ? 'np-bar-ok' : pct >= 80 ? 'np-bar-warn' : 'np-bar-bad';
         const pctColor = terminal === 0 ? 'text-outline'
-          : pct >= 95 ? 'text-emerald-600 dark:text-emerald-400'
-          : pct >= 80 ? 'text-amber-600 dark:text-amber-400'
-          : 'text-red-600 dark:text-red-400';
+          : pct >= 95 ? 'text-on-success-container'
+          : pct >= 80 ? 'text-on-warning-container'
+          : 'text-error';
         return (
-          <li
-            key={w.id}
-            className="np-row cursor-pointer -mx-2 px-2 py-1.5 rounded-md flex flex-col gap-0.5"
-            onClick={() => onOpen(w.id)}
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(w.id)}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-mono text-outline/60 tabular-nums w-4 shrink-0">#{i + 1}</span>
-              <span className="text-xs font-medium text-on-surface truncate min-w-0">{w.name}</span>
-              <div className="flex-1 h-1 bg-surface-container rounded-full overflow-hidden shrink-0" style={{ minWidth: '3rem' }}>
-                <div className={`np-bar h-full ${barClass || 'bg-surface-highest'}`} style={{ width: `${terminal === 0 ? 100 : pct}%` }} />
+          <li key={w.id}>
+            <Link to={`/workflows/${w.id}`} className="np-row -mx-2 px-2 py-1.5 rounded-md flex flex-col gap-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono text-on-surface-variant tabular-nums w-4 shrink-0">#{i + 1}</span>
+                <span className="text-xs font-medium text-on-surface truncate min-w-0">{w.name}</span>
+                <div className="flex-1 h-1 bg-surface-container rounded-full overflow-hidden shrink-0" style={{ minWidth: '3rem' }}>
+                  <div className={`np-bar h-full ${barClass || 'bg-surface-highest'}`} style={{ width: `${terminal === 0 ? 100 : pct}%` }} />
+                </div>
+                <span
+                  className={`text-xs font-semibold tabular-nums shrink-0 w-9 text-right ${pctColor}`}
+                  title={terminal > 0 ? `${w.successCount}/${terminal}` : undefined}
+                >
+                  {terminal === 0 ? '—' : `${Math.round(pct)}%`}
+                </span>
               </div>
-              <span
-                className={`text-xs font-semibold tabular-nums shrink-0 w-9 text-right ${pctColor}`}
-                title={terminal > 0 ? `${w.successCount}/${terminal}` : undefined}
-              >
-                {terminal === 0 ? '—' : `${Math.round(pct)}%`}
-              </span>
-            </div>
-            <div className="flex items-center gap-1 pl-6 text-[10px] text-outline/70 tabular-nums">
-              <span>{formatNumber(w.runCount)} runs</span>
-              {w.avgDurationMs != null && <span>· {t('dashboard:avgDuration', { duration: formatDuration(w.avgDurationMs) })}</span>}
-              {w.p95DurationMs != null && <span>· {t('dashboard:p95', { duration: formatDuration(w.p95DurationMs) })}</span>}
-            </div>
+              <div className="flex flex-wrap items-center gap-x-1 pl-6 text-xs text-on-surface-variant tabular-nums">
+                <span>{formatNumber(w.runCount)} runs</span>
+                {w.avgDurationMs != null && <span>· {t('dashboard:avgDuration', { duration: formatDuration(w.avgDurationMs) })}</span>}
+                {w.p95DurationMs != null && <span>· {t('dashboard:p95', { duration: formatDuration(w.p95DurationMs) })}</span>}
+              </div>
+            </Link>
           </li>
         );
       })}
@@ -873,7 +863,7 @@ function TopWorkflowsList({ items, onOpen }: Readonly<{ items: TopWorkflow[]; on
   );
 }
 
-function FailingWorkflowsList({ items, onOpen }: Readonly<{ items: FailingWorkflow[]; onOpen: (id: string) => void }>) {
+function FailingWorkflowsList({ items }: Readonly<{ items: FailingWorkflow[] }>) {
   const { t } = useTranslation(['dashboard']);
   if (items.length === 0) {
     return <EmptyState text={t('dashboard:noFailingWorkflows')} />;
@@ -889,48 +879,43 @@ function FailingWorkflowsList({ items, onOpen }: Readonly<{ items: FailingWorkfl
           : currentRate < prevRate - 0.05 ? 'down'
           : 'flat';
         return (
-          <li
-            key={w.id}
-            className="np-row cursor-pointer -mx-2 px-2 py-1.5 rounded-md flex flex-col gap-0.5"
-            onClick={() => onOpen(w.id)}
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(w.id)}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium text-on-surface truncate min-w-0">{w.name}</span>
-              <div className="flex-1 h-1 bg-surface-container rounded-full overflow-hidden shrink-0" style={{ minWidth: '3rem' }}>
-                <div className="np-bar np-bar-bad h-full" style={{ width: `${pct}%` }} />
+          <li key={w.id}>
+            <Link to={`/workflows/${w.id}`} className="np-row -mx-2 px-2 py-1.5 rounded-md flex flex-col gap-0.5">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-medium text-on-surface truncate min-w-0">{w.name}</span>
+                <div className="flex-1 h-1 bg-surface-container rounded-full overflow-hidden shrink-0" style={{ minWidth: '3rem' }}>
+                  <div className="np-bar np-bar-bad h-full" style={{ width: `${pct}%` }} />
+                </div>
+                <span
+                  className="text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums shrink-0 w-9 text-right"
+                  title={`${w.failCount}/${w.runCount}`}
+                >
+                  {Math.round(pct)}%
+                </span>
+                {trend === 'up' && (
+                  <span title={t('dashboard:trendWorse')} className="shrink-0 inline-flex">
+                    <Growth size={13} className="text-red-500" />
+                  </span>
+                )}
+                {trend === 'down' && (
+                  <span title={t('dashboard:trendBetter')} className="shrink-0 inline-flex">
+                    <ChartLineData size={13} className="text-emerald-500" />
+                  </span>
+                )}
+                {trend === 'flat' && (
+                  <span title={t('dashboard:trendStable')} className="shrink-0 inline-flex">
+                    <Subtract size={13} className="text-outline/50" />
+                  </span>
+                )}
+                <span className="bg-red-500/15 text-red-600 dark:text-red-400 px-1.5 py-px rounded-full text-xs font-semibold shrink-0 tabular-nums">
+                  {w.failCount}✗
+                </span>
               </div>
-              <span
-                className="text-xs font-semibold text-red-600 dark:text-red-400 tabular-nums shrink-0 w-9 text-right"
-                title={`${w.failCount}/${w.runCount}`}
-              >
-                {Math.round(pct)}%
-              </span>
-              {trend === 'up' && (
-                <span title={t('dashboard:trendWorse')} className="shrink-0 inline-flex">
-                  <Growth size={13} className="text-red-500" />
-                </span>
-              )}
-              {trend === 'down' && (
-                <span title={t('dashboard:trendBetter')} className="shrink-0 inline-flex">
-                  <ChartLineData size={13} className="text-emerald-500" />
-                </span>
-              )}
-              {trend === 'flat' && (
-                <span title={t('dashboard:trendStable')} className="shrink-0 inline-flex">
-                  <Subtract size={13} className="text-outline/50" />
-                </span>
-              )}
-              <span className="bg-red-500/15 text-red-600 dark:text-red-400 px-1.5 py-px rounded-full text-[10px] font-semibold shrink-0 tabular-nums">
-                {w.failCount}✗
-              </span>
-            </div>
-            <p className="text-[10px] text-outline/70 tabular-nums">
-              {t('dashboard:ofRuns', { count: w.runCount })}
-              {w.lastFailureAt && ` · ${t('dashboard:lastFailure', { time: formatRelative(w.lastFailureAt) })}`}
-            </p>
+              <p className="text-xs text-on-surface-variant tabular-nums">
+                {t('dashboard:ofRuns', { count: w.runCount })}
+                {w.lastFailureAt && ` · ${t('dashboard:lastFailure', { time: formatRelative(w.lastFailureAt) })}`}
+              </p>
+            </Link>
           </li>
         );
       })}
@@ -938,7 +923,7 @@ function FailingWorkflowsList({ items, onOpen }: Readonly<{ items: FailingWorkfl
   );
 }
 
-function ArmedTriggersList({ items, onOpen }: Readonly<{ items: ArmedTriggerInfo[]; onOpen: (id: string) => void }>) {
+function ArmedTriggersList({ items }: Readonly<{ items: ArmedTriggerInfo[] }>) {
   const { t } = useTranslation(['dashboard']);
   // One shared ticker for all rows; minute granularity is enough for labels like "in 5m".
   const now = useMinuteTick();
@@ -948,34 +933,29 @@ function ArmedTriggersList({ items, onOpen }: Readonly<{ items: ArmedTriggerInfo
   return (
     <ul className="space-y-0.5 max-h-64 overflow-y-auto pr-1">
       {items.map((w) => (
-        <li
-          key={w.workflowId}
-          className="np-row py-1.5 flex items-center justify-between gap-2 cursor-pointer -mx-2 px-2 rounded-md"
-          onClick={() => onOpen(w.workflowId)}
-          onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(w.workflowId)}
-          role="button"
-          tabIndex={0}
-        >
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <span className="text-xs font-medium text-on-surface truncate">{w.workflowName}</span>
-            <div className="flex flex-wrap gap-0.5 shrink-0">
-              {w.triggerTypes.map((tt) => {
-                const meta = TRIGGER_META[tt] ?? { label: tt, icon: FlashFilled, className: 'bg-surface-container text-on-surface' };
-                const Icon = meta.icon;
-                return (
-                  <span
-                    key={tt}
-                    className={`inline-flex items-center gap-0.5 px-1 py-px rounded text-[10px] font-medium ${meta.className}`}
-                    title={tt}
-                  >
-                    <Icon size={10} />
-                    {meta.label}
-                  </span>
-                );
-              })}
+        <li key={w.workflowId}>
+          <Link to={`/workflows/${w.workflowId}`} className="np-row py-1.5 flex items-center justify-between gap-2 -mx-2 px-2 rounded-md">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <span className="text-xs font-medium text-on-surface truncate">{w.workflowName}</span>
+              <div className="flex flex-wrap gap-0.5 shrink-0">
+                {w.triggerTypes.map((tt) => {
+                  const meta = TRIGGER_META[tt] ?? { label: tt, icon: FlashFilled, className: 'bg-surface-container text-on-surface' };
+                  const Icon = meta.icon;
+                  return (
+                    <span
+                      key={tt}
+                      className={`inline-flex items-center gap-0.5 px-1 py-px rounded text-[10px] font-medium ${meta.className}`}
+                      title={tt}
+                    >
+                      <Icon size={10} />
+                      {meta.label}
+                    </span>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-          <NextFireBadge nextFireUtc={w.nextFireUtc} nextFireKind={w.nextFireKind} pollIntervalSeconds={w.pollIntervalSeconds} now={now} />
+            <NextFireBadge nextFireUtc={w.nextFireUtc} nextFireKind={w.nextFireKind} pollIntervalSeconds={w.pollIntervalSeconds} now={now} />
+          </Link>
         </li>
       ))}
     </ul>
@@ -1011,7 +991,7 @@ function NextFireBadge({
   );
 }
 
-function EditLocksList({ items, onOpen }: Readonly<{ items: EditLockInfo[]; onOpen: (id: string) => void }>) {
+function EditLocksList({ items }: Readonly<{ items: EditLockInfo[] }>) {
   const { t } = useTranslation(['dashboard']);
   const now = useMinuteTick();
   if (items.length === 0) {
@@ -1023,24 +1003,19 @@ function EditLocksList({ items, onOpen }: Readonly<{ items: EditLockInfo[]; onOp
         const age = now - new Date(l.lockedAt).getTime();
         const isStale = age > STALE_LOCK_THRESHOLD_MS;
         return (
-          <li
-            key={l.workflowId}
-            className="np-row py-2 flex items-center justify-between gap-2 cursor-pointer -mx-2 px-2"
-            onClick={() => onOpen(l.workflowId)}
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(l.workflowId)}
-            role="button"
-            tabIndex={0}
-          >
-            <div className="flex items-center gap-2 min-w-0">
-              <Locked size={12} className={`shrink-0 ${isStale ? 'text-amber-600' : 'text-indigo-500'}`} />
-              <div className="min-w-0">
-                <p className="font-medium text-on-surface truncate">{l.workflowName}</p>
-                <p className={`text-xs ${isStale ? 'text-amber-600' : 'text-outline'}`}>
-                  {t('dashboard:editLockBy', { user: l.lockOwnerUserName, time: formatRelative(l.lockedAt) })}
-                </p>
+          <li key={l.workflowId}>
+            <Link to={`/workflows/${l.workflowId}`} className="np-row py-2 flex items-center justify-between gap-2 -mx-2 px-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Locked size={12} className={`shrink-0 ${isStale ? 'text-amber-600' : 'text-indigo-500'}`} />
+                <div className="min-w-0">
+                  <p className="font-medium text-on-surface truncate">{l.workflowName}</p>
+                  <p className={`text-xs ${isStale ? 'text-amber-600' : 'text-outline'}`}>
+                    {t('dashboard:editLockBy', { user: l.lockOwnerUserName, time: formatRelative(l.lockedAt) })}
+                  </p>
+                </div>
               </div>
-            </div>
-            {isStale && <WarningAltFilled size={14} className="text-amber-600 shrink-0" />}
+              {isStale && <WarningAltFilled size={14} className="text-amber-600 shrink-0" />}
+            </Link>
           </li>
         );
       })}
@@ -1253,10 +1228,10 @@ function Panel({
 }: Readonly<{ title: string; icon: React.ElementType; iconClass?: string; divided?: boolean; className?: string; busy?: boolean; children: React.ReactNode }>) {
   return (
     <div className={`np-card p-5 ${className ?? ''}`} aria-busy={busy}>
-      <h3 className={`font-semibold text-on-surface flex items-center gap-2 ${divided ? 'pb-3 mb-0 border-b border-outline-variant/25' : 'mb-3'}`}>
+      <h2 className={`font-semibold text-on-surface flex items-center gap-2 ${divided ? 'pb-3 mb-0 border-b border-outline-variant/25' : 'mb-3'}`}>
         <Icon size={16} className={iconClass ?? 'text-outline'} />
         {title}
-      </h3>
+      </h2>
       {divided ? <div className="mt-3">{children}</div> : children}
     </div>
   );

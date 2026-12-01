@@ -7,13 +7,13 @@
  */
 const DEFAULT_DOCS_HREF = '/docs/';
 
-let href = DEFAULT_DOCS_HREF;
+let href: string | (() => string) = DEFAULT_DOCS_HREF;
 
 export function docsHref(): string {
-  return href;
+  return typeof href === 'function' ? href() : href;
 }
 
 /** Replaces the documentation location. Restores the default when called with no argument. */
-export function setDocsHref(next?: string): void {
+export function setDocsHref(next?: string | (() => string)): void {
   href = next ?? DEFAULT_DOCS_HREF;
 }

@@ -1,10 +1,9 @@
 import type { Lang } from '../i18n/languages'
-import { getContent, hasTranslation } from './content'
+import { hasTranslation } from './content'
 import { summarize } from './markdown-summary'
 
 /** Keep client navigation consistent with the files emitted by prerenderDocs. */
-export function updateDocsHead(lang: Lang, path: string, title: string): void {
-  const markdown = getContent(lang, path)
+export function updateDocsHead(lang: Lang, path: string, title: string, markdown: string | undefined): void {
   const origin = __NP_SITE_ORIGIN__.replace(/\/+$/, '')
   const url = `${origin}/docs/${lang}/${path}/`
   const set = (selector: string, tag: string, attrs: Record<string, string>) => {

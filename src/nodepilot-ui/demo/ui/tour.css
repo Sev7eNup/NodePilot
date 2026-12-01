@@ -1,4 +1,4 @@
-.np-tour{position:fixed;right:0;top:0;bottom:42px;width:320px;padding:24px 22px;overflow:auto;z-index:60;background:var(--color-surface-lowest,#11161e);color:var(--color-on-surface,#e6edf3);border-left:1px solid var(--color-outline-variant,#30363d);font:14px/1.65 var(--font-body,sans-serif)}
+.np-tour{position:fixed;right:0;top:0;bottom:var(--np-demo-bar-height,0px);width:320px;padding:24px 22px;overflow:auto;z-index:60;background:var(--color-surface-lowest,#11161e);color:var(--color-on-surface,#e6edf3);border-left:1px solid var(--color-outline-variant,#30363d);font:14px/1.65 var(--font-body,sans-serif)}
 .np-tour[hidden]{display:none}
 .np-tour-header{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--color-primary,#6da8ff);font-size:10px;letter-spacing:.1em}
 .np-tour h2{font-size:24px;line-height:1.25;letter-spacing:-.03em;margin:30px 0 14px}
@@ -13,13 +13,13 @@
 .np-tour a.np-tour-quiet{display:block;margin:12px 0;padding:10px 14px;border:1px solid var(--color-outline-variant,#30363d);border-radius:6px;color:inherit;text-decoration:none;font-size:13px}
 .np-tour progress{width:100%;height:6px;accent-color:var(--color-primary,#6da8ff)}
 body.np-tour-open #root{width:calc(100% - 320px)}
-body.np-tour-open #root .h-screen{height:calc(100dvh - 42px)}
 body.np-tour-open .np-designer .wd-dock,body.np-tour-open .np-designer .react-flow__minimap{display:none}
 body.np-tour-open [data-maintenance-active="false"]{display:none}
 body.np-tour-open .np-execution-panel[style]:has([data-testid="gantt-chart"]){min-height:clamp(260px,45dvh,520px)}
 body.np-tour-open:has(.np-tour[data-tour="build"][data-stage="work"]) .react-flow__handle{opacity:1!important;box-shadow:0 0 0 3px var(--color-primary,#6da8ff)}
 body:has(.np-tour[data-tour="service"]) .react-flow__node:is([data-id="start"],[data-id="settle"],[data-id="verify"]),
 body:has(.np-tour[data-tour="decision"]) .react-flow__node[data-id="dec"]{outline:2px solid var(--color-primary,#6da8ff);outline-offset:6px;border-radius:8px}
+body:has(.np-tour[data-tour="diagnose"]) li:is([data-step-id="powershell"],[data-step-id="fileCopy"]),
 body:has(.np-tour[data-tour="diagnose"]) tr:is([data-step-id="powershell"],[data-step-id="fileCopy"])>td:first-child{box-shadow:inset 3px 0 var(--color-primary,#6da8ff);padding-left:12px}
 /* Keep the native execution details readable beside the walkthrough. */
 body.np-tour-execution .np-sidebar:not(.fixed){display:none}
@@ -36,5 +36,8 @@ body.np-tour-execution table td,body.np-tour-execution table pre{overflow-wrap:a
  .np-tour h2{font-size:19px;margin:8px 0}.np-tour p{margin-bottom:10px}.np-tour button{margin:6px 0;padding:8px 12px}.np-tour-notice{margin-top:10px;padding-top:8px}
  .np-tour .np-tour-notice{display:none}.np-tour-header button{margin:0;padding:0 4px}
  body.np-tour-open #root{width:100%}
- body.np-tour-open #root .h-screen{height:calc(100dvh - var(--np-tour-height,240px) - 80px)}
+ body.np-tour-open{--np-tour-reserve:var(--np-tour-height,0px)}
+}
+@media (max-width:1023px) {
+  .np-tour { z-index:auto; }
 }

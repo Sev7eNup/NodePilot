@@ -48,8 +48,6 @@ const STRINGS: Record<DemoLanguage, DemoStrings> = {
  * around it was English.
  */
 export function demoLanguage(): DemoLanguage {
-  const requested = new URLSearchParams(globalThis.location?.search ?? '').get('lang');
-  if (requested === 'de' || requested === 'en') return requested;
   // The app writes its current language onto <html> whenever a visitor switches it, which
   // is the only signal available once the page is running. It is read before storage
   // because i18next's cache and this attribute are written by separate listeners.
@@ -67,4 +65,8 @@ export function demoLanguage(): DemoLanguage {
 
 export function demoStrings(language: DemoLanguage = demoLanguage()): DemoStrings {
   return STRINGS[language];
+}
+
+export function websiteHref(): string {
+  return demoLanguage() === 'de' ? '/?lang=de' : '/en/';
 }

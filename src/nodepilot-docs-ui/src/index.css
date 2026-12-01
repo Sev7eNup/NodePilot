@@ -212,8 +212,8 @@ html.dark .np-shell::before {
   --np-sb-divider:       color-mix(in srgb, var(--color-on-surface) 12%, transparent);
   --np-sb-control:       color-mix(in srgb, var(--color-on-surface) 5%, transparent);
   --np-sb-control-hover: color-mix(in srgb, var(--color-on-surface) 9%, transparent);
-  --np-sb-heading:       color-mix(in srgb, var(--color-on-surface-variant) 64%, transparent);
-  --np-sb-muted:         color-mix(in srgb, var(--color-on-surface-variant) 74%, transparent);
+  --np-sb-heading:       var(--color-on-surface-variant);
+  --np-sb-muted:         var(--color-on-surface-variant);
   /* Brighter raised fill for the search box. Light bases resolve to near-white; dark
      bases override it with a soft white overlay below. */
   --np-sb-raised:        color-mix(in srgb, #ffffff 82%, var(--color-surface));
@@ -235,8 +235,6 @@ html.dark .np-shell::before {
 html.dark .np-sidebar {
   --np-sb-raised:        color-mix(in srgb, #ffffff 6%, transparent);
   --np-sb-raised-hover:  color-mix(in srgb, #ffffff 9%, transparent);
-  /* Section labels need a lighter ink on the darker rail to stay above 4.5:1. */
-  --np-sb-heading: color-mix(in srgb, var(--color-on-surface-variant) 72%, transparent);
 }
 
 /* Rail: a vertical gradient plus a lit accent edge on its right side.
@@ -272,7 +270,7 @@ html.dark .np-brand-mark img {
   border-radius: 5px;
   background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   color: var(--color-primary);
-  font-size: 9px;
+  font-size: .75rem;
   font-weight: 750;
   letter-spacing: 0.08em;
   line-height: 1;
@@ -319,7 +317,7 @@ button.np-sb-search-input {
   border-radius: 6px;
   background: var(--np-sb-control);
   color: var(--np-sb-muted);
-  font-size: 9px;
+  font-size: .75rem;
   font-weight: 700;
 }
 
@@ -371,7 +369,7 @@ button.np-sb-search-input {
   padding: 0 10px;
   cursor: pointer;
   color: var(--np-sb-heading);
-  font-size: 10px;
+  font-size: .75rem;
   font-weight: 750;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -512,15 +510,45 @@ button.np-sb-search-input {
   outline-offset: -2px;
 }
 
-/* The mobile drawer stays mounted, because one <aside> serves both layouts, so it must
-   leave the tab order when closed or its off-screen links stay reachable. `visibility`
-   is transitioned with a delay so the slide-out still plays. */
-.np-sidebar { transition-property: transform, visibility; }
-.np-sidebar.is-closed { transition-delay: 0s, 200ms; }
-
-@media (prefers-reduced-motion: reduce) {
-  .np-sidebar { transition: none; }
+.np-skip {
+  position: fixed;
+  inset: .5rem auto auto .5rem;
+  z-index: 60;
+  transform: translateY(calc(-100% - 1rem));
+  background: var(--color-surface-lowest);
+  color: var(--np-accent-text);
+  padding: .5rem 1rem;
+  border-radius: .5rem;
 }
+.np-skip:focus { transform: none; }
+.np-drawer, .np-search-dialog {
+  color: var(--color-on-surface);
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+.np-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  margin: 0;
+  width: min(20rem, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+}
+.np-drawer .np-sidebar { width: 100%; }
+.np-search-dialog {
+  position: fixed;
+  width: min(36rem, calc(100% - 2rem));
+  max-width: 100%;
+  margin: 12dvh auto auto;
+  overflow: visible;
+}
+.np-drawer::backdrop, .np-search-dialog::backdrop {
+  background: rgb(0 0 0 / 40%);
+  backdrop-filter: blur(3px);
+}
+html:has(dialog[open]) { overflow: hidden; }
 
 /* ════════════════════════════════════════════════════════════════════════════
    Cards, ported from the app's index.css and its Azur depth layer.
@@ -562,15 +590,18 @@ html.dark .np-card {
 .np-card.np-doc-nav:hover { border-color: color-mix(in srgb, var(--np-accent-ring) 45%, transparent); }
 
 /* ── Prose / markdown content ─────────────────────────────────────────────── */
-.np-prose { color: var(--color-on-surface); line-height: 1.7; font-size: 0.95rem; }
-/* A page with a table uses the full article width for every element, so the table does not stick out.
-   Pages without a table keep the narrower reading measure. */
-.np-prose:not(:has(> table)) > * { max-width: 43rem; }
+.np-prose { color: var(--color-on-surface); line-height: 1.7; font-size: 0.95rem; overflow-wrap: anywhere; }
+.np-prose > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 70ch; }
 .np-prose h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 1rem; color: var(--color-on-surface); }
 .np-prose h2 { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.01em; margin: 2.25rem 0 0.85rem; padding-top: 0.25rem; border-top: 1px solid var(--color-outline-variant); color: var(--color-on-surface); }
 .np-prose h3 { font-size: 1.12rem; font-weight: 600; margin: 1.6rem 0 0.6rem; color: var(--color-on-surface); }
 .np-prose h4 { font-size: 1rem; font-weight: 600; margin: 1.2rem 0 0.5rem; color: var(--color-on-surface); }
 .np-prose p { margin: 0.7rem 0; }
+.np-prose mark.np-search-passage {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  border-radius: .15em;
+}
 .np-prose a { color: var(--np-accent-text); text-decoration: none; font-weight: 500; }
 .np-prose a:hover { text-decoration: underline; }
 .np-prose ul, .np-prose ol { margin: 0.7rem 0; padding-left: 1.35rem; }
@@ -586,7 +617,7 @@ html.dark .np-card {
 }
 
 /* Tables */
-.np-prose table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.875rem; display: block; overflow-x: auto; }
+.np-prose table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.875rem; display: block; overflow-x: auto; overflow-wrap: normal; }
 .np-prose thead { background: var(--color-surface-container); }
 .np-prose th { text-align: left; font-weight: 600; padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--color-outline-variant); color: var(--color-on-surface); white-space: nowrap; }
 .np-prose td { padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--color-outline-variant); vertical-align: top; }

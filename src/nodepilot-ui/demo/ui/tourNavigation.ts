@@ -1,4 +1,5 @@
 import { demoLanguage } from './strings';
+import { MOBILE_BREAKPOINT } from '../../src/hooks/useMediaQuery';
 
 const ORDER = ['build', 'diagnose', 'file', 'decision', 'parallel', 'service', 'live', 'versions', 'machine', 'maintenance'];
 
@@ -21,7 +22,10 @@ export function appendTourCompletion(panel: HTMLElement, mode: string): void {
   status.setAttribute('role', 'status');
   status.textContent = de ? '✓ Aufgabe abgeschlossen' : '✓ Task completed';
   panel.append(status);
-  const next = ORDER[ORDER.indexOf(mode) + 1];
+  const remaining = ORDER.slice(ORDER.indexOf(mode) + 1);
+  const next = window.matchMedia(MOBILE_BREAKPOINT).matches
+    ? remaining.find(id => ['diagnose', 'file', 'machine', 'maintenance'].includes(id))
+    : remaining[0];
   if (!next) return;
   const link = document.createElement('a');
   link.className = 'np-tour-quiet';

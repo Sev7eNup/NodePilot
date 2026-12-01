@@ -750,36 +750,25 @@ function ExecutionCard({ execution, workflowName, isExpanded, onToggle, onOpenWo
       </div>
       {isExpanded && (
         <div className="-mx-3 -mb-3">
-          <ExecutionDetail execution={execution} steps={steps} traceUrl={traceUrl} traceBackendName={traceBackendName} />
+          <ExecutionDetail execution={execution} steps={steps} traceUrl={traceUrl} traceBackendName={traceBackendName} mobile />
         </div>
       )}
     </div>
   );
 }
 
-function ExecutionDetail({ execution, steps, traceUrl, traceBackendName }: Readonly<{
+function ExecutionDetail({ execution, steps, traceUrl, traceBackendName, mobile = false }: Readonly<{
   execution: WorkflowExecution;
   steps: StepExecution[] | undefined;
+  mobile?: boolean;
   traceUrl: string | null;
   traceBackendName: string | null;
 }>) {
   const { t } = useTranslation(['executions']);
-  const statusColors: Record<string, string> = {
-    Succeeded: 'bg-green-500/15 text-green-600 dark:text-green-400',
-    Failed: 'bg-red-500/15 text-red-600 dark:text-red-400',
-    Running: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
-    Pending: 'bg-surface-high text-on-surface-variant',
-    Cancelled: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
-    Skipped: 'bg-surface-container text-on-surface-variant',
-  };
-  // Same labels as the row badge; unknown statuses show the raw value.
-  const stepStatusLabel = (status: string) => {
-    const key = rawStatusLabelKey(status);
-    return key ? t(`executions:status.${key}`) : status;
-  };
+  const rows = steps?.map(step => <ExecutionStepRow key={step.id} step={step} mobile={mobile} />);
 
   return (
-    <div className="border-t border-outline-variant/15 bg-surface-low/30 px-4 pb-4">
+    <div className="min-w-0 border-t border-outline-variant/15 bg-surface-low/30 px-4 pb-4 [overflow-wrap:anywhere]">
       {(execution.traceId || traceUrl) && (
         <div className="mt-3 flex items-center gap-3 text-xs font-label text-on-surface-variant">
           {execution.traceId && <span className="font-mono">trace_id: {execution.traceId}</span>}
@@ -801,7 +790,15 @@ function ExecutionDetail({ execution, steps, traceUrl, traceBackendName }: Reado
           {execution.errorMessage}
         </div>
       )}
-      {steps && steps.length > 0 ? (
+      {!rows?.length ? (
+        <p className="mt-3 text-xs text-on-surface-variant font-label">
+          {steps ? t('executions:noStepsExecuted') : t('executions:loadingSteps')}
+        </p>
+      ) : mobile ? (
+        <ol role="list" aria-label={t('executions:tableHeaders.step')} className="mt-3 divide-y divide-outline/40">
+          {rows}
+        </ol>
+      ) : (
         <table className="w-full mt-3 text-sm font-label">
           <thead className="text-on-surface-variant text-xs">
             <tr>
@@ -812,63 +809,93 @@ function ExecutionDetail({ execution, steps, traceUrl, traceBackendName }: Reado
             </tr>
           </thead>
           <tbody>
-            {steps.map((step) => {
-              const outputParameters = parseOutputParametersJson(step.outputParametersJson);
-              const outputParametersJsonText = outputParameters ? JSON.stringify(outputParameters, null, 2) : null;
-              const hasOutput = Boolean(step.errorOutput || step.output || step.traceOutput || outputParametersJsonText);
-
-              return (
-                <tr key={step.id} data-step-id={step.stepId} className="border-t border-outline/40">
-                  <td className="py-2 align-top">
-                    <span className="font-mono text-xs text-on-surface">{step.stepId}</span>
-                    {step.stepName && step.stepName !== step.stepId && (
-                      <span className="block text-[11px] text-outline">{step.stepName}</span>
-                    )}
-                  </td>
-                  <td className="py-2 text-on-surface-variant align-top">{step.stepType}</td>
-                  <td className="py-2 align-top">
-                    <span className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold ${statusColors[step.status] ?? 'bg-surface-high text-on-surface-variant'}`}>
-                      {stepStatusLabel(step.status)}
-                    </span>
-                  </td>
-                  <td className="py-2 text-xs max-w-md space-y-1.5 align-top">
-                    {step.errorOutput ? (
-                      <span className="text-error">{step.errorOutput}</span>
-                    ) : step.output ? (
-                      <pre className="text-on-surface-variant whitespace-pre-wrap max-h-32 overflow-y-auto bg-surface-high rounded p-1.5 text-[11px] font-mono">{step.output}</pre>
-                    ) : !hasOutput ? (
-                      <span className="text-outline">{t('executions:noOutput')}</span>
-                    ) : null}
-                    {outputParametersJsonText && (
-                      <div className="rounded-md border border-outline-variant/20 bg-surface-high/80 overflow-hidden">
-                        <div className="flex items-center gap-1.5 px-2 py-1 border-b border-outline-variant/20 text-[10px] font-semibold uppercase tracking-wide text-on-surface-variant">
-                          <DataBase size={11} />
-                          {t('executions:outputParameters')}
-                        </div>
-                        <pre className="text-on-surface whitespace-pre-wrap max-h-32 overflow-y-auto p-2 text-[11px] font-mono leading-relaxed">
-                          {outputParametersJsonText}
-                        </pre>
-                      </div>
-                    )}
-                    {step.traceOutput && (
-                      <details className="text-[11px]">
-                        <summary className="cursor-pointer text-on-surface-variant hover:text-on-surface select-none">
-                          {t('executions:transcript', { count: step.traceOutput.split('\n').length })}
-                        </summary>
-                        <pre className="mt-1 text-on-surface-variant whitespace-pre-wrap max-h-48 overflow-y-auto bg-surface-high rounded p-1.5 font-mono">{step.traceOutput}</pre>
-                      </details>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {rows}
           </tbody>
         </table>
-      ) : (
-        <p className="mt-3 text-xs text-on-surface-variant font-label">
-          {steps?.length === 0 ? t('executions:noStepsExecuted') : t('executions:loadingSteps')}
-        </p>
       )}
     </div>
+  );
+}
+
+function ExecutionStepRow({ step, mobile }: Readonly<{ step: StepExecution; mobile: boolean }>) {
+  const { t } = useTranslation(['executions']);
+  const statusColors: Record<string, string> = {
+    Succeeded: 'bg-green-500/15 text-green-600 dark:text-green-400',
+    Failed: 'bg-red-500/15 text-red-600 dark:text-red-400',
+    Running: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
+    Pending: 'bg-surface-high text-on-surface-variant',
+    Cancelled: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
+    Skipped: 'bg-surface-container text-on-surface-variant',
+  };
+  // Same labels as the row badge; unknown statuses show the raw value.
+  const statusKey = rawStatusLabelKey(step.status);
+  const outputParameters = parseOutputParametersJson(step.outputParametersJson);
+  const outputParametersJsonText = outputParameters ? JSON.stringify(outputParameters, null, 2) : null;
+  const hasOutput = Boolean(step.errorOutput || step.output || step.traceOutput || outputParametersJsonText);
+
+  const identity = (
+    <>
+      <span className="font-mono text-xs text-on-surface">{step.stepId}</span>
+      {step.stepName && step.stepName !== step.stepId && (
+        <span className="block text-[11px] text-outline">{step.stepName}</span>
+      )}
+    </>
+  );
+  const badge = (
+    <span className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-xs font-semibold ${statusColors[step.status] ?? 'bg-surface-high text-on-surface-variant'}`}>
+      {statusKey ? t(`executions:status.${statusKey}`) : step.status}
+    </span>
+  );
+  const output = (
+    <>
+      {step.errorOutput ? (
+        <span data-step-error className="text-error">{step.errorOutput}</span>
+      ) : step.output ? (
+        <pre className="text-on-surface-variant whitespace-pre-wrap max-h-32 overflow-y-auto bg-surface-high rounded p-1.5 text-[11px] font-mono">{step.output}</pre>
+      ) : !hasOutput ? (
+        <span className="text-outline">{t('executions:noOutput')}</span>
+      ) : null}
+      {outputParametersJsonText && (
+        <div className="rounded-md border border-outline-variant/20 bg-surface-high/80 overflow-hidden">
+          <div className="flex items-center gap-1.5 px-2 py-1 border-b border-outline-variant/20 text-[10px] font-semibold uppercase tracking-wide text-on-surface-variant">
+            <DataBase size={11} />
+            {t('executions:outputParameters')}
+          </div>
+          <pre className="text-on-surface whitespace-pre-wrap max-h-32 overflow-y-auto p-2 text-[11px] font-mono leading-relaxed">
+            {outputParametersJsonText}
+          </pre>
+        </div>
+      )}
+      {step.traceOutput && (
+        <details className="text-[11px]">
+          <summary className="cursor-pointer text-on-surface-variant hover:text-on-surface select-none">
+            {t('executions:transcript', { count: step.traceOutput.split('\n').length })}
+          </summary>
+          <pre className="mt-1 text-on-surface-variant whitespace-pre-wrap max-h-48 overflow-y-auto bg-surface-high rounded p-1.5 font-mono">{step.traceOutput}</pre>
+        </details>
+      )}
+    </>
+  );
+  if (mobile) {
+    return (
+      <li data-step-id={step.stepId} className="space-y-2 py-3 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+          <div className="min-w-0 flex-1 basis-32">
+            {identity}
+            <span className="block text-xs text-on-surface-variant">{step.stepType}</span>
+          </div>
+          {badge}
+        </div>
+        <div className="space-y-1.5 text-xs">{output}</div>
+      </li>
+    );
+  }
+  return (
+    <tr data-step-id={step.stepId} className="border-t border-outline/40">
+      <td className="py-2 align-top">{identity}</td>
+      <td className="py-2 text-on-surface-variant align-top">{step.stepType}</td>
+      <td className="py-2 align-top">{badge}</td>
+      <td className="py-2 text-xs max-w-md space-y-1.5 align-top">{output}</td>
+    </tr>
   );
 }

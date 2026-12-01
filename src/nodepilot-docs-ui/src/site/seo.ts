@@ -31,6 +31,19 @@ function sentenceCase(text: string): string {
   return text.charAt(0) + text.slice(1).toLocaleLowerCase()
 }
 
+export function sectionHeadings(body: Element): HTMLElement[] {
+  const used = new Set<string>()
+  const headings = [...body.querySelectorAll<HTMLElement>('h2, h3')]
+  for (const heading of headings) {
+    const stem = heading.id || (heading.textContent ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
+    let id = stem
+    for (let i = 2; used.has(id); i++) id = `${stem}-${i}`
+    heading.id = id
+    used.add(id)
+  }
+  return headings
+}
+
 /** Same content and links during the build and in the browser. No crawler-only copy. */
 export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, base: string, articleBody?: string): void {
   const copy = messages[lang]
@@ -57,7 +70,7 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
   for (const link of doc.querySelectorAll('[data-nav]')) {
     const active = link.getAttribute('data-nav') === navKey
     link.classList.toggle('is-active', active)
-    if (active) link.setAttribute('aria-current', 'page')
+    if (active) link.setAttribute('aria-current', route.page === 'article' ? 'location' : 'page')
     else link.removeAttribute('aria-current')
   }
   if (route.page === 'article') {
@@ -84,13 +97,17 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
     fill('solution-body', solution.body, true)
   }
   for (const body of doc.querySelectorAll('#article-body, #solution-body')) {
-    const used = new Set<string>()
-    for (const heading of body.querySelectorAll('h2, h3')) {
-      const stem = heading.id || (heading.textContent ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')
-      let id = stem
-      for (let i = 2; used.has(id); i++) id = `${stem}-${i}`
-      heading.id = id
-      used.add(id)
+    sectionHeadings(body)
+    for (const table of body.querySelectorAll('table')) {
+      if (table.parentElement?.classList.contains('article-table-scroll')) continue
+      const region = doc.createElement('div')
+      region.className = 'article-table-scroll'
+      region.tabIndex = 0
+      region.setAttribute('role', 'region')
+      const caption = table.querySelector('caption')?.textContent || [...table.querySelectorAll('tr:first-child th')].map(cell => cell.textContent).join(', ')
+      region.setAttribute('aria-label', [lang === 'de' ? 'Tabelle' : 'Table', caption].filter(Boolean).join(' · '))
+      table.before(region)
+      region.appendChild(table)
     }
   }
   let breadcrumb = doc.getElementById('site-breadcrumbs')
@@ -116,8 +133,9 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
   breadcrumb.append(` / ${siteMeta(route, lang).title.replace(/ \| NodePilot(?: Blog)?$/, '')}`)
   // Contextual links are part of the visible page, rather than an SEO-only hidden list.
   for (const holder of doc.querySelectorAll('[data-topic-links]')) {
-    holder.innerHTML = `<h2>${lang === 'de' ? 'Automatisierung in der eigenen Umgebung' : 'Automation in your environment'}</h2><ul>` +
-      SOLUTION_SLUGS.map(slug => `<li><a data-site-path="${slug}">${solutions[lang][slug].title}</a></li>`).join('') + '</ul>'
+    holder.setAttribute('aria-labelledby', 'topic-links-heading')
+    holder.innerHTML = `<h2 id="topic-links-heading">${lang === 'de' ? 'Automatisierung in der eigenen Umgebung' : 'Automation in your environment'}</h2><ul>` +
+      SOLUTION_SLUGS.filter(slug => slug !== entry?.solution && (route.page !== 'solution' || slug !== route.slug)).map(slug => `<li><a data-site-path="${slug}">${solutions[lang][slug].title}</a></li>`).join('') + '</ul>'
   }
   // Pages without a topic of their own (the home page) link the newest articles, so new posts are reachable from there.
   const newestFirst = [...available].sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
@@ -126,7 +144,8 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
       : route.page === 'solution' ? available.filter(article => article.solution === route.slug)
       : newestFirst).slice(0, 3)
     const docs = entry?.docs ?? 'getting-started/quickstart'
-    holder.innerHTML = `<h2>${lang === 'de' ? 'Passende Beiträge und nächste Schritte' : 'Related articles and next steps'}</h2><ul>` +
+    holder.setAttribute('aria-labelledby', 'related-articles-heading')
+    holder.innerHTML = `<h2 id="related-articles-heading">${lang === 'de' ? 'Passende Beiträge und nächste Schritte' : 'Related articles and next steps'}</h2><ul>` +
       related.map(article => `<li><a data-site-path="blog/${article.slug}">${copy.articles[article.slug].title}</a></li>`).join('') +
       (entry ? `<li><a data-site-path="${entry.solution}">${solutions[lang][entry.solution as keyof typeof solutions.de].title}</a></li>` : '') +
       `<li><a data-docs-path="${docs}">${entry ? entry.docsTitle[lang] : lang === 'de' ? 'Schnelleinstieg in NodePilot' : 'NodePilot quickstart'}</a></li></ul>`
@@ -182,6 +201,7 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
     const path = link.getAttribute('data-docs-path') || 'getting-started/introduction'
     link.setAttribute('href', `${base}docs/${lang}/${encodePath(path)}/`)
   }
+  for (const link of doc.querySelectorAll('[data-demo]')) link.setAttribute('href', `${base}demo/?lang=${lang}`)
   for (const link of doc.querySelectorAll('a')) {
     if (link.hasAttribute('data-lang') || link.hasAttribute('data-docs-path')) continue
     // Remember the language-independent target before rewriting it for another language.
@@ -200,11 +220,42 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
       link.setAttribute('href', `${base}docs/${lang}/${articleBySlug[resolved.slug].docs}/`)
     } else if (resolved.page !== 'notfound') link.setAttribute('href', siteHref(base, resolved, lang))
   }
+  if (route.page === 'impressum' || route.page === 'datenschutz') {
+    for (const group of doc.querySelectorAll('.lang-switch')) {
+      group.removeAttribute('role')
+      group.removeAttribute('aria-label')
+      group.removeAttribute('data-i18n-aria-label')
+      group.textContent = 'Nur Deutsch'
+    }
+  }
   for (const link of doc.querySelectorAll('[data-lang]')) {
     const language = link.getAttribute('data-lang') === 'en' ? 'en' : 'de'
     link.setAttribute('href', siteHref(base, route.page === 'notfound' ? { page: 'home' } : route, language))
     link.setAttribute('hreflang', language)
-    link.setAttribute('aria-pressed', String(language === lang))
+    if (language === lang) link.setAttribute('aria-current', 'true')
+    else link.removeAttribute('aria-current')
+  }
+  // The compact rail displays just the icons, including when the page loads without script.
+  for (const link of doc.querySelectorAll('.nav-item')) {
+    const name = link.querySelector('span')?.textContent?.trim()
+    if (!name) continue
+    const count = link.querySelector('.nav-count')?.textContent
+    const label = count ? `${name} (${count})` : name
+    link.setAttribute('aria-label', label)
+    link.setAttribute('title', label)
+  }
+  const staticMenu = doc.querySelector('.static-nav')
+  if (staticMenu) {
+    const nav = staticMenu.querySelector('nav')!
+    nav.setAttribute('aria-label', copy.nav.label)
+    staticMenu.querySelector('summary')!.textContent = lang === 'de' ? 'Menü' : 'Menu'
+    nav.replaceChildren()
+    for (const source of doc.querySelectorAll('#sidebar .nav-item[href], .header-lang [data-lang][href]')) {
+      const link = doc.createElement('a')
+      link.textContent = source.getAttribute('aria-label') || source.textContent?.trim() || ''
+      link.setAttribute('href', source.getAttribute('href')!)
+      nav.appendChild(link)
+    }
   }
 }
 

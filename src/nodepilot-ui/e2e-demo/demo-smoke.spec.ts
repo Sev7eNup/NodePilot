@@ -62,6 +62,7 @@ interface Watcher {
 }
 
 function watch(page: Page): Watcher {
+  const expectedOrigin = new URL(test.info().project.use.baseURL!).origin;
   const state: Watcher = { errors: [], unhandled: [], offOrigin: [], hubCalls: [] };
 
   page.on('console', (message: ConsoleMessage) => {
@@ -72,7 +73,7 @@ function watch(page: Page): Watcher {
   page.on('pageerror', (error) => state.errors.push(String(error)));
   page.on('request', (request: Request) => {
     const url = new URL(request.url());
-    if (url.origin !== '127.0.0.1:4180' && url.host !== '127.0.0.1:4180') state.offOrigin.push(request.url());
+    if (url.origin !== expectedOrigin) state.offOrigin.push(request.url());
     if (url.pathname.startsWith('/hubs/')) state.hubCalls.push(request.url());
   });
 
@@ -186,7 +187,7 @@ test.describe('published browser demo', () => {
 
     // Documentation links stay rooted at the website even on a nested demo page.
     const docsHref = await page.locator('a[href*="docs"]').first().getAttribute('href');
-    expect(docsHref).toBe('/docs/');
+    expect(docsHref).toBe('/docs/en/getting-started/introduction/');
 
     expect(seen.errors, seen.errors.join('\n')).toEqual([]);
   });

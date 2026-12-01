@@ -1,10 +1,11 @@
 import type { createBrowserRouter } from 'react-router';
+import { MOBILE_BREAKPOINT } from '../../src/hooks/useMediaQuery';
 import { FILE_WORKFLOW_ID } from '../run/fileScenario';
 import { definitionOf, getWorld, subscribeWorld } from '../state/world';
 import { ensureMissionWorkflow, MISSION_WORKFLOW_IDS, type NewMissionId } from '../seed/missionFixtures';
 import { demoId } from '../state/ids';
 import { missionPlan } from '../run/missionScenarios';
-import { demoLanguage } from './strings';
+import { demoLanguage, websiteHref } from './strings';
 
 const IDS = ['build', 'decision', 'parallel', 'service', 'live', 'versions', 'machine', 'maintenance'] as const;
 export function isNewMissionId(value: string | null): value is NewMissionId {
@@ -94,6 +95,7 @@ function runMatches(mode: NewMissionId, runId: string): boolean {
 /** The eight additional tasks use one panel and one state machine; the original two retain their URLs. */
 export function mountAdditionalTours(router: ReturnType<typeof createBrowserRouter>) {
   const panel = document.createElement('aside');
+  const mobile = window.matchMedia(MOBILE_BREAKPOINT);
   panel.className = 'np-tour';
   panel.hidden = true;
   let active = false;
@@ -105,12 +107,11 @@ export function mountAdditionalTours(router: ReturnType<typeof createBrowserRout
   let wrong = false;
   let initialWindowTime = '';
   let renderedState = '';
-  const requestedLanguage = new URLSearchParams(location.search).get('lang');
 
   function navigate(path: string): void {
     const next = new URL(path, location.origin);
     next.searchParams.set('tour', mode);
-    if (requestedLanguage === 'en' || requestedLanguage === 'de') next.searchParams.set('lang', requestedLanguage);
+    next.searchParams.set('lang', demoLanguage());
     void router.navigate(next.pathname + next.search);
   }
 
@@ -176,18 +177,30 @@ export function mountAdditionalTours(router: ReturnType<typeof createBrowserRout
     const ui = UI[lang];
     // World and interface observers also fire for unrelated updates. Keep buttons mounted
     // until their content changes so a pointer or keyboard action can finish reliably.
-    const state = JSON.stringify([mode, stage, lang, wrong, router.state.location.pathname, router.state.location.search, findTaskRun(mode, baseline)?.id]);
+    const needsDesktop = mobile.matches && mode !== 'machine' && mode !== 'maintenance';
+    const state = JSON.stringify([mode, stage, lang, needsDesktop, wrong, router.state.location.pathname, router.state.location.search, findTaskRun(mode, baseline)?.id]);
     if (state === renderedState) return;
     renderedState = state;
     const focused = panel.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.tourAction : undefined;
     panel.replaceChildren();
-    panel.dataset.stage = stage;
+    panel.dataset.stage = needsDesktop ? 'desktop' : stage;
     panel.dataset.tour = mode;
     panel.setAttribute('aria-label', copy.title);
     const header = text('div', '');
     header.className = 'np-tour-header';
     header.append(text('span', ui.badge), button('×', 'close', end, true));
     header.querySelector('button')?.setAttribute('aria-label', ui.close);
+    if (needsDesktop) {
+      const de = lang === 'de';
+      const alternative = text('a', de ? 'Auf diesem Gerät einen Fehler untersuchen' : 'Investigate a failure on this device');
+      alternative.href = `/demo/?tour=diagnose&lang=${lang}`;
+      alternative.className = 'np-tour-quiet';
+      panel.append(header, text('h2', copy.title), text('p', de
+        ? 'Für diese Aufgabe brauchst du den Workflow-Designer ab 1024 Pixel Fensterbreite.'
+        : 'This task needs the workflow designer in a window at least 1024 pixels wide.'), alternative,
+        button(ui.explore, 'explore', end, true));
+      return;
+    }
     const total = mode === 'build' ? 4 : mode === 'maintenance' ? 2 : 3;
     const step = stage === 'done' ? total : mode === 'build' && ['run', 'running', 'retry'].includes(stage) ? 3 : ['answer', 'publish', 'running'].includes(stage) ? 2 : 1;
     const task = mode === 'build' ? 1 : IDS.indexOf(mode) + 3;
@@ -212,7 +225,7 @@ export function mountAdditionalTours(router: ReturnType<typeof createBrowserRout
       if (run) panel.append(button(ui.result, 'result', () => navigate(`/executions?id=${encodeURIComponent(run.id)}`), true));
       panel.append(button(ui.explore, 'explore', end));
       const home = text('a', ui.website);
-      home.href = '/'; home.target = '_blank'; home.rel = 'noopener noreferrer'; home.className = 'np-tour-quiet';
+      home.href = websiteHref(); home.target = '_blank'; home.rel = 'noopener noreferrer'; home.className = 'np-tour-quiet';
       panel.append(home);
       const overview = text('a', ui.overview);
       overview.href = lang === 'de' ? '/walkthrough/' : '/en/walkthrough/';
@@ -275,14 +288,19 @@ export function mountAdditionalTours(router: ReturnType<typeof createBrowserRout
   }
 
   const unsubscribe = subscribeWorld(update);
-  const resize = new ResizeObserver(() => document.body.style.setProperty('--np-tour-height', `${panel.getBoundingClientRect().height}px`));
+  const resize = new ResizeObserver(() => {
+    if (active) document.body.style.setProperty('--np-tour-height', `${panel.getBoundingClientRect().height}px`);
+  });
   resize.observe(panel);
+  mobile.addEventListener('change', render);
   const unsubscribeRouter = router.subscribe(() => { render(); observeInterface(); });
+  const languageWatch = new MutationObserver(render);
+  languageWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   const observer = new MutationObserver(observeInterface);
   const root = document.getElementById('root');
   if (root) observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   document.addEventListener('input', observeInterface);
   const requested = new URLSearchParams(location.search).get('tour');
   if (isNewMissionId(requested)) start(requested);
-  return { start, dispose() { unsubscribe(); unsubscribeRouter(); observer.disconnect(); resize.disconnect(); document.removeEventListener('input', observeInterface); if (active) end(); panel.remove(); } };
+  return { start, dispose() { unsubscribe(); unsubscribeRouter(); observer.disconnect(); resize.disconnect(); languageWatch.disconnect(); mobile.removeEventListener('change', render); document.removeEventListener('input', observeInterface); if (active) end(); panel.remove(); } };
 }

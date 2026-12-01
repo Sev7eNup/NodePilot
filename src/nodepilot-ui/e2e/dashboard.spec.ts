@@ -390,9 +390,9 @@ test.describe('Dashboard (Teil 11)', () => {
     await expect(page.getByRole('heading', { name: /^top workflows/i })).toBeVisible({ timeout: 15_000 });
 
     // Scope to the Top Workflows panel (the parent card of the heading). The Currently Running
-    // panel also has a "Nightly Backup" role=button, so an unscoped match is ambiguous.
+    // panel also links to "Nightly Backup".
     const topPanel = page.getByRole('heading', { name: /top workflows/i }).locator('..');
-    await topPanel.getByRole('button', { name: /Nightly Backup/ }).first().click();
+    await topPanel.getByRole('link', { name: /Nightly Backup/ }).first().click();
     await expect(page).toHaveURL(new RegExp(`/workflows/${WF_TOP}`));
 
     // Browser-back returns to the dashboard.

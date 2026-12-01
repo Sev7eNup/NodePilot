@@ -159,8 +159,6 @@ export const en = {
     originalUi: 'Original web UI',
     pause: 'Pause animation',
     resume: 'Play animation',
-    pauseLabel: 'Pause the workflow example animation',
-    resumeLabel: 'Play the workflow example animation',
     idle: 'Local workflow example · no system connection',
     running: 'Simulated run · no system connection',
     nodes: {

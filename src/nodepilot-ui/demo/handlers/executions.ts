@@ -54,8 +54,15 @@ export const executionRoutes: Route[] = [
     if (activeOnly) rows = rows.filter((e) => !TERMINAL.has(e.status));
     if (terminalOnly) rows = rows.filter((e) => TERMINAL.has(e.status));
 
-    // The whole result is ordered before paging, newest first on ties, like the server.
     const workflowNames = new Map(getWorld().workflows.map((w) => [w.id, w.name]));
+    const term = ctx.query.get('search')?.trim().toLowerCase();
+    if (term && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/.test(term)) {
+      rows = rows.filter(e => e.id === term);
+    } else if (term) {
+      rows = rows.filter(e => [e.id, workflowNames.get(e.workflowId), e.startedByUsername, e.triggeredBy, e.errorMessage]
+        .some(value => value?.toLowerCase().includes(term)));
+    }
+    // The whole result is ordered before paging, newest first on ties, like the server.
     const direction = sortDir === 'asc' ? 1 : -1;
     rows = [...rows].sort((a, b) => {
       const left = sortValue(a, sortBy, workflowNames);

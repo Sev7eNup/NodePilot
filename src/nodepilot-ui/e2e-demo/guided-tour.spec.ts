@@ -1,5 +1,44 @@
 import { expect, test } from '@playwright/test';
 
+for (const [width, height] of [[320, 568], [390, 844], [1440, 844]]) {
+  for (const lang of ['de', 'en']) {
+    test(`opens the failed step and compares its source at ${width}px in ${lang}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await page.goto(`./?tour=diagnose&lang=${lang}`);
+      const failure = page.locator('#np-main-scroll [data-step-id="fileCopy"]');
+      const source = page.locator('#np-main-scroll [data-step-id="powershell"]');
+      await expect(failure.getByText(/Access denied/)).toBeInViewport();
+      const id = new URL(page.url()).searchParams.get('id');
+      const filtered = await page.evaluate(async id => (await fetch(`/api/executions?search=${id}`)).json(), id);
+      expect(filtered.items.map((row: { id: string }) => row.id)).toEqual([id]);
+      await page.locator('[data-tour-action="powershell"]').click();
+      await expect(source).toBeFocused();
+      await expect(source.getByText('PowerShell: create file')).toBeInViewport();
+      await page.locator('[data-tour-action="fileCopy"]').click();
+      await expect(failure).toBeFocused();
+      await expect(failure.getByText(/Access denied/)).toBeInViewport();
+      for (const step of [source, failure]) {
+        const layout = await step.evaluate(element => {
+          const badge = element.querySelector('.rounded-full')!.getBoundingClientRect();
+          const output = element.querySelector('.text-error, pre')!;
+          const range = document.createRange();
+          range.selectNodeContents(output);
+          const text = [...range.getClientRects()];
+          const name = element.querySelector('.font-mono + span')!.getBoundingClientRect();
+          const intersectsBadge = (rect: DOMRect) => rect.left < badge.right && rect.right > badge.left
+            && rect.top < badge.bottom && rect.bottom > badge.top;
+          return {
+            clipped: element.scrollWidth > element.clientWidth,
+            overlaps: [name, ...text].some(intersectsBadge),
+            layout: element.tagName,
+          };
+        });
+        expect(layout).toEqual({ clipped: false, overlaps: false, layout: width < 1024 ? 'LI' : 'TR' });
+      }
+    });
+  }
+}
+
 for (const lang of ['de', 'en']) {
   test(`task overview navigation works from both tour panels in ${lang}`, async ({ page }) => {
     const overviewPath = lang === 'de' ? '/walkthrough/' : '/en/walkthrough/';
