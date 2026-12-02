@@ -171,6 +171,8 @@ docs and serves website (port 5176) and docs (port 5187) separately via `vite pr
   description and translation per page, address and title while navigating, old hash addresses.
 - `experience.spec.ts`: guided introduction with both tasks in the current language and at
   narrow widths, links stay correct after page changes.
+- `graph-layout.spec.ts`: the home page workflow graph keeps its node and edge labels legible
+  and non-overlapping at 320, 612 and 1440 px.
 - `language-preference.spec.ts`: website addresses keep their language, the docs take the
   browser language as default, only the language switches store a choice, German-language
   legal pages stay reachable.
