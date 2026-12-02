@@ -171,20 +171,25 @@ public sealed class SettingsTestProbeTests
         requests[1].GetProperty("max_completion_tokens").GetInt32().Should().Be(16);
     }
 
-    [Fact]
-    public async Task TestLlmAsync_CallerCancelsDuringInference_DisposesResponseAndReportsFailure()
+    [Theory]
+    [InlineData("http://127.0.0.1/v1")]
+    [InlineData("http://127.0.0.1/v1/responses")]
+    public async Task TestLlmAsync_CallerCancelsDuringInference_DisposesResponseAndReportsFailure(string baseUrl)
     {
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        var stream = new EndlessProbeStream(block: true);
-        var handler = new AsyncProbeHandler((_, _) =>
+        using var stream = new EndlessProbeStream(block: true, onRead: cancellation.Cancel);
+        using var content = new ProbeStreamContent(stream);
+        using var response = new HttpResponseMessage(HttpStatusCode.OK)
         {
-            cancellation.Cancel();
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ProbeStreamContent(stream) });
-        });
-        var result = await Probe(handler).TestLlmAsync(Llm("http://127.0.0.1/v1"), cancellation.Token);
+            Content = content,
+        };
+        var handler = new AsyncProbeHandler((_, _) => Task.FromResult(response));
+        var result = await Probe(handler).TestLlmAsync(Llm(baseUrl), cancellation.Token);
         result.Ok.Should().BeFalse();
         result.ErrorKind.Should().Be(nameof(OperationCanceledException));
+        content.StreamOpened.Should().BeTrue();
         stream.Disposed.Should().BeTrue();
+        content.Invoking(value => value.ReadAsStream()).Should().Throw<ObjectDisposedException>();
     }
 
     [Fact]
@@ -352,7 +357,7 @@ public sealed class SettingsTestProbeTests
         }
     }
 
-    private sealed class EndlessProbeStream(bool block = false) : Stream
+    private sealed class EndlessProbeStream(bool block = false, Action? onRead = null) : Stream
     {
         public int BytesRead { get; private set; }
         public bool Disposed { get; private set; }
@@ -363,6 +368,7 @@ public sealed class SettingsTestProbeTests
         public override long Position { get => BytesRead; set => throw new NotSupportedException(); }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            onRead?.Invoke();
             if (block) await Task.Delay(Timeout.Infinite, cancellationToken);
             buffer.Span.Fill((byte)'x');
             BytesRead += buffer.Length;
