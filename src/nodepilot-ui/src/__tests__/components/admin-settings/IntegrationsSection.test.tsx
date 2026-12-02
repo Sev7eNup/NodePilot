@@ -199,6 +199,28 @@ describe('IntegrationsSection — SMTP card', () => {
 });
 
 describe('IntegrationsSection — LLM card', () => {
+  it('tests the unsaved model and explains the small inference request before sending it', async () => {
+    let probeBody: unknown;
+    server.use(http.post('/api/admin/settings/test/llm', async ({ request }) => {
+      probeBody = await request.json();
+      return HttpResponse.json({ ok: false, message: 'invalid api key', durationMs: 1, errorKind: 'Unauthorized' });
+    }));
+
+    renderSection();
+    const model = await screen.findByDisplayValue('gpt');
+    fireEvent.change(model, { target: { value: 'draft-model' } });
+    fireEvent.click(screen.getAllByRole('button', { name: /^Test$/i })[1]);
+    expect(screen.getByText(/up to 16 output tokens/i)).toBeInTheDocument();
+    expect(probeBody).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: /Run test/i }));
+
+    await waitFor(() => expect(probeBody).toEqual({
+      ProfileId: 'openai',
+      Settings: { BaseUrl: 'http://127.0.0.1:1234/v1', Model: 'draft-model', ApiKey: null, TimeoutSeconds: 60 },
+    }));
+    expect(await screen.findByText('invalid api key')).toBeInTheDocument();
+  });
+
   it('renders the active-profile picker plus the selected profile form', async () => {
     renderSection();
     await waitFor(() => expect(screen.getByDisplayValue('http://127.0.0.1:1234/v1')).toBeInTheDocument());

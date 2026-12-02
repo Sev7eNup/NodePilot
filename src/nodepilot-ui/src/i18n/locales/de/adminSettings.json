@@ -35,6 +35,7 @@
   },
   "loading": "Lade …",
   "hotReloadHint": "Änderungen werden sofort wirksam — kein Service-Neustart nötig.",
+  "llmProbeHint": "Dieser Test sendet eine kleine Anfrage an das ausgewählte Modell, um den Inferenzzugriff zu prüfen. Pro Versuch können bis zu 16 Ausgabetokens anfallen.",
   "enabled": "Aktiviert",
   "required": "Erforderlich",
   "remove": "Entfernen",

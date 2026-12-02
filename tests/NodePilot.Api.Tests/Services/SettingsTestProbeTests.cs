@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Ai;
@@ -74,34 +75,144 @@ public sealed class SettingsTestProbeTests
 
     // ---------------------------------------------------------------- LLM
 
+    [Theory]
+    [InlineData("http://127.0.0.1:1234/v1", "wrong-key")]
+    [InlineData("http://127.0.0.1:1234/v1", null)]
+    [InlineData("http://127.0.0.1:1234/v1/responses", "wrong-key")]
+    [InlineData("http://127.0.0.1:1234/v1/responses", null)]
+    public async Task TestLlmAsync_PublicModelsButUnauthorizedInference_ReportsFailure(string baseUrl, string? apiKey)
+    {
+        var handler = new StubHttpMessageHandler(request => request.Method == HttpMethod.Get
+            ? new(HttpStatusCode.OK) { Content = new StringContent("{\"data\":[]}") }
+            : new(HttpStatusCode.Unauthorized) { Content = new StringContent("invalid api key") });
+
+        var result = await Probe(handler).TestLlmAsync(
+            Llm(baseUrl, apiKey),
+            TestContext.Current.CancellationToken);
+
+        result.Ok.Should().BeFalse("a public model listing does not validate inference credentials");
+        result.ErrorKind.Should().Be("Unauthorized");
+        handler.Requests.Should().ContainSingle().Which.Method.Should().Be(HttpMethod.Post);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TestLlmAsync_ValidInference_UsesDraftModelAndSmallDialectSpecificBudget(bool responses)
+    {
+        JsonElement payload = default;
+        var handler = new AsyncProbeHandler(async (request, ct) =>
+        {
+            request.Method.Should().Be(HttpMethod.Post);
+            request.Headers.Authorization?.Parameter.Should().Be("valid-key");
+            var content = request.Content ?? throw new InvalidOperationException("Missing probe payload");
+            using var document = JsonDocument.Parse(await content.ReadAsStringAsync(ct));
+            payload = document.RootElement.Clone();
+            return new(HttpStatusCode.OK) { Content = new StringContent(responses ? ResponsesResponse : ChatResponse) };
+        });
+
+        var result = await Probe(handler).TestLlmAsync(
+            Llm(responses ? "http://127.0.0.1/v1/responses" : "http://127.0.0.1/v1", "valid-key"),
+            TestContext.Current.CancellationToken);
+
+        result.Ok.Should().BeTrue();
+        payload.GetProperty("model").GetString().Should().Be("test-model");
+        payload.GetProperty(responses ? "max_output_tokens" : "max_tokens").GetInt32().Should().Be(16);
+        payload.TryGetProperty(responses ? "input" : "messages", out _).Should().BeTrue();
+        payload.TryGetProperty("tools", out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task TestLlmAsync_MissingModel_DoesNotSendARequest(string model)
+    {
+        var handler = StubHandler(HttpStatusCode.OK, ChatResponse);
+        var request = Llm("http://127.0.0.1/v1");
+        request.Settings.Model = model;
+        var result = await Probe(handler).TestLlmAsync(request, TestContext.Current.CancellationToken);
+        result.Ok.Should().BeFalse();
+        result.ErrorKind.Should().Be("Configuration");
+        handler.Requests.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1/v1", "{\"data\":[]}")]
+    [InlineData("http://127.0.0.1/v1/responses", "{}")]
+    public async Task TestLlmAsync_SuccessStatusWithoutACompletion_ReportsFailure(string baseUrl, string body)
+    {
+        var result = await Probe(StubHandler(HttpStatusCode.OK, body)).TestLlmAsync(
+            Llm(baseUrl), TestContext.Current.CancellationToken);
+        result.Ok.Should().BeFalse();
+        result.ErrorKind.Should().Be(nameof(LlmErrorKind.MalformedResponse));
+    }
+
+    [Fact]
+    public async Task TestLlmAsync_MaxTokensRejected_RetriesWithTheRuntimeCompatibilityFallback()
+    {
+        var requests = new List<JsonElement>();
+        var handler = new AsyncProbeHandler(async (request, ct) =>
+        {
+            var content = request.Content ?? throw new InvalidOperationException("Missing probe payload");
+            using var document = JsonDocument.Parse(await content.ReadAsStringAsync(ct));
+            requests.Add(document.RootElement.Clone());
+            return requests.Count == 1
+                ? new(HttpStatusCode.BadRequest) { Content = new StringContent("Use max_completion_tokens instead") }
+                : new(HttpStatusCode.OK) { Content = new StringContent(ChatResponse) };
+        });
+        var request = Llm("http://127.0.0.1/v1");
+        request.Settings.Model = "compatibility-model";
+
+        var result = await Probe(handler).TestLlmAsync(request, TestContext.Current.CancellationToken);
+
+        result.Ok.Should().BeTrue();
+        requests.Should().HaveCount(2);
+        requests[0].GetProperty("max_tokens").GetInt32().Should().Be(16);
+        requests[1].GetProperty("max_completion_tokens").GetInt32().Should().Be(16);
+    }
+
+    [Fact]
+    public async Task TestLlmAsync_CallerCancelsDuringInference_DisposesResponseAndReportsFailure()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var stream = new EndlessProbeStream(block: true);
+        var handler = new AsyncProbeHandler((_, _) =>
+        {
+            cancellation.Cancel();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ProbeStreamContent(stream) });
+        });
+        var result = await Probe(handler).TestLlmAsync(Llm("http://127.0.0.1/v1"), cancellation.Token);
+        result.Ok.Should().BeFalse();
+        result.ErrorKind.Should().Be(nameof(OperationCanceledException));
+        stream.Disposed.Should().BeTrue();
+    }
+
     [Fact]
     public async Task TestLlmAsync_EndpointAccepts_ReportsSuccess()
     {
-        var handler = StubHandler(HttpStatusCode.OK, "{\"data\":[]}");
+        var handler = StubHandler(HttpStatusCode.OK, ChatResponse);
 
         var result = await Probe(handler).TestLlmAsync(
             Llm("http://127.0.0.1:1234/v1"),
             TestContext.Current.CancellationToken);
 
         result.Ok.Should().BeTrue();
-        handler.Requests.Single().RequestUri!.ToString().Should().Be("http://127.0.0.1:1234/v1/models",
-            "the probe uses the cheap model listing rather than a chat completion");
+        handler.Requests.Single().RequestUri!.ToString().Should().Be("http://127.0.0.1:1234/v1/chat/completions");
+        handler.Requests.Single().Method.Should().Be(HttpMethod.Post);
     }
 
     [Theory]
-    [InlineData("http://127.0.0.1:1234/v1/responses")]
-    [InlineData("http://127.0.0.1:1234/v1/chat/completions")]
-    public async Task TestLlmAsync_BaseUrlWithEndpointSuffix_ProbesTheApiRootModels(string baseUrl)
+    [InlineData("http://127.0.0.1:1234/v1/responses", ResponsesResponse)]
+    [InlineData("http://127.0.0.1:1234/v1/chat/completions", ChatResponse)]
+    public async Task TestLlmAsync_BaseUrlWithEndpointSuffix_UsesTheConfiguredDialect(string baseUrl, string body)
     {
-        // A BaseUrl that already names the endpoint must not get /models nested under it —
-        // that path exists on neither dialect and would break the Test button on a valid profile.
-        var handler = StubHandler(HttpStatusCode.OK, "{\"data\":[]}");
+        var handler = StubHandler(HttpStatusCode.OK, body);
 
         var result = await Probe(handler).TestLlmAsync(
             Llm(baseUrl), TestContext.Current.CancellationToken);
 
         result.Ok.Should().BeTrue();
-        handler.Requests.Single().RequestUri!.ToString().Should().Be("http://127.0.0.1:1234/v1/models");
+        handler.Requests.Single().RequestUri!.ToString().Should().Be(baseUrl);
     }
 
     [Fact]
@@ -168,7 +279,7 @@ public sealed class SettingsTestProbeTests
 
         result.Ok.Should().BeFalse();
         result.Message.Should().Contain("connection refused");
-        result.ErrorKind.Should().Be(nameof(HttpRequestException));
+        result.ErrorKind.Should().Be(nameof(LlmErrorKind.Unreachable));
     }
 
     [Theory]
@@ -190,21 +301,26 @@ public sealed class SettingsTestProbeTests
     // ---------------------------------------------------------------- LDAP guards
 
     [Fact]
-    public async Task TestLlmAsync_SuccessDoesNotBufferOrReadTheModelsBody()
+    public async Task TestLlmAsync_UnboundedSuccessBody_FailsAndDisposesTheStream()
     {
-        var content = new ProbeStreamContent(new EndlessProbeStream());
+        var stream = new EndlessProbeStream();
+        var content = new ProbeStreamContent(stream);
         var handler = new StubHttpMessageHandler(_ => new(HttpStatusCode.OK) { Content = content });
         var result = await Probe(handler).TestLlmAsync(Llm("http://127.0.0.1/v1"), TestContext.Current.CancellationToken);
-        result.Ok.Should().BeTrue();
-        content.StreamOpened.Should().BeFalse();
+        result.Ok.Should().BeFalse();
+        content.StreamOpened.Should().BeTrue();
+        stream.Disposed.Should().BeTrue();
+        stream.BytesRead.Should().BeInRange(1, 17 * 1024 * 1024);
     }
 
-    [Fact]
-    public async Task TestLlmAsync_ErrorReadsOnlyBoundedPrefixWithoutWaitingForEof()
+    [Theory]
+    [InlineData("http://127.0.0.1/v1")]
+    [InlineData("http://127.0.0.1/v1/responses")]
+    public async Task TestLlmAsync_ErrorReadsOnlyBoundedPrefixWithoutWaitingForEof(string baseUrl)
     {
         var stream = new EndlessProbeStream();
         var handler = new StubHttpMessageHandler(_ => new(HttpStatusCode.BadGateway) { Content = new ProbeStreamContent(stream) });
-        var result = await Probe(handler).TestLlmAsync(Llm("http://127.0.0.1/v1"), TestContext.Current.CancellationToken);
+        var result = await Probe(handler).TestLlmAsync(Llm(baseUrl), TestContext.Current.CancellationToken);
         result.ErrorKind.Should().Be("BadGateway");
         result.Message.Should().Contain(new string('x', 200) + "…");
         stream.BytesRead.Should().BeInRange(201, 4096);
@@ -216,7 +332,7 @@ public sealed class SettingsTestProbeTests
     {
         var stream = new EndlessProbeStream(block: true);
         var handler = new StubHttpMessageHandler(_ => new(HttpStatusCode.BadGateway) { Content = new ProbeStreamContent(stream) });
-        var request = new LlmTestProbeRequest("default", new LlmProfileProbeDto { BaseUrl = "http://127.0.0.1/v1", TimeoutSeconds = 1 });
+        var request = new LlmTestProbeRequest("default", new LlmProfileProbeDto { BaseUrl = "http://127.0.0.1/v1", Model = "test-model", TimeoutSeconds = 1 });
         var result = await Probe(handler).TestLlmAsync(request, TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5));
         result.Ok.Should().BeFalse();
         result.ErrorKind.Should().BeOneOf(nameof(OperationCanceledException), nameof(TaskCanceledException));
@@ -277,7 +393,9 @@ public sealed class SettingsTestProbeTests
         var result = await Probe().TestLdapAsync(
             new LdapTestProbeRequest(new LdapAuthenticationDto
             {
-                UseSsl = true, Server = "dc.example.test", ServiceBindDn = null,
+                UseSsl = true,
+                Server = "dc.example.test",
+                ServiceBindDn = null,
             }),
             TestContext.Current.CancellationToken);
 
@@ -347,11 +465,22 @@ public sealed class SettingsTestProbeTests
 
     // ---------------------------------------------------------------- helpers
 
+    private const string ChatResponse = """{"choices":[{"message":{"content":"OK"}}]}""";
+    private const string ResponsesResponse = """{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"OK"}]}]}""";
+
+    private sealed class AsyncProbeHandler(
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            => send(request, ct);
+    }
+
     private static LlmTestProbeRequest Llm(string baseUrl, string? apiKey = null)
         => new(ProfileId: "default", new LlmProfileProbeDto
         {
             BaseUrl = baseUrl,
             ApiKey = apiKey,
+            Model = "test-model",
             TimeoutSeconds = 5,
         });
 
@@ -359,7 +488,10 @@ public sealed class SettingsTestProbeTests
         HttpMessageHandler? handler = null,
         LdapOptions? ldapOptions = null) => new(
         NullLogger<SettingsTestProbe>.Instance,
-        new StubHttpClientFactory(handler ?? StubHandler(HttpStatusCode.OK, "{}")),
+        new LlmClientFactory(
+            new StubHttpClientFactory(handler ?? StubHandler(HttpStatusCode.OK, ChatResponse)),
+            new StaticOptionsMonitor<LlmOptions>(new LlmOptions()),
+            NullLoggerFactory.Instance),
         ldapOptions is null ? null : new StaticOptionsMonitor<LdapOptions>(ldapOptions));
 
     /// <summary>Fixed status/body responder on the shared func-based handler.</summary>

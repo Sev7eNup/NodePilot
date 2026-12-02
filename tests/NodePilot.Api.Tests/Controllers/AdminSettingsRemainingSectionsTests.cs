@@ -52,9 +52,13 @@ public sealed class AdminSettingsRemainingSectionsTests : IDisposable
         foreach (var enabled in new[] { true, false })
         {
             controller.HttpContext.Request.Headers.IfMatch = writer.ComputeSectionEtag("Agents");
-            var result = await controller.PutSection("Agents", Body(JsonSerializer.Serialize(new {
-                PowerMode = enabled, SingleToolCalls = 55, TeamToolCalls = 123
-            })), TestContext.Current.CancellationToken);
+            var body = JsonSerializer.Serialize(new
+            {
+                PowerMode = enabled,
+                SingleToolCalls = 55,
+                TeamToolCalls = 123
+            });
+            var result = await controller.PutSection("Agents", Body(body), TestContext.Current.CancellationToken);
             result.Should().BeOfType<OkObjectResult>();
             using var persisted = JsonDocument.Parse(File.ReadAllText(writer.OverridesPath));
             var agents = persisted.RootElement.GetProperty("Agents");
@@ -211,7 +215,7 @@ public sealed class AdminSettingsRemainingSectionsTests : IDisposable
             cfg,
             new PassthroughProtector(),
             audit,
-            new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, StubHttpFactory()),
+            new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new FakeLlmClientFactory()),
             new StaticOptionsMonitor<SmtpOptions>(new SmtpOptions()),
             new StaticOptionsMonitor<LlmOptions>(new LlmOptions()),
             new StaticOptionsMonitor<RetentionOptions>(new RetentionOptions()),

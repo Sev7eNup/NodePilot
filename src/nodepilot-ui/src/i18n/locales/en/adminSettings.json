@@ -35,6 +35,7 @@
   },
   "loading": "Loading …",
   "hotReloadHint": "Changes apply immediately — no service restart required.",
+  "llmProbeHint": "This test sends a small request to the selected model to verify inference access. It may use up to 16 output tokens per attempt.",
   "enabled": "Enabled",
   "required": "Required",
   "remove": "Remove",

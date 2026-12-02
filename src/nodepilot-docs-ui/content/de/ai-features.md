@@ -291,7 +291,7 @@ Der API-Schlüssel sollte über die Umgebungsvariable `Llm__Profiles__<Kennung>_
 
 Tool-Calling ist eine Eigenschaft des Modells und wird deshalb je Profil eingestellt. Es setzt ein Modell mit zuverlässiger Function-Calling-Unterstützung voraus und ist erforderlich, damit der globale AI-Chat die aktivierten Wissensquellen abfragen kann.
 
-Die LLM-Verbindung kann je Profil in den administrativen Einstellungen getestet werden. Änderungen an der `Llm`-Sektion werden ohne Dienstneustart wirksam. Ist die AI aktiviert, aber kein Profil ausgewählt, antworten alle AI-Endpunkte mit `503 LLM_NO_ACTIVE_PROFILE`; der Dienst startet trotzdem normal.
+Die LLM-Verbindung kann je Profil in den administrativen Einstellungen getestet werden. Der Test sendet eine kleine Inferenzanfrage mit dem Modell und Schlüssel aus dem Entwurf und verwendet höchstens 16 Ausgabetokens pro Versuch; Kompatibilitätswiederholungen können eine weitere kleine Anfrage senden. Eine öffentliche Modellliste allein bestätigt keinen Inferenzzugriff. Änderungen an der `Llm`-Sektion werden ohne Dienstneustart wirksam. Ist die AI aktiviert, aber kein Profil ausgewählt, antworten alle AI-Endpunkte mit `503 LLM_NO_ACTIVE_PROFILE`; der Dienst startet trotzdem normal.
 
 ## Globalen AI-Chat konfigurieren
 
