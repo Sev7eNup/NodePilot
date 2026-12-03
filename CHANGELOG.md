@@ -61,6 +61,13 @@ Planned version: **1.5.5**.
   check takes longer than its own time limit (twice `intervalSeconds`, at least 5 seconds). It
   checks again until `timeoutSeconds` is over, as it already did against a remote machine.
 
+### Security
+
+- .NET 10.0.15, Microsoft's security release of 2026-11-10. The desktop package bundles it for
+  the API, `np` and `nodepilot-mcp`; install the new package over older desktop installations. The
+  server setup bundles the 10.0.15 runtime for servers on which it installs one, and the ASP.NET
+  Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
+
 ## [1.5.4] - 2026-11-10
 
 ### Changed

@@ -270,6 +270,11 @@ The first build downloads both runtime installers. Their SHA512, checked-in pins
 and Microsoft Authenticode signatures are verified. Pins are stored in
 [runtime-payload.lock.json](runtime-payload.lock.json). The Hosting Bundle is not used.
 
+The build bundles the newest 10.0.x runtime in Microsoft's release metadata. After a
+new .NET release it stops in the pre-flight with "No pin for …" until the pin is
+recorded: `.\deploy\Get-DotnetRuntimePayload.ps1 -UpdateLockFile`, then review and
+commit the lock-file change.
+
 `-PgBinariesPath` bundles the PostgreSQL client for readiness and provisioning.
 It may be omitted for SQL-only setups. Standalone builds use
 `Build-ServerInstaller.ps1 -ArtifactPath <zip> -TrustedSignerThumbprint <verified-pin>`.
