@@ -60,6 +60,11 @@ Planned version: **1.5.5**.
 - `waitForCondition` in script mode on the local machine no longer ends as failed when a single
   check takes longer than its own time limit (twice `intervalSeconds`, at least 5 seconds). It
   checks again until `timeoutSeconds` is over, as it already did against a remote machine.
+- Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
+  offered an administrator without elevation "Continue", which gave that account full control of
+  the data directory, and the service then refused to read its JWT key. The server setup, server
+  updates and the desktop setup now let local users list the directory itself, without access to
+  file contents and without write rights, so Explorer opens it without asking.
 
 ## [1.5.4] - 2026-11-10
 

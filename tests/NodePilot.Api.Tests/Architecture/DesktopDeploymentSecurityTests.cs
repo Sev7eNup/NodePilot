@@ -85,7 +85,10 @@ public sealed class DesktopDeploymentSecurityTests
         script.Should().Contain(
             "Set-RestrictedAcl -path $DataPath -extraReadPrincipals @('S-1-5-32-545') -NoCurrentUser -ExtraReadNoInheritance");
         script.Should().Contain("Set-RestrictedAcl -path $DesktopJson -extraReadPrincipals @('S-1-5-32-545') -NoCurrentUser");
-        script.Should().Contain("[System.Security.AccessControl.FileSystemRights]::Traverse");
+        // Listing lets Explorer open the root without offering "Continue", which would add a
+        // personal FullControl ACE and fail the backend's key-directory check.
+        script.Should().Contain(
+            "[System.Security.AccessControl.FileSystemRights]'Traverse, ListDirectory, ReadAttributes, Synchronize'");
         script.Should().Contain("foreach ($protectedDir in @($KeyRingDir, $LogsDir, $ArchiveDir))");
         script.Should().Contain("Set-RestrictedAcl -path $protectedFile.FullName -NoCurrentUser");
 

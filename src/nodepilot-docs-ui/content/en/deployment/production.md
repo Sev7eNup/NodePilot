@@ -500,7 +500,7 @@ The external-trigger API key is shown only once and has to be stored in a secret
 | `C:\Program Files\NodePilot\wwwroot\docs\` | This documentation, served at `/docs` | Read |
 | `C:\ProgramData\NodePilot\logs\` | The application log `nodepilot-YYYYMMDD.log` and the support log `nodepilot-support-YYYYMMDD.log` | Modify |
 
-The log folder is readable by administrators only. Retention and how to pick the right file: [Logs & diagnostics](logs).
+The log folder is readable by administrators only. Local users may list `C:\ProgramData\NodePilot` itself, so Explorer opens it without a prompt; they cannot open the files in it. Retention and how to pick the right file: [Logs & diagnostics](logs).
 
 ## The product source code is optional
 

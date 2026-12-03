@@ -1078,6 +1078,7 @@ foreach ($identityBoundSecret in @('jwt-secret.key', 'admin-setup.token')) {
 # check runs here, while only the two directories exist and the binaries are not extracted yet.
 Assert-ServiceDirectoryAclUsable -Path $DataPath -ServiceAccount $AclIdentity `
     -SkipServiceRule:$isLocalSystem -Label "The data directory '$DataPath'"
+Grant-NodePilotDataRootListAccess -Path $DataPath
 
 # Provisioning seed: copied in rather than referenced where the operator left it, because the API
 # reads it as the service account at first start and a deployment share is not reachable then.
@@ -1703,6 +1704,7 @@ catch {
                     -Path $DataPath `
                     -ServiceAccount $previousAclIdentity `
                     -SkipServiceRule:($previousAclIdentity -eq 'NT AUTHORITY\SYSTEM')
+                Grant-NodePilotDataRootListAccess -Path $DataPath
                 foreach ($identityBoundSecret in @('jwt-secret.key', 'admin-setup.token')) {
                     Set-NodePilotServiceOwnedFileAcl `
                         -Path (Join-Path $DataPath $identityBoundSecret) `
