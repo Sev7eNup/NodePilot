@@ -2983,6 +2983,11 @@ foreach ($property in $runtimeLock.PSObject.Properties) {
 }
 Assert-TextMatches -Name 'the payload fetches the .NET host as well as the framework' `
     -Text $runtimeScript -Pattern "FileName = 'dotnet-runtime-win-x64\.exe'"
+# The pin check runs in the pre-flight, so a .NET release without a pin fails the run before the
+# publish and the desktop installer have spent their time, and no unsigned installer is left behind.
+Assert-TextMatches -Name 'the build fetches the runtime payload before it publishes anything' `
+    -Text (Remove-CommentLines -Text $buildScript) `
+    -Pattern "(?s)Get-DotnetRuntimePayload\.ps1'\) -OutputDirectory \`$RuntimePayloadPath[\s\S]*?\[build\] dotnet publish \(\`$Configuration"
 
 # --- Operator clients are part of the shipped artifact ----------------------------------------
 # Until 1.2.7 the server ZIP held exactly one executable and both clients were something the
