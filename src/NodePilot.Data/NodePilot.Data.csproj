@@ -20,12 +20,14 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <!-- CVE-2025-6965: lifts the transitive SQLitePCLRaw graph onto the fixed 3.x native build
          (rationale in Directory.Packages.props). -->
+    <PackageReference Include="Npgsql" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <!-- Cron evaluation for Cron-recurrence maintenance windows. Pinned to the same version
          the scheduler stack pulls in via Quartz.Extensions.Hosting (no version drift). -->
     <PackageReference Include="Quartz" />
+    <PackageReference Include="System.Diagnostics.EventLog" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
     <!-- Security floor over Microsoft.Data.SqlClient's transitive System.Security.Cryptography.Pkcs;
          version + rationale in Directory.Packages.props. -->

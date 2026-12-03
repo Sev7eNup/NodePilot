@@ -5,6 +5,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="System.Diagnostics.EventLog" />
     <PackageReference Include="System.Management.Automation" />
     <!-- Security floor over System.Management.Automation's transitive
          System.Security.Cryptography.Pkcs; version + rationale in Directory.Packages.props. -->
