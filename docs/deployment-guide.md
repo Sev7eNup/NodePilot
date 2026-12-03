@@ -147,7 +147,7 @@ log retention, bootstrap checks, database and ACL repairs, and failures on older
 | Invalid hostname response | Check `AllowedHosts`, the requested URL and certificate names. A literal `*` is rejected under strict host policy. |
 | CLI certificate trust failure | Use a trusted issuer or the expected SHA-256 certificate pin with `--tls-thumbprint`. The URL should match the certificate's names. |
 | Setup token access denied | The file is intentionally owner-only. Use the documented administrator `robocopy /B` procedure. |
-| JWT key directory rejected | Inspect the data-directory ACL for untrusted write grants. Rotating only the key file does not fix the parent directory. |
+| JWT key directory rejected | Inspect the data-directory ACL for untrusted write grants, often a personal entry left by Explorer's "Continue" prompt. Remove only the account the message names. Rotating only the key file does not fix the parent directory. |
 | Update cannot replace DLLs | Identify the process holding the files. Current updates wait and stop remaining installation processes before swapping files. |
 | Database outage during operation | `/api` returns `503 DATABASE_UNAVAILABLE` until successful probes restore access. See [ADR 0011](adr/0011-database-availability-breaker.md). |
 | LDAP/SSO sign-in failure | Check the audit reason, directory health, UPN, BaseDn and allowed groups using the [authentication guide](ldap-windows-sso.md). |

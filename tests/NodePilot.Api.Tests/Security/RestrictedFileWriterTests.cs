@@ -161,6 +161,30 @@ public sealed class RestrictedFileWriterTests : IDisposable
             "the operator needs to know WHICH principal to remove, and the SID is what does it");
     }
 
+    [Fact]
+    public void ValidateParentDirectory_UsersListOnlyAce_IsAccepted()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        // The installer grants this ACE on the data root so Explorer opens it without offering
+        // "Continue". The service must keep accepting the JWT key's parent with it in place.
+        var dir = new DirectoryInfo(_tempDir);
+        var acl = dir.GetAccessControl();
+        acl.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null),
+            FileSystemRights.ListDirectory | FileSystemRights.ReadAttributes | FileSystemRights.Synchronize,
+            InheritanceFlags.None,
+            PropagationFlags.None,
+            AccessControlType.Allow));
+        dir.SetAccessControl(acl);
+
+        var reason = ValidateParentDirectoryReason(Path.Combine(_tempDir, "jwt.key"));
+
+        // Ancestors of the temp directory belong to the test machine, so only the verdict on
+        // the immediate parent is asserted.
+        reason.Should().NotContain($"'{_tempDir}'");
+    }
+
     /// <summary>
     /// Calls the internal <c>ValidateParentDirectory</c> and returns its <c>Reason</c>. Same
     /// reflection boundary as <see cref="WriteText"/> — the type is internal on purpose.

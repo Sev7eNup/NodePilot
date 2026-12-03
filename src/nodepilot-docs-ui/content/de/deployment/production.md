@@ -499,7 +499,7 @@ Der External-Trigger-API-Key wird nur einmal angezeigt und muss in einem Secret-
 | `C:\Program Files\NodePilot\wwwroot\docs\` | Diese Dokumentation, ausgeliefert unter `/docs` | Lesen |
 | `C:\ProgramData\NodePilot\logs\` | Anwendungslog `nodepilot-JJJJMMTT.log` und Support-Log `nodepilot-support-JJJJMMTT.log` | Ändern |
 
-Der Log-Ordner ist nur für Administratoren lesbar. Aufbewahrung und Auswahl der richtigen Datei: [Logs & Diagnose](logs).
+Der Log-Ordner ist nur für Administratoren lesbar. Lokale Benutzer dürfen `C:\ProgramData\NodePilot` selbst auflisten, damit der Explorer den Ordner ohne Rückfrage öffnet; die Dateien darin können sie nicht öffnen. Aufbewahrung und Auswahl der richtigen Datei: [Logs & Diagnose](logs).
 
 ## Der Produkt-Quellcode ist optional
 

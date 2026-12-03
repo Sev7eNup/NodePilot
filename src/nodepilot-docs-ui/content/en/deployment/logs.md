@@ -42,7 +42,8 @@ These places are deliberately empty and do not need to be searched during an inc
 
 ## Access and pitfalls
 
-- **`C:\ProgramData\NodePilot` is readable by administrators only.** Opening it in Explorer as a standard user gives "access denied" — that is the intended ACL, not damage. Use an elevated console.
+- **The log files are readable by administrators only.** Local users may list `C:\ProgramData\NodePilot` itself, but not open files in it. Explorer therefore opens the data directory without a prompt and asks for `logs\`: an administrator without elevation sees "You don't currently have permission". Use an elevated console or the `/support-log` page. **Continue** in that dialog gives your account permanent full control of `logs\`. The service keeps running, but the entry stays until you remove it.
+- **Never grant write access on `C:\ProgramData\NodePilot` itself.** The service then refuses to read its JWT key at the next start and names the account in the error. Remove only that account: `icacls C:\ProgramData\NodePilot /remove:g "<account>"`, then start the service. Do not remove `BUILTIN\Users`, which carries the intended list-only entry.
 - **`%TEMP%` belongs to the account that elevated the installer.** If a different administrator account was entered at the UAC prompt, the transcript is in *that* account's temp directory.
 - **The application log keeps only seven files.** On a talkative system — or after several size rollovers in one day — it therefore reaches back correspondingly few days. For an incident further in the past the files have to be secured beforehand; the support log and `SupportEvents` reach considerably further with 90 units.
 - **What ships is `Logging:Format=cmtrace`,** not the code default `text`. The files stay readable in any editor; CMTrace.exe additionally renders them with columns and colours.

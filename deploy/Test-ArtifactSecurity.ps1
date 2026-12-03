@@ -448,6 +448,31 @@ try {
         }
         Write-Host '  OK  a sound data directory is left untouched' -ForegroundColor DarkGray
 
+        # Explorer opens the data root through this ACE instead of offering "Continue".
+        $listData = New-DataDirectory -Name 'data-list' -ExtraRule @(New-UserRule -Rights 'ReadAndExecute')
+        Grant-NodePilotDataRootListAccess -Path $listData
+        $usersRules = @((Get-Acl -LiteralPath $listData).GetAccessRules(
+                $true, $false, [System.Security.Principal.SecurityIdentifier]) |
+            Where-Object { $_.IdentityReference.Value -eq 'S-1-5-32-545' })
+        $listRights = [System.Security.AccessControl.FileSystemRights]'ListDirectory, ReadAttributes, Synchronize'
+        if ($usersRules.Count -ne 1 -or
+            $usersRules[0].InheritanceFlags -ne [System.Security.AccessControl.InheritanceFlags]::None -or
+            $usersRules[0].FileSystemRights -ne $listRights) {
+            throw "The data root must carry exactly one non-inheriting list-only ACE for BUILTIN\Users (found $($usersRules.Count))."
+        }
+        if (-not (Test-UserAceRemains -Path $listData)) {
+            throw 'Granting list access removed an ACE that was already on the data directory.'
+        }
+        if (-not (Test-ServiceDirectoryAclTrust -Path $listData -ServiceAccount 'NT AUTHORITY\SYSTEM' -SkipServiceRule).IsSecure) {
+            throw 'The list-only ACE for BUILTIN\Users made the data directory unusable for the service.'
+        }
+        $listSddl = (Get-Acl -LiteralPath $listData).Sddl
+        Grant-NodePilotDataRootListAccess -Path $listData
+        if ((Get-Acl -LiteralPath $listData).Sddl -ne $listSddl) {
+            throw 'A second grant rewrote the ACL of a data directory that already carried the list ACE.'
+        }
+        Write-Host '  OK  the data root gets one list-only ACE for BUILTIN\Users, once, and stays usable' -ForegroundColor DarkGray
+
         # A service account that does not resolve must stop the update, not pass it.
         $orphanData = New-DataDirectory -Name 'data-orphan'
         $gaveUp = $false
