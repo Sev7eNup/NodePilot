@@ -12,6 +12,20 @@ exhaustive.
 
 ## [Unreleased]
 
+### Fixed
+
+- Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
+  offered an administrator without elevation "Continue", which gave that account full control of
+  the data directory, and the service then refused to read its JWT key. The server setup, server
+  updates and the desktop setup now let local users list the directory itself, without access to
+  file contents and without write rights, so Explorer opens it without asking.
+
+### Security
+
+- The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
+- `dompurify` in the UI moves to 3.4.18, which closes the moderate advisory GHSA-qm7q-q8h9-jg8q
+  in 3.4.17 and earlier.
+
 ## [1.5.5] - 2026-11-29
 
 ### Added
@@ -48,11 +62,6 @@ exhaustive.
   slow. It keeps checking until `timeoutSeconds` is over, as it already did on remote machines.
 - The CLI help and the `emailNotification` reference now describe what the commands and the
   activity actually do.
-- Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
-  offered an administrator without elevation "Continue", which gave that account full control of
-  the data directory, and the service then refused to read its JWT key. The server setup, server
-  updates and the desktop setup now let local users list the directory itself, without access to
-  file contents and without write rights, so Explorer opens it without asking.
 
 ### Security
 
@@ -61,7 +70,6 @@ exhaustive.
   get it only by installing the new package. The server setup carries the 10.0.15 installers for
   hosts without a .NET 10.0.11 or later runtime; a server with its own runtime is updated through
   Microsoft Update as before.
-- The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
 
 ## [1.5.4] - 2026-11-10
 
