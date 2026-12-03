@@ -289,6 +289,7 @@ try {
     if (Test-Path -LiteralPath $DataPath -PathType Container) {
         Assert-ServiceDirectoryAclUsable -Path $DataPath -ServiceAccount $svcAccount `
             -SkipServiceRule:($svcAccount -eq 'NT AUTHORITY\SYSTEM') -Label "The data directory '$DataPath'"
+        Grant-NodePilotDataRootListAccess -Path $DataPath
     }
 
     # The health probe follows the installed configuration: its port (the 443 default fails on any

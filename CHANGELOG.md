@@ -48,6 +48,11 @@ exhaustive.
   slow. It keeps checking until `timeoutSeconds` is over, as it already did on remote machines.
 - The CLI help and the `emailNotification` reference now describe what the commands and the
   activity actually do.
+- Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
+  offered an administrator without elevation "Continue", which gave that account full control of
+  the data directory, and the service then refused to read its JWT key. The server setup, server
+  updates and the desktop setup now let local users list the directory itself, without access to
+  file contents and without write rights, so Explorer opens it without asking.
 
 ### Security
 

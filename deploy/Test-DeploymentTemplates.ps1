@@ -896,6 +896,17 @@ Assert-TextMatches -Name 'the updater verifies the data directory before it extr
     -Text $updateScript `
     -Pattern '(?s)Assert-ServiceDirectoryAclUsable -Path \$DataPath[\s\S]{0,6000}Write-Step ''Extracting artifact'''
 
+# The list-only ACE for BUILTIN\Users keeps Explorer from offering "Continue" on the data root,
+# which would add a personal FullControl ACE and stop the next service start. The repair inside
+# Assert-ServiceDirectoryAclUsable wipes every ACE, so the grant follows the check.
+foreach ($dataAclRoute in @(
+        @{ Name = 'installer'; Text = $installerScript },
+        @{ Name = 'updater'; Text = $updateScript })) {
+    Assert-TextMatches -Name "the $($dataAclRoute.Name) lets Users list the data root after the ACL check" `
+        -Text $dataAclRoute.Text `
+        -Pattern '(?s)Assert-ServiceDirectoryAclUsable -Path \$DataPath[\s\S]{0,300}Grant-NodePilotDataRootListAccess -Path \$DataPath'
+}
+
 # The privileged service image directory must reject untrusted writes. Validate its location,
 # apply a protected DACL, and verify it after copying files. The rollback copy lands beside the
 # install root, so the location is validated before that copy as well as before the root itself.
@@ -1044,6 +1055,9 @@ if ($rollbackStart -lt 0 -or $rollbackEnd -le $rollbackStart) {
 $rollbackBlock = $installerScript.Substring($rollbackStart, $rollbackEnd - $rollbackStart)
 Assert-TextMatches -Name 'the rollback puts the data directory ACL back' `
     -Text $rollbackBlock -Pattern '(?s)Set-DirectoryAclForService[\s\S]{0,200}\$previousAclIdentity'
+Assert-TextMatches -Name 'the rollback keeps the list-only ACE on the data root' `
+    -Text $rollbackBlock `
+    -Pattern '(?s)Set-DirectoryAclForService[\s\S]{0,200}\$previousAclIdentity[\s\S]{0,200}Grant-NodePilotDataRootListAccess -Path \$DataPath'
 # A first installation that fails has nothing to put back - it has something to undo. Narrating it
 # as a restore told an operator whose machine had never held NodePilot that the installer had found
 # an installation, stopped it and put it back. The distinction already exists in the code as

@@ -758,6 +758,32 @@ function Assert-ServiceDirectoryAclUsable {
            "Remove that entry (icacls '$Path' /remove:g '<account>'), then run the setup again.")
 }
 
+function Grant-NodePilotDataRootListAccess {
+    <#
+      Lets BUILTIN\Users list the data directory itself: no inheritance, no file contents, no write
+      rights, so the service's ACL check still accepts it. Without this ACE, Explorer offers a
+      non-elevated administrator "Continue", which adds a personal FullControl ACE to the data
+      directory and stops the next service start. Adds the ACE only when it is missing and leaves
+      the rest of the ACL as it is.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+
+    $users = [System.Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+    $rights = [System.Security.AccessControl.FileSystemRights]'ListDirectory, ReadAttributes, Synchronize'
+    $acl = Get-Acl -LiteralPath $Path
+    foreach ($rule in $acl.GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier])) {
+        if ($rule.IdentityReference.Value -eq $users.Value -and
+            $rule.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
+            $rule.InheritanceFlags -eq [System.Security.AccessControl.InheritanceFlags]::None -and
+            ($rule.FileSystemRights -band $rights) -eq $rights) {
+            return
+        }
+    }
+    $acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new(
+        $users, $rights, 'None', 'None', 'Allow'))
+    Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
 function Assert-NodePilotInstallRootHardened {
     <#
       Checks that only trusted principals can write to the install directory. It is the image path

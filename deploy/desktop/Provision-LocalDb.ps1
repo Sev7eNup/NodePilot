@@ -221,10 +221,12 @@ function Set-RestrictedAcl([string] $path, [string[]] $extraReadPrincipals = @()
         } else {
             New-Object System.Security.Principal.NTAccount($principal)
         }
-        # The data-root grant is traverse-only and non-inheriting. Other callers (desktop.json)
-        # receive ordinary read access on that one non-secret file.
+        # The data-root grant is non-inheriting and covers traversal and listing only, so Explorer
+        # opens the folder without offering "Continue", which would add a personal FullControl ACE
+        # and fail the backend's key-directory check. Other callers (desktop.json) receive
+        # ordinary read access on that one non-secret file.
         $read = if ($ExtraReadNoInheritance) {
-            [System.Security.AccessControl.FileSystemRights]::Traverse
+            [System.Security.AccessControl.FileSystemRights]'Traverse, ListDirectory, ReadAttributes, Synchronize'
         } else {
             [System.Security.AccessControl.FileSystemRights]'ReadAndExecute'
         }
@@ -604,12 +606,12 @@ $handoff = [ordered]@{
 Set-RestrictedAcl -path $DesktopJson -extraReadPrincipals @('S-1-5-32-545') -NoCurrentUser
 
 # Lock DataPath (the JWT / data-protection key parent) before the API starts: SYSTEM and
-# Administrators only, plus a non-inheriting Users traverse grant so the Electron shell can reach
-# desktop.json. The installing user gets no write access, or the backend's key-directory security
-# check fails the boot closed.
+# Administrators only, plus a non-inheriting Users traverse-and-list grant so the Electron shell
+# can reach desktop.json and Explorer opens the folder without a prompt. The installing user gets
+# no write access, or the backend's key-directory security check fails the boot closed.
 Set-RestrictedAcl -path $SecretsDir -NoCurrentUser
-# The data root is a traverse-only boundary for standard users; only desktop.json receives an
-# explicit read ACE above. Users access must not inherit into logs, key material or archives.
+# Standard users may traverse and list the data root; only desktop.json receives an explicit read
+# ACE above. Users access must not inherit into logs, key material or archives.
 Set-RestrictedAcl -path $DataPath -extraReadPrincipals @('S-1-5-32-545') -NoCurrentUser -ExtraReadNoInheritance
 foreach ($protectedDir in @($KeyRingDir, $LogsDir, $ArchiveDir)) {
     Protect-RestrictedTree -path $protectedDir
