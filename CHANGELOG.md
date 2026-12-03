@@ -56,6 +56,7 @@ exhaustive.
   get it only by installing the new package. The server setup carries the 10.0.15 installers for
   hosts without a .NET 10.0.11 or later runtime; a server with its own runtime is updated through
   Microsoft Update as before.
+- The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
 
 ## [1.5.4] - 2026-11-10
 

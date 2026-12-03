@@ -57,6 +57,7 @@ One command builds everything, signs it and writes the checksum file:
 - **Signing happens before the checksums are computed.** Nothing is signed after the fact, because `SHA256SUMS.txt` would then describe bytes nobody downloads.
 - **Inno Setup installs per user**, so `ISCC.exe` usually sits under `%LOCALAPPDATA%`. `Resolve-IsccPath.ps1` finds it, and `-IsccPath` is only needed when it does not.
 - **The bundled PostgreSQL must be major version 16.** A 17.x payload fails against every existing NodePilot database, which the build asserts.
+- **The server setup bundles the newest .NET 10 runtime Microsoft has published.** After a new .NET release the build stops in the pre-flight with "No pin for …". Record the pin with `.\deploy\Get-DotnetRuntimePayload.ps1 -UpdateLockFile`, review the change to `deploy\server\runtime-payload.lock.json` and commit it before building the release.
 - `-SkipNpmCi` is not used for a release, since a release installs from the lockfile.
 
 ## 5. Check the output before uploading

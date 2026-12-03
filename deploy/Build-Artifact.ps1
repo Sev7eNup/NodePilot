@@ -52,7 +52,8 @@
 .PARAMETER RuntimePayloadPath
     A directory holding pre-fetched .NET runtime installers for the server setup payload. Both the
     host and the ASP.NET Core framework are downloaded and verified by
-    deploy\Get-DotnetRuntimePayload.ps1 when omitted.
+    deploy\Get-DotnetRuntimePayload.ps1 during the pre-flight when omitted, so a .NET release
+    without a pin in deploy\server\runtime-payload.lock.json fails the run before the build.
 .PARAMETER InstallerSigningCertificateThumbprint
     Authenticode-sign every installer this run produces with this certificate, before the
     checksums are written. Signing afterwards by hand invalidates the SHA256SUMS entry for the
@@ -262,6 +263,15 @@ if ($IncludeServerInstaller) {
     if ($serverSkipReasons.Count -eq 0) {
         $buildServerInstaller = $true
         Write-Host "         Server setup: will be built" -ForegroundColor DarkGray
+        if (-not $RuntimePayloadPath) {
+            # Fetched and verified before anything is built: a new .NET release without a
+            # committed pin stops the run here, not after the publish and the desktop build.
+            $RuntimePayloadPath = Join-Path $OutDir 'runtime-payload'
+            if (Test-Path -LiteralPath $RuntimePayloadPath) {
+                Remove-Item -LiteralPath $RuntimePayloadPath -Recurse -Force
+            }
+            [void](& (Join-Path $PSScriptRoot 'Get-DotnetRuntimePayload.ps1') -OutputDirectory $RuntimePayloadPath)
+        }
     } else {
         Write-Warning "Server setup will be SKIPPED - the server artifact is still built:"
         foreach ($reason in $serverSkipReasons) { Write-Warning "  - $reason" }
