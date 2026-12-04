@@ -53,8 +53,13 @@ if ($Phase -eq 'first') {
     Check 'T1 setup exit 0' ($c -eq 0) "exit=$c"
     Assert-Installed 'T1'
     Check 'T1 setup handoff written' (Test-Path (Get-Handoff))
-    Check 'T1 first administrator created with the setup token' ((Invoke-Login 'npadmin' 'FirstPassw0rd!' -UseSetupToken) -eq '200')
-    Remove-Item (Get-Handoff) -Force -ErrorAction SilentlyContinue
+    Invoke-ShellFirstRunSetup 'T1' 'npadmin' 'FirstPassw0rd!'
+    if (Test-Path (Get-Handoff)) {
+        # Already reported as failed above; the token keeps the remaining checks meaningful.
+        Log '  setup window did not create the administrator - creating it with the setup token'
+        $null = Invoke-Login 'npadmin' 'FirstPassw0rd!' -UseSetupToken
+        Remove-Item (Get-Handoff) -Force -ErrorAction SilentlyContinue
+    }
     Check 'T1 administrator signs in' ((Invoke-Login 'npadmin' 'FirstPassw0rd!') -eq '200')
     Check 'T1 wrong password rejected' ((Invoke-Login 'npadmin' 'not-the-password') -eq '401')
     $run = Invoke-SmokeWorkflow 'npadmin' 'FirstPassw0rd!'
