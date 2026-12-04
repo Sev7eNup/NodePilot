@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { FuseV1Options } from '@electron/fuses';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { assertElectronRuntimeVersion } from '../scripts/assert-electron-runtime-version.mjs';
-import { hardenElectronFuses } from '../scripts/harden-electron-fuses.mjs';
+import { ELECTRON_FUSES, hardenElectronFuses } from '../scripts/harden-electron-fuses.mjs';
 
 interface PackageManifest {
   devDependencies: Record<string, string>;
@@ -198,5 +199,21 @@ describe('packaged Electron fuse hardening', () => {
     const executable = writeFakeBinary(`${ELECTRON_DEFAULT_WIRE}1`);
 
     await expect(hardenElectronFuses(executable)).rejects.toThrow(/strictlyRequireAllFuses/);
+  });
+
+  // Without the file-protocol fuse Chromium cannot read file:// URLs inside app.asar, so a window
+  // loaded that way shows an empty error page in the packaged app (development builds still work).
+  it('loads no window from file:// while the file-protocol fuse is off', () => {
+    expect(ELECTRON_FUSES[FuseV1Options.GrantFileProtocolExtraPrivileges]).toBe(false);
+
+    const sourceDir = fileURLToPath(new URL('.', import.meta.url));
+    const sources = readdirSync(sourceDir).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'));
+    expect(sources).toContain('main.ts');
+    for (const name of sources) {
+      const source = readFileSync(join(sourceDir, name), 'utf8');
+      expect(source, name).not.toMatch(/\.loadFile\(/);
+      expect(source, name).not.toMatch(/\.loadURL\(\s*['"`]file:/);
+      expect(source, name).not.toMatch(/pathToFileURL\(/);
+    }
   });
 });

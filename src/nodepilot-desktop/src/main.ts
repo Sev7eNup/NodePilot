@@ -273,6 +273,9 @@ function openMainWindow(): void {
 
 function openSetupWindow(): void {
   if (setupWindow && !setupWindow.isDestroyed()) { focus(setupWindow); return; }
+  // The GrantFileProtocolExtraPrivileges fuse is off, so Chromium cannot read file:// URLs inside
+  // app.asar. Node's fs in the main process can, so the page is read here and loaded as a data URL.
+  const page = readFileSync(join(__dirname, 'setup.html'), 'utf8');
   setupWindow = new BrowserWindow({
     width: 460,
     height: 620,
@@ -292,7 +295,7 @@ function openSetupWindow(): void {
     // A discarded handoff leaves nothing to set up: continue to the login page.
     if (!quitting && !existsSync(HANDOFF_PATH)) openMainWindow();
   });
-  void setupWindow.loadFile(join(__dirname, 'setup.html'));
+  void setupWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(page));
 }
 
 function showSplash(): void {

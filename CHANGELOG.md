@@ -14,6 +14,10 @@ exhaustive.
 
 ### Fixed
 
+- The desktop app shows its first-time setup page again. Since 1.5.1 the window stayed dark after
+  a fresh installation, because the hardened Electron build could not read the page from the app
+  archive, so the first administrator could not be created there. The desktop release check now
+  creates that administrator through the setup window instead of calling the API directly.
 - Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
   offered an administrator without elevation "Continue", which gave that account full control of
   the data directory, and the service then refused to read its JWT key. The server setup, server
