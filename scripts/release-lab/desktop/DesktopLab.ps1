@@ -117,6 +117,92 @@ function Invoke-Login([string] $user, [string] $password, [switch] $UseSetupToke
     return "$(& curl.exe -sk --http1.1 -m 30 -o NUL -w '%{http_code}' @hdr --data-binary "@$body" "$origin/api/auth/login" 2>$null)"
 }
 
+# Evaluates a JavaScript expression in every page of a shell started with --remote-debugging-port
+# and returns the string results. PowerShell Direct has no browser driver, so this speaks CDP.
+function Invoke-ShellPages([int] $port, [string] $expression) {
+    $results = @()
+    try {
+        $list = (Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 5).Content | ConvertFrom-Json
+    } catch { return $results }
+    foreach ($page in @($list | Where-Object { $_.type -eq 'page' })) {
+        $ws = New-Object System.Net.WebSockets.ClientWebSocket
+        $cts = New-Object System.Threading.CancellationTokenSource -ArgumentList 10000
+        try {
+            $ws.ConnectAsync([Uri]$page.webSocketDebuggerUrl, $cts.Token).Wait()
+            $message = @{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $expression; returnByValue = $true } } | ConvertTo-Json -Depth 4 -Compress
+            $bytes = [Text.Encoding]::UTF8.GetBytes($message)
+            $ws.SendAsync([ArraySegment[byte]]::new($bytes), 'Text', $true, $cts.Token).Wait()
+            $buffer = New-Object byte[] 65536
+            $text = New-Object Text.StringBuilder
+            do {
+                $receive = $ws.ReceiveAsync([ArraySegment[byte]]::new($buffer), $cts.Token)
+                $receive.Wait()
+                [void]$text.Append([Text.Encoding]::UTF8.GetString($buffer, 0, $receive.Result.Count))
+            } while (-not $receive.Result.EndOfMessage)
+            $results += ($text.ToString() | ConvertFrom-Json).result.result.value
+        } catch {
+            # A page that closes or navigates mid-call is simply skipped in this round.
+        } finally {
+            $ws.Dispose()
+            $cts.Dispose()
+        }
+    }
+    return $results
+}
+
+# Drives the first-run window of the real shell: the setup page must render (not Chromium's error
+# page), its preload bridge must exist, and submitting the form must create the administrator.
+function Invoke-ShellFirstRunSetup([string] $label, [string] $user, [string] $password) {
+    $port = 9333
+    $shellExe = "$InstallDir\desktop\NodePilot.exe"
+    $shell = Start-Process -FilePath $shellExe -ArgumentList "--remote-debugging-port=$port" -PassThru
+    try {
+        $probe = "JSON.stringify({ href: location.href, bridge: typeof window.nodepilotSetup, " +
+            "setup: !!document.getElementById('form') && !!document.body && document.body.innerText.indexOf('Welcome to NodePilot') >= 0 })"
+        $page = $null
+        $failedLoad = $null
+        $deadline = (Get-Date).AddSeconds(300)
+        while ((Get-Date) -lt $deadline -and -not $page -and -not $failedLoad -and -not $shell.HasExited) {
+            Start-Sleep -Seconds 3
+            foreach ($state in @(Invoke-ShellPages $port $probe | ForEach-Object { $_ | ConvertFrom-Json })) {
+                if ($state.setup) { $page = $state }
+                elseif ($state.href -like 'chrome-error:*') { $failedLoad = $state.href }
+            }
+        }
+        $detail = if ($page) { '' } elseif ($failedLoad) { "page=$failedLoad" } elseif ($shell.HasExited) { "shell exited ($($shell.ExitCode))" } else { 'no setup page within 300 s' }
+        Check "$label shell shows the first-run setup page" ([bool]$page) $detail
+        if (-not $page) { return }
+        Check "$label setup page has its preload bridge" ($page.bridge -eq 'object') "bridge=$($page.bridge)"
+
+        $submit = "(function () { var f = document.getElementById('form'); if (!f) return 'no-form'; " +
+            "document.getElementById('username').value = $($user | ConvertTo-Json); " +
+            "document.getElementById('password').value = $($password | ConvertTo-Json); " +
+            "document.getElementById('confirm').value = $($password | ConvertTo-Json); " +
+            "f.requestSubmit(); return 'submitted'; })()"
+        $null = Invoke-ShellPages $port $submit
+        $deadline = (Get-Date).AddSeconds(60)
+        while ((Get-Date) -lt $deadline -and (Test-Path (Get-Handoff))) { Start-Sleep -Seconds 2 }
+        Check "$label administrator created through the setup window" (-not (Test-Path (Get-Handoff)))
+
+        $origin = Get-Origin
+        $appOpen = $false
+        $deadline = (Get-Date).AddSeconds(60)
+        while ((Get-Date) -lt $deadline -and -not $appOpen) {
+            Start-Sleep -Seconds 2
+            $appOpen = @(Invoke-ShellPages $port 'location.href' | Where-Object { $_ -like "$origin*" }).Count -gt 0
+        }
+        Check "$label shell opens the app after setup" $appOpen
+    } finally {
+        # Chromium's child processes outlive the main process briefly; wait until all are gone.
+        $deadline = (Get-Date).AddSeconds(15)
+        do {
+            $left = @(Get-Process -Name NodePilot -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $shellExe })
+            $left | Stop-Process -Force -ErrorAction SilentlyContinue
+            if ($left.Count) { Start-Sleep -Milliseconds 500 }
+        } while ($left.Count -and (Get-Date) -lt $deadline)
+    }
+}
+
 function Wait-Ready([int] $seconds) {
     $deadline = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $deadline) {

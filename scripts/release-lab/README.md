@@ -91,7 +91,7 @@ the run *Succeeded* and no error entry. A failed run lists its failed steps in `
 
 | Step | What happens | Checked |
 |---|---|---|
-| T1 | fresh install | services, `/healthz/ready`, certificate, first admin via the setup token, a workflow runs, no error entry for two minutes |
+| T1 | fresh install | services, `/healthz/ready`, certificate; the shell, started with a DevTools port, renders the first-run setup page, and submitting it creates the first admin and opens the app; a workflow runs, no error entry for two minutes |
 | T1b | the VM restarts | services come up on their own, ready within five minutes, admin signs in, no error entry |
 | T2 | same setup again with the shell open | services, admin still signs in, pre-update backup, no file-in-use errors, no error entry |
 | T2b | staged update with `Update-Desktop.ps1` from a payload without `postgres.exe`, which fails after both services were removed | non-zero exit, rollback reported complete, both service registrations as before, services and `/healthz/ready`, admin signs in, a workflow runs |
