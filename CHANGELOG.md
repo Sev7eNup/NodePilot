@@ -12,12 +12,21 @@ exhaustive.
 
 ## [Unreleased]
 
+## [1.5.6] - 2026-12-04
+
+### Changed
+
+- The dashboard and the execution list fit narrow windows better: long names wrap instead of
+  running out of their panel, and on small screens the steps of a run are shown as a list. The
+  guided diagnosis of a failed run scrolls to the error message on short screens. The bundled
+  documentation loads its chapters on demand and opens search results at the matching passage.
+- Updated dependencies.
+
 ### Fixed
 
 - The desktop app shows its first-time setup page again. Since 1.5.1 the window stayed dark after
-  a fresh installation, because the hardened Electron build could not read the page from the app
-  archive, so the first administrator could not be created there. The desktop release check now
-  creates that administrator through the setup window instead of calling the API directly.
+  a fresh installation, so the first administrator could not be created there. Updating a desktop
+  installation that already has an administrator was not affected.
 - Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
   offered an administrator without elevation "Continue", which gave that account full control of
   the data directory, and the service then refused to read its JWT key. The server setup, server
@@ -2413,7 +2422,8 @@ multi-step automation in the browser, with no agents on the targets.
 - PostgreSQL or SQL Server; optional HA, LDAP / Windows SSO, ECS/SIEM logging
 - Licensed under Apache-2.0
 
-[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.5...main
+[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.6...main
+[1.5.6]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.6
 [1.5.5]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.5
 [1.5.4]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.4
 [1.5.3]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.3
