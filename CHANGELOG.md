@@ -23,8 +23,8 @@ exhaustive.
 ### Security
 
 - The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
-- `dompurify` in the UI moves to 3.4.18, which closes the moderate advisory GHSA-qm7q-q8h9-jg8q
-  in 3.4.17 and earlier.
+- `dompurify` in the UI moves to 3.5.1, which closes the moderate advisory GHSA-qm7q-q8h9-jg8q
+  in 3.4.17 and earlier and the high advisory GHSA-hrxw-jjj6-2g2j in versions before 3.5.0.
 
 ## [1.5.5] - 2026-11-29
 
