@@ -1,6 +1,23 @@
 # Artikelplan für die lokale SEO-Vorschau
 
-## Current publication state: 2026-11-20
+## Current publication state: 2026-12-01
+
+The Execution Policy article (`powershell-execution-policy`), planned for November 22,
+is prepared for publication in German and English with `publishedAt` **2026-12-01**
+and is the featured article. The production build (`NP_BLOG_PREVIEW=0`) lists twelve
+published articles and nine drafts. It has not been deployed; the publication date
+must be corrected if the deployment happens on another day. AI Workflow Automation
+(`ai-workflows`, planned for November 29) remains a draft. It was rechecked against the
+product on 2026-12-01 and is ready to publish: set `status`, `next` and `publishedAt` in
+the catalog, move `next` off Execution Policy and raise the published count in
+`blog-build.test.mjs` to 13.
+
+The four code blocks match between DE and EN and parse under Windows PowerShell
+5.1.26100.10068. The read-only checks, the download marker and `Unblock-File` ran
+against a temporary file; no execution policy was changed. All eleven external and
+internal link targets returned HTTP 200.
+
+## Publication state: 2026-11-20
 
 The try/catch article (`powershell-try-catch`), originally planned for November 15,
 was published in German and English on **2026-11-20** at the user's request. It is
