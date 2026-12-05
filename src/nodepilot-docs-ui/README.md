@@ -90,6 +90,11 @@ Deep links into the docs have the form `https://www.nodepilot.run/docs/<language
   The rules for this are pure functions in `src/site/prerender.ts`. Each file gets
   its own title, its own description and its own `canonical` URL and contains only its own
   page section (`keepPage`); page and language switches are normal page loads.
+- **`<lastmod>` is a measured date, never a guess.** Articles use their catalogue date, pages
+  that list articles the newest of those, and the rest the commit that last touched their own
+  source files (`pageSources`). `scripts/source-dates.mjs` reads those dates from `git log` and
+  reports none at all outside a checkout or in a shallow clone, where every file would appear
+  to have changed on the same day. The product page has no own source file and stays undated.
   `npm run dev:site` serves every route address with the same shell, tailored to the route
   (plugin `siteDevRoutes`); article texts exist only in the build.
 
@@ -242,9 +247,13 @@ The pages under `content/` are technical documentation:
 
 Real addresses (`/docs/de/getting-started/introduction/`). Each address is a separate file that
 `scripts/prerender-docs.mjs` writes after the build — with its own title, its own description,
-canonical address and `hreflang` pair, plus `dist/sitemap.xml`. Because every address exists,
+canonical address and `hreflang` pair, plus `dist/sitemap.xml`, where each chapter is dated by
+the commit that last touched its markdown file. Because every address exists,
 no host needs a rewrite rule; in the product, `DocsSiteSetup.cs` serves them as endpoints,
 because there the SPA catch-all would otherwise intercept every address without a file extension.
+
+The sidebar keeps every chapter in the document and only hides the closed sections, so each page
+links to all the others rather than to its own section alone.
 
 The same bundle build is available under two prefixes (`/docs/` and `/NodePilot/docs/`), so
 every file contains an `np-docs-base` meta with its depth; `src/lib/docsBase.ts` resolves it **once

@@ -1,8 +1,10 @@
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { afterAll, describe, expect, it } from 'vitest'
 import { prerenderDocs } from '../../scripts/prerender-docs.mjs'
+import { sourceDates } from '../../scripts/source-dates.mjs'
 import { allPages } from '../data/nav'
 import { LANGUAGES } from '../i18n/languages'
 
@@ -145,5 +147,21 @@ describe('prerenderDocs', () => {
     // The entry pages and the shell would compete with the pages they forward to.
     expect(locations).not.toContain(`${ORIGIN}/docs/en/`)
     expect(locations).not.toContain(`${ORIGIN}/docs/`)
+  })
+
+  it('dates every chapter by its own markdown file', () => {
+    const entries = [...read('sitemap.xml').matchAll(/<loc>([^<]*)<\/loc>(?:<lastmod>([^<]*)<\/lastmod>)?/g)]
+      .map(([, loc, date]) => ({ loc, date }))
+    const dates = sourceDates(resolve(fileURLToPath(new URL('../..', import.meta.url))), ['content'])
+    // Without usable history — a shallow clone — the sitemap carries no date at all rather
+    // than the one day every file would appear to share.
+    if (dates.size === 0) {
+      expect(entries.filter((entry) => entry.date)).toHaveLength(0)
+      return
+    }
+    for (const entry of entries) expect(entry.date, entry.loc).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    // The page's own file decides, not the corpus: a single shared date would be the bug.
+    expect(entries.find((entry) => entry.loc === `${ORIGIN}/docs/en/cli/`).date).toBe(dates.get('content/en/cli.md'))
+    expect(new Set(entries.map((entry) => entry.date)).size).toBeGreaterThan(1)
   })
 })

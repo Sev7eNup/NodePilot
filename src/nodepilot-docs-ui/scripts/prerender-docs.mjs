@@ -16,6 +16,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import DocMarkdown from '../src/components/DocMarkdown.tsx'
 import { SOURCE_ORIGIN } from './site-origin.mjs'
+import { sourceDates } from './source-dates.mjs'
 import { summarize } from '../src/lib/markdown-summary.ts'
 import {
   applyMeta,
@@ -132,11 +133,17 @@ export function prerenderDocs(outDir, origin) {
     writeFileSync(target, html)
   }
 
+  // Every chapter is exactly one markdown file, so its last commit is the page's real
+  // change date. Chapters differ by weeks, which is what makes the date worth sending.
+  const dates = sourceDates(PACKAGE_ROOT, ['content'])
   writeFileSync(
     join(root, 'sitemap.xml'),
     sitemapXml(
       origin,
-      pages.filter((page) => page.listed).map((page) => ({ path: address(page.lang, page.path) })),
+      pages.filter((page) => page.listed).map((page) => ({
+        path: address(page.lang, page.path),
+        lastmod: dates.get(`content/${page.lang}/${page.path}.md`),
+      })),
     ),
   )
   // The documentation entry is a language chooser without JavaScript, and the app redirects
