@@ -33,6 +33,7 @@ internal static class LlmErrorResults
             LlmErrorKind.RateLimited => controller.LlmServiceUnavailable(code,
                 "LLM endpoint rate-limited the request. Try again shortly."),
             LlmErrorKind.MalformedResponse => controller.LlmBadGateway(code, ex.Message, ex.BodyExcerpt),
+            LlmErrorKind.EmptyCompletion => controller.LlmBadGateway(code, ex.Message, ex.BodyExcerpt),
             LlmErrorKind.UpstreamError => controller.LlmBadGateway(code,
                 // Not every upstream error carries an HTTP status: the Responses API reports a
                 // failed run inside an HTTP 200 body, so fall back to the exception message.

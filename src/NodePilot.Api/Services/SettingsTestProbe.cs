@@ -94,6 +94,8 @@ public sealed class SettingsTestProbe
     /// Model lists can be public even when inference requires authentication. The normal client
     /// factory preserves dialect selection, compatibility retries and guarded HTTP transport.
     /// Each attempt permits at most 16 output tokens; the whole probe has a 40-second ceiling.
+    /// A reply without text passes: at that budget a reasoning model returns nothing visible, and
+    /// the endpoint still proved it accepts the key. Anything not in the dialect's shape fails.
     /// </summary>
     public async Task<SettingsTestProbeResult> TestLlmAsync(LlmTestProbeRequest request, CancellationToken ct)
     {
@@ -118,7 +120,8 @@ public sealed class SettingsTestProbe
                 MaxTokens = 16,
                 TimeoutSeconds = timeoutSeconds,
             });
-            await client.CompleteAsync(new LlmRequest("", "Reply OK."), deadline.Token);
+            await client.CompleteAsync(
+                new LlmRequest("You are a connection test.", "Reply OK."), deadline.Token);
             deadline.Token.ThrowIfCancellationRequested();
             sw.Stop();
             return SettingsTestProbeResult.Success(
@@ -130,6 +133,18 @@ public sealed class SettingsTestProbe
             sw.Stop();
             return SettingsTestProbeResult.Failure("LLM probe cancelled or timed out.",
                 sw.Elapsed.TotalMilliseconds, nameof(OperationCanceledException));
+        }
+        catch (LlmException ex) when (ex.Kind == LlmErrorKind.EmptyCompletion)
+        {
+            // The endpoint accepted the key and answered in its own format; the 16-token budget
+            // simply left no visible text, which is what a reasoning model does. That answers the
+            // only question this probe asks, so it counts as reachable. A deadline that fired is
+            // already handled above, so reaching here means the endpoint really did answer.
+            sw.Stop();
+            return SettingsTestProbeResult.Success(
+                $"LLM endpoint {request.Settings.BaseUrl} accepted the inference probe for "
+                + $"{request.Settings.Model}; the reply carried no text within the probe's token budget.",
+                sw.Elapsed.TotalMilliseconds);
         }
         catch (LlmException ex)
         {

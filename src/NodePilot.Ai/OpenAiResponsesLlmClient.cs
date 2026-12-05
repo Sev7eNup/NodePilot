@@ -353,7 +353,9 @@ public sealed class OpenAiResponsesLlmClient : ILlmClient
 
         if (text.Length == 0 && toolCalls.Count == 0)
         {
-            throw new LlmException(LlmErrorKind.MalformedResponse,
+            // Reasoning items are skipped above, so a run that produced only those lands here
+            // with a well-formed body and nothing to show for it.
+            throw new LlmException(LlmErrorKind.EmptyCompletion,
                 "LLM-Antwort enthielt weder 'output_text' noch einen 'function_call'.");
         }
 

@@ -184,7 +184,9 @@ public sealed class OpenAiCompatibleLlmClient : ILlmClient
         var finishReason = ReadString(first, "finish_reason");
         if (contentStr.Length == 0 && (toolCalls is null || toolCalls.Count == 0))
         {
-            throw new LlmException(LlmErrorKind.MalformedResponse,
+            // The shape was right, the answer was empty — a reasoning model that spent its whole
+            // token budget on thinking looks exactly like this.
+            throw new LlmException(LlmErrorKind.EmptyCompletion,
                 "LLM-Antwort enthielt weder 'content' (string) noch 'tool_calls'.");
         }
 

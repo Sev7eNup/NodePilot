@@ -20,6 +20,10 @@ exhaustive.
 
 ### Fixed
 
+- The LLM connection test now proves inference access instead of reading a model list. Some
+  endpoints serve that list without a key, so the test reported success while the key was
+  rejected for real requests. It sends a small completion instead, capped at 16 output tokens;
+  a reply without text still counts, because a reasoning model returns none at that budget.
 - Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
   offered an administrator without elevation "Continue", which gave that account full control of
   the data directory, and the service then refused to read its JWT key. The server setup, server

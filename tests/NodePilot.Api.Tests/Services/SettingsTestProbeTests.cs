@@ -147,6 +147,36 @@ public sealed class SettingsTestProbeTests
         result.ErrorKind.Should().Be(nameof(LlmErrorKind.MalformedResponse));
     }
 
+    // A reasoning model spends the probe's 16 tokens on thinking and answers with nothing to
+    // show. The shape is the endpoint's own, so the key was accepted — which is all this probe
+    // asks. Reporting that as a failure would make the default model (gpt-5.5) untestable.
+    [Theory]
+    [InlineData("http://127.0.0.1/v1", """{"choices":[{"message":{"role":"assistant"}}]}""")]
+    [InlineData("http://127.0.0.1/v1/responses", """{"status":"completed","output":[{"type":"reasoning","summary":[]}]}""")]
+    public async Task TestLlmAsync_WellFormedReplyWithoutText_ReportsSuccess(string baseUrl, string body)
+    {
+        var result = await Probe(StubHandler(HttpStatusCode.OK, body)).TestLlmAsync(
+            Llm(baseUrl), TestContext.Current.CancellationToken);
+
+        result.Ok.Should().BeTrue();
+        result.Message.Should().Contain("no text");
+    }
+
+    // The counterpart: an empty reply only passes in the dialect's own shape. A login page or a
+    // bare object is still a broken endpoint, and the probe has to keep saying so.
+    [Theory]
+    [InlineData("http://127.0.0.1/v1", "<html><body>Sign in</body></html>")]
+    [InlineData("http://127.0.0.1/v1/responses", "<html><body>Sign in</body></html>")]
+    [InlineData("http://127.0.0.1/v1", "{}")]
+    public async Task TestLlmAsync_ReplyOutsideTheDialectShape_StillReportsFailure(string baseUrl, string body)
+    {
+        var result = await Probe(StubHandler(HttpStatusCode.OK, body)).TestLlmAsync(
+            Llm(baseUrl), TestContext.Current.CancellationToken);
+
+        result.Ok.Should().BeFalse();
+        result.ErrorKind.Should().Be(nameof(LlmErrorKind.MalformedResponse));
+    }
+
     [Fact]
     public async Task TestLlmAsync_MaxTokensRejected_RetriesWithTheRuntimeCompatibilityFallback()
     {
