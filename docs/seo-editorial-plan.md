@@ -1,16 +1,21 @@
 # Artikelplan für die lokale SEO-Vorschau
 
-## Current publication state: 2026-12-01
+## Current publication state: 2026-12-05
+
+The site was deployed on 2026-12-05, so both articles of this round carry that date.
+Execution Policy (`powershell-execution-policy`) took the deployment date in place of the
+prepared 2026-12-01. AI Workflow Automation (`ai-workflows`) is published in German and
+English and is now the featured article; its text was shortened to the same seven
+sections beforehand. The production build (`NP_BLOG_PREVIEW=0`) lists thirteen published
+articles and eight drafts.
+
+## Publication state: 2026-12-01
 
 The Execution Policy article (`powershell-execution-policy`), planned for November 22,
-is prepared for publication in German and English with `publishedAt` **2026-12-01**
-and is the featured article. The production build (`NP_BLOG_PREVIEW=0`) lists twelve
-published articles and nine drafts. It has not been deployed; the publication date
-must be corrected if the deployment happens on another day. AI Workflow Automation
-(`ai-workflows`, planned for November 29) remains a draft. It was rechecked against the
-product on 2026-12-01 and is ready to publish: set `status`, `next` and `publishedAt` in
-the catalog, move `next` off Execution Policy and raise the published count in
-`blog-build.test.mjs` to 13.
+was prepared for publication in German and English and became the featured article. The
+production build listed twelve published articles and nine drafts at that point. AI
+Workflow Automation (`ai-workflows`, planned for November 29) was still a draft and was
+rechecked against the product on 2026-12-01.
 
 The four code blocks match between DE and EN and parse under Windows PowerShell
 5.1.26100.10068. The read-only checks, the download marker and `Unblock-File` ran

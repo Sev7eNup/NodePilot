@@ -478,8 +478,8 @@
   },
   {
     "slug": "ai-workflows",
-    "status": "draft",
-    "next": false,
+    "status": "published",
+    "next": true,
     "source": "ki-nodepilot",
     "solution": "powershell-automation",
     "docs": "ai-features",
@@ -493,7 +493,7 @@
       "failure-analysis",
       "powershell-try-catch"
     ],
-    "publishedAt": null,
+    "publishedAt": "2026-12-05",
     "modifiedAt": null,
     "text": {
       "de": {
@@ -872,7 +872,7 @@
   {
     "slug": "powershell-execution-policy",
     "status": "published",
-    "next": true,
+    "next": false,
     "source": "powershell-execution-policy",
     "solution": "powershell-automation",
     "docs": "activities-reference",
@@ -886,7 +886,7 @@
       "gmsa-scheduled-task",
       "powershell-51-and-7"
     ],
-    "publishedAt": "2026-12-01",
+    "publishedAt": "2026-12-05",
     "modifiedAt": null,
     "text": {
       "de": {
