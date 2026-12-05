@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
 import { BackupPage } from '../../pages/BackupPage';
+import * as confirmStore from '../../stores/confirmStore';
 
 const BASE = 'http://localhost';
 
@@ -190,6 +191,50 @@ describe('BackupPage', () => {
     release!();
     await waitFor(() => expect(screen.queryAllByText(/Analysing/i)).toHaveLength(0));
     expect(await screen.findByText('Integrity verified')).toBeInTheDocument();
+  });
+
+  it('lists the settings keys an overwrite changes or removes, and sends the previewed version', async () => {
+    let restoreForm: Record<string, unknown> | null = null;
+    server.use(
+      http.post(`${BASE}/api/backup/preview`, () =>
+        HttpResponse.json({
+          integrityVerified: true, appVersion: '1.2.3',
+          sections: [{ section: 'settings', inBackup: 4, new: 1, conflicts: 2 }], warnings: [],
+          settingsChanges: { changed: ['Smtp:Port'], removed: ['Authentication:Ldap:Server'], etag: '"etag-1"' },
+        })
+      ),
+      http.post(`${BASE}/api/backup/restore`, async ({ request }) => {
+        const form = await request.formData();
+        restoreForm = { policy: form.get('policy'), settingsEtag: form.get('settingsEtag') };
+        return HttpResponse.json({ sections: [], settings: { applied: true, message: null }, warnings: [] });
+      })
+    );
+    const { container } = renderPage();
+    await screen.findByText('Workflows');
+    fireEvent.click(screen.getByRole('button', { name: /^Restore$/i }));
+    fireEvent.change(container.querySelector<HTMLInputElement>('input[type=password]')!, {
+      target: { value: 'correct horse battery staple' },
+    });
+    fireEvent.change(container.querySelector<HTMLInputElement>('input[type=file]')!, {
+      target: { files: [new File(['{}'], 'backup.npbackup', { type: 'application/json' })] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Preview$/i }));
+    expect(await screen.findByText('Integrity verified')).toBeInTheDocument();
+
+    const policy = screen.getByRole<HTMLSelectElement>('combobox');
+    expect(policy.value).toBe('skip');
+    expect(Array.from(policy.options).map((o) => o.value)).toEqual(['skip', 'overwrite']);
+    expect(screen.queryByText('Smtp:Port')).not.toBeInTheDocument();
+
+    fireEvent.change(policy, { target: { value: 'overwrite' } });
+
+    expect(screen.getByText('Smtp:Port')).toBeInTheDocument();
+    expect(screen.getByText('Authentication:Ldap:Server')).toBeInTheDocument();
+
+    vi.spyOn(confirmStore, 'confirmDialog').mockResolvedValue(true);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Restore$/i }).at(-1)!);
+
+    await waitFor(() => expect(restoreForm).toEqual({ policy: 'settings=overwrite', settingsEtag: '"etag-1"' }));
   });
 
   it('clearing the file selection leaves no stale preview behind', async () => {

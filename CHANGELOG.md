@@ -18,6 +18,14 @@ exhaustive.
 
 ## [Unreleased]
 
+### Changed
+
+- Restoring a backup replaces the runtime settings only when `overwrite` is chosen for the
+  settings section. With `skip`, the default, and with `rename` they stay as they are; before,
+  they were replaced whatever was chosen. The preview names the configuration keys an overwrite
+  would change or remove, and the restore is refused if the settings changed after that preview.
+  On the command line, pass the value `np backup preview` prints as `--settings-etag`.
+
 ### Fixed
 
 - The LLM connection test now proves inference access instead of reading a model list. Some

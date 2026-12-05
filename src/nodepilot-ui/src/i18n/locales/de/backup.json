@@ -63,7 +63,12 @@
     "success": "Wiederherstellung abgeschlossen.",
     "settings": "Einstellungen",
     "settingsApplied": "angewendet (ggf. ist ein Neustart erforderlich)",
-    "settingsSkipped": "nicht angewendet"
+    "settingsSkipped": "nicht angewendet",
+    "settingsChanges": {
+      "title": "Überschreiben ersetzt die gesamte Laufzeit-Einstellungsdatei durch das Backup.",
+      "changed": "Diese Schlüssel erhalten den Wert aus dem Backup:",
+      "removed": "Diese Schlüssel werden entfernt, weil das Backup sie nicht enthält:"
+    }
   },
   "warnings": "Warnungen"
 }

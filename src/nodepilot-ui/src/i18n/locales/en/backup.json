@@ -63,7 +63,12 @@
     "success": "Restore complete.",
     "settings": "Settings",
     "settingsApplied": "applied (a restart may be required)",
-    "settingsSkipped": "not applied"
+    "settingsSkipped": "not applied",
+    "settingsChanges": {
+      "title": "Overwriting replaces the whole runtime settings file with the backup.",
+      "changed": "These keys get the value from the backup:",
+      "removed": "These keys are removed because the backup does not contain them:"
+    }
   },
   "warnings": "Warnings"
 }
