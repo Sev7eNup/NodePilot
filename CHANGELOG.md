@@ -47,6 +47,11 @@ exhaustive.
 
 ## [1.5.5] - 2026-11-29
 
+> [!WARNING]
+> **Known issue:** a fresh installation with the desktop setup of this version cannot be completed,
+> because the first-time setup window stays dark. Fixed in 1.5.6. Updating an existing desktop
+> installation and the server setup are not affected.
+
 ### Added
 
 - **Experimental mode** for local script steps (admin settings under Performance, off by default,
@@ -91,6 +96,11 @@ exhaustive.
   Microsoft Update as before.
 
 ## [1.5.4] - 2026-11-10
+
+> [!WARNING]
+> **Known issue:** a fresh installation with the desktop setup of this version cannot be completed,
+> because the first-time setup window stays dark. Fixed in 1.5.6. Updating an existing desktop
+> installation and the server setup are not affected.
 
 ### Changed
 
@@ -293,6 +303,11 @@ exhaustive.
 
 ## [1.5.3] - 2026-10-30
 
+> [!WARNING]
+> **Known issue:** a fresh installation with the desktop setup of this version cannot be completed,
+> because the first-time setup window stays dark. Fixed in 1.5.6. Updating an existing desktop
+> installation and the server setup are not affected.
+
 ### Added
 
 - **Dependencies page** under Monitoring. It shows which workflows, machines, credentials, global
@@ -367,6 +382,11 @@ exhaustive.
 - Read-only SQL queries reject PostgreSQL escape strings that could hide protected columns (#612).
 
 ## [1.5.2] - 2026-10-24
+
+> [!WARNING]
+> **Known issue:** a fresh installation with the desktop setup of this version cannot be completed,
+> because the first-time setup window stays dark. Fixed in 1.5.6. Updating an existing desktop
+> installation and the server setup are not affected.
 
 ### Added
 
@@ -448,6 +468,11 @@ exhaustive.
   guard skipped for XHTML).
 
 ## [1.5.1] - 2026-10-16
+
+> [!WARNING]
+> **Known issue:** a fresh installation with the desktop setup of this version cannot be completed,
+> because the first-time setup window stays dark. Fixed in 1.5.6. Updating an existing desktop
+> installation and the server setup are not affected.
 
 ### Added
 
