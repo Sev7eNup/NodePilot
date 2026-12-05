@@ -121,6 +121,18 @@ describe('sitemap and robots', () => {
     expect(xml).toContain('<loc>https://x.test/product/</loc></url>')
   })
 
+  it('dates pages that list articles by the newest article they list', () => {
+    const xml = sitemap('https://x.test', pages)
+    const changed = (articles: ReturnType<typeof visibleArticles>) =>
+      articles.map((article) => article.modifiedAt ?? article.publishedAt ?? '').sort().pop()
+    const published = visibleArticles()
+    expect(xml).toContain(`<loc>https://x.test/</loc><lastmod>${changed(published)}</lastmod>`)
+    expect(xml).toContain(`<loc>https://x.test/blog/</loc><lastmod>${changed(published)}</lastmod>`)
+    const useCase = published.filter((article) => article.solution === 'scorch-alternative')
+    expect(xml).toContain(`<loc>https://x.test/scorch-alternative/</loc><lastmod>${changed(useCase)}</lastmod>`)
+    expect(xml).toContain('<loc>https://x.test/walkthrough/</loc></url>')
+  })
+
   it('points robots.txt at both sitemaps of the same origin', () => {
     expect(robots('https://x.test/')).toContain('Sitemap: https://x.test/sitemap.xml')
     // The documentation keeps its own; a robots.txt below the root would never be read.
