@@ -14,7 +14,7 @@ NodePilot uses two separate export formats:
 | `POST /import` | Import — creates new entries; on a name collision the suffix `" (Imported 2)"` is added. Target folder via `?folderId=` (absent → root); RBAC = edit permission on the target folder (UI: the currently selected folder, CLI: `--target-folder`, MCP: the `folderId` parameter). |
 | `POST /import-scorch` | SCOrch import |
 
-Envelope: `nodepilot-workflow-export/v1`. **Secrets are redacted here** (`***`) — this is a sharing artifact, not a DR artifact.
+Envelope: `nodepilot-workflow-export/v1`. **Secrets are redacted here** (`***`) — this is a sharing artifact, not a DR artifact. The mask is never accepted as a webhook secret: an imported workflow whose `webhookTrigger` still carries it cannot be enabled or published (`400 redacted_webhook_secret`), and the webhook endpoint rejects it, until a real secret is set.
 
 ### SCOrch import
 

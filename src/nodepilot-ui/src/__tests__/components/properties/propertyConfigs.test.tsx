@@ -341,6 +341,18 @@ describe('WebhookTriggerConfig', () => {
     expect(onUpdate).toHaveBeenCalledWith({ secret: 'super-secret-123' });
   });
 
+  it('redactedSecret_showsThatANewSecretIsNeeded', () => {
+    wrap(<WebhookTriggerConfig config={{ secret: '***' }} onUpdate={vi.fn()} upstreamVars={[]} />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/placeholder an export leaves behind/i);
+  });
+
+  it('realSecret_showsNoRedactionHint', () => {
+    wrap(<WebhookTriggerConfig config={{ secret: 's3cret' }} onUpdate={vi.fn()} upstreamVars={[]} />);
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('pathInput_emitsPatchOnChange', () => {
     const onUpdate = vi.fn();
     wrap(<WebhookTriggerConfig config={{}} onUpdate={onUpdate} upstreamVars={[]} />);

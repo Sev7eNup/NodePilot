@@ -140,6 +140,15 @@ public class WebhooksController : ControllerBase
         // Optional shared secret
         var secret = cfg.TryGetProperty("secret", out var s) ? s.GetString() : null;
         var hasSecret = !string.IsNullOrWhiteSpace(secret);
+        // The mask of a redacted export is public knowledge and never a key. Rows stored before
+        // enable and publish rejected it are refused here.
+        if (WebhookHmacSecurity.IsRedactedSecret(secret))
+        {
+            _logger.LogWarning(
+                "Webhook rejected for workflow {WorkflowId}: its secret is still the placeholder of a redacted export.",
+                workflow.Id);
+            return HiddenReject("redacted_secret");
+        }
         var hasSignatureMode = cfg.TryGetProperty("signatureMode", out var sigMode);
         if (hasSignatureMode && sigMode.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
             return HiddenReject("invalid_signature_mode");

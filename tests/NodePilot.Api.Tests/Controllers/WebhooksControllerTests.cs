@@ -227,6 +227,30 @@ public class WebhooksControllerTests
         result.Should().BeOfType<NotFoundObjectResult>();
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"signatureMode\": \"header\",")]
+    public async Task Hit_SecretIsTheExportMask_IsRejectedEvenWhenTheMaskIsPresented(string mode)
+    {
+        var db = CreateContext();
+        var wf = new Workflow
+        {
+            Id = Guid.NewGuid(), Name = "Wf", IsEnabled = true,
+            DefinitionJson = WebhookDefinition.Replace("\"secret\": \"s3cret\"", mode + " \"secret\": \"***\""),
+        };
+        wf.DefinitionJson.Should().Contain("\"***\"");
+        db.Workflows.Add(wf);
+        await db.SaveChangesAsync();
+
+        var controller = CreateController(db,
+            headers: new Dictionary<string, string> { ["X-Webhook-Secret"] = "***" });
+
+        var result = await controller.Hit("Wf", "hook", CancellationToken.None);
+
+        result.Should().BeOfType<NotFoundObjectResult>();
+        (await db.WorkflowExecutions.CountAsync()).Should().Be(0);
+    }
+
     [Fact]
     public async Task Hit_WrongSecretOfDifferentLength_ReturnsNotFound()
     {

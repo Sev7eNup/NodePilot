@@ -16,6 +16,8 @@ internal static class WorkflowActivationValidation
             return new Failure("unresolved_workflow_dependency", dependencyError);
         if (AgentPublishValidation.ValidateDefinition(definitionJson) is { } agentError)
             return new Failure("invalid_agent_configuration", agentError);
+        if (WebhookHmacSecurity.FindRedactedSecret(definitionJson) is { } redactedError)
+            return new Failure("redacted_webhook_secret", redactedError);
         if (WebhookHmacSecurity.ValidateDefinition(definitionJson) is { } hmacError)
             return new Failure("weak_webhook_hmac_secret", hmacError);
         // A cron Quartz rejects would otherwise fail at trigger registration and retry forever.
