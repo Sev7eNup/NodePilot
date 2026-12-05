@@ -71,9 +71,10 @@
 
   <!-- Remote execution / scheduling -->
   <ItemGroup>
-    <!-- SDK and System.Management.Automation are one release train — never split them. -->
-    <PackageVersion Include="Microsoft.PowerShell.SDK" Version="7.7.0" />
-    <PackageVersion Include="System.Management.Automation" Version="7.7.0" />
+    <!-- SDK and System.Management.Automation are one release train — never split them.
+         Held at 7.6.x: 7.7.0 targets net11.0 and does not restore against net10.0-windows. -->
+    <PackageVersion Include="Microsoft.PowerShell.SDK" Version="7.6.9" />
+    <PackageVersion Include="System.Management.Automation" Version="7.6.9" />
     <!-- Quartz + Quartz.Extensions.Hosting pinned to the same version so the Cron evaluator
          (Data, maintenance windows) and the scheduler host (Scheduler) never drift. -->
     <PackageVersion Include="Quartz" Version="4.9.2" />
