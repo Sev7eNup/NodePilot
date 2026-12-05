@@ -1847,6 +1847,133 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
         session.DataReceived.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("Logging", """{"Logging":{"Redaction":{"Enabled":true,"Patterns":["corp-[0-9]{6}"]}}}""")]
+    [InlineData("OpenTelemetry", """{"OpenTelemetry":{"AllowedMetricPrefixes":["nodepilot_","corp_"]}}""")]
+    [InlineData("SqlActivity", """{"SqlActivity":{"RequireConnectionRef":true,"ConnectionStrings":{"erp":"Server=sql01;Database=erp"}}}""")]
+    [InlineData("Retention", """{"Retention":{"SupportEvents":{"Enabled":true,"MaxAgeDays":365,"IntervalMinutes":360}}}""")]
+    public async Task PutSection_OrdinarySave_KeepsOptionsTheFormDoesNotManage(string section, string runtimeJson)
+    {
+        var path = Path.Combine(_tempDir, "appsettings.runtime.json");
+        File.WriteAllText(path, runtimeJson);
+        var (controller, _, _, _) = NewController(configure: builder => builder.Add(
+            new EncryptingJsonConfigurationSource(path, new PassthroughProtector(), true, false)));
+        var before = RuntimeFileValues(path, section);
+
+        var response = (SettingsSectionResponse<object>)((OkObjectResult)controller.GetSection(section)).Value!;
+        controller.Request.Headers.IfMatch = response.Etag;
+        var result = await controller.PutSection(section,
+            JsonSerializer.SerializeToElement(response.Payload, response.Payload.GetType()),
+            TestContext.Current.CancellationToken);
+
+        result.Should().BeOfType<OkObjectResult>();
+        RuntimeFileValues(path, section).Should().Contain(before,
+            "saving a form must not drop options outside its fields");
+    }
+
+    [Fact]
+    public async Task PutSection_Logging_ChangedField_IsWrittenNextToTheKeptOption()
+    {
+        var path = Path.Combine(_tempDir, "appsettings.runtime.json");
+        File.WriteAllText(path, """{"Logging":{"Format":"text","Redaction":{"Enabled":true,"Patterns":["corp-[0-9]{6}"]}}}""");
+        var (controller, writer, _, _) = NewController();
+        var response = (SettingsSectionResponse<object>)((OkObjectResult)controller.GetSection("Logging")).Value!;
+        var payload = (LoggingSettingsDto)response.Payload;
+        payload.Format = "json";
+        payload.Redaction.Enabled = false;
+        controller.Request.Headers.IfMatch = response.Etag;
+
+        (await controller.PutSection("Logging", JsonSerializer.SerializeToElement(payload),
+            TestContext.Current.CancellationToken)).Should().BeOfType<OkObjectResult>();
+
+        var logging = writer.ReadSection("Logging")!;
+        logging["Format"]!.GetValue<string>().Should().Be("json");
+        logging["Redaction"]!["Enabled"]!.GetValue<bool>().Should().BeFalse();
+        logging["Redaction"]!["Patterns"]!.AsArray().Select(p => p!.GetValue<string>())
+            .Should().Equal("corp-[0-9]{6}");
+    }
+
+    [Fact]
+    public async Task PutSection_UnmanagedListPartlyOverriddenByEnvironment_KeepsTheWholeList()
+    {
+        var path = Path.Combine(_tempDir, "appsettings.runtime.json");
+        File.WriteAllText(path, """{"OpenTelemetry":{"AllowedMetricPrefixes":["nodepilot_","corp_"]}}""");
+        const string envPrefix = "ADMIN_SETTINGS_UNMANAGED_TEST_";
+        const string envKey = envPrefix + "OpenTelemetry__AllowedMetricPrefixes__0";
+        Environment.SetEnvironmentVariable(envKey, "env_");
+        try
+        {
+            var (controller, writer, _, _) = NewController(configure: builder => builder
+                .Add(new EncryptingJsonConfigurationSource(path, new PassthroughProtector(), true, false))
+                .AddEnvironmentVariables(envPrefix));
+            var response = (SettingsSectionResponse<object>)((OkObjectResult)controller.GetSection("OpenTelemetry")).Value!;
+            controller.Request.Headers.IfMatch = response.Etag;
+
+            (await controller.PutSection("OpenTelemetry",
+                JsonSerializer.SerializeToElement(response.Payload, response.Payload.GetType()),
+                TestContext.Current.CancellationToken)).Should().BeOfType<OkObjectResult>();
+
+            writer.ReadSection("OpenTelemetry")!["AllowedMetricPrefixes"]!.AsArray()
+                .Select(p => p!.GetValue<string>()).Should().Equal("nodepilot_", "corp_");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(envKey, null);
+        }
+    }
+
+    [Fact]
+    public async Task PutSection_ExternalTrigger_KeepsTheEmptyKeyMapThatRevokesLowerProviders()
+    {
+        var path = Path.Combine(_tempDir, "appsettings.runtime.json");
+        File.WriteAllText(path, """{"ExternalTrigger":{"Keys":{}}}""");
+        var (controller, writer, _, _) = NewController();
+        var response = (SettingsSectionResponse<object>)((OkObjectResult)controller.GetSection("ExternalTrigger")).Value!;
+        controller.Request.Headers.IfMatch = response.Etag;
+
+        (await controller.PutSection("ExternalTrigger",
+            JsonSerializer.SerializeToElement(response.Payload, response.Payload.GetType()),
+            TestContext.Current.CancellationToken)).Should().BeOfType<OkObjectResult>();
+
+        var keys = writer.ReadSection("ExternalTrigger")!["Keys"];
+        keys.Should().BeOfType<JsonObject>().Which.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public void EveryAdapter_ListsEachOptionItWritesAsAConfigKey()
+    {
+        // The save keeps and strips options by the adapter's key list, so a written option that
+        // is missing from the list would be treated as not belonging to the form.
+        var config = new ConfigurationBuilder().Build();
+        var gaps = new List<string>();
+        foreach (var adapter in SettingsSectionAdapters.CreateSnapshot(config, new PassthroughProtector()).All)
+        {
+            var section = adapter.BuildSectionObject(adapter.BuildPayloadFromJson(null), null);
+            CollectLeaves(section, adapter.Descriptor.SectionPath, adapter, gaps);
+        }
+
+        gaps.Should().BeEmpty();
+    }
+
+    private static void CollectLeaves(JsonObject node, string path, ISettingsSectionAdapter adapter, List<string> gaps)
+    {
+        foreach (var (key, value) in node)
+        {
+            var full = path == "Security" && key == "AllowedHosts" ? "AllowedHosts" : $"{path}:{key}";
+            if (value is JsonObject child && child.Count > 0) CollectLeaves(child, full, adapter, gaps);
+            else if (!SettingsSectionOwnership.IsFormKey(full, adapter.ConfigKeys)) gaps.Add(full);
+        }
+    }
+
+    // What the runtime file contributes to the configuration, read the way the host reads it.
+    private static Dictionary<string, string?> RuntimeFileValues(string path, string section)
+        => new ConfigurationBuilder()
+            .Add(new EncryptingJsonConfigurationSource(path, new PassthroughProtector(), true, false))
+            .Build()
+            .GetSection(section).AsEnumerable()
+            .Where(pair => pair.Value is not null)
+            .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+
     private static string ExtractFieldValue(string json, string key)
     {
         var doc = JsonDocument.Parse(json);

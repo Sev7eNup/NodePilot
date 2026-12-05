@@ -29,6 +29,9 @@ exhaustive.
   the data directory, and the service then refused to read its JWT key. The server setup, server
   updates and the desktop setup now let local users list the directory itself, without access to
   file contents and without write rights, so Explorer opens it without asking.
+- Saving a section in the admin settings no longer removes options of that section that the
+  form does not show, such as custom redaction patterns, allowed metric prefixes, SQL connection
+  strings and the retention settings for support events.
 
 ### Security
 
