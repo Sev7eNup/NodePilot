@@ -33,10 +33,11 @@ export default defineConfig({
     // failure loses every retry and still goes red. Locally retries stay off.
     retry: process.env.CI ? 2 : 0,
     // A pass after a retry reads as a plain pass, so on GitHub Actions the retry reporter
-    // annotates it and lists it in the job summary. Elsewhere Vitest keeps its own defaults.
-    reporters: process.env.GITHUB_ACTIONS === 'true'
-      ? ['default', 'github-actions', './scripts/vitest-retry-reporter.mjs']
-      : undefined,
+    // annotates it and lists it in the job summary. Elsewhere the key stays unset, so Vitest
+    // keeps its own defaults; an explicit `undefined` crashes its config resolution.
+    ...(process.env.GITHUB_ACTIONS === 'true'
+      ? { reporters: ['default', 'github-actions', './scripts/vitest-retry-reporter.mjs'] }
+      : {}),
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html', 'lcov'],
