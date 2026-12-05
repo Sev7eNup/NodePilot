@@ -1,10 +1,8 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Mail;
 using System.DirectoryServices.Protocols;
 using System.Security.Principal;
-using System.Text;
 using Microsoft.Extensions.Options;
 using NodePilot.Ai;
 using NodePilot.Api.Dtos.Settings;
@@ -25,16 +23,16 @@ namespace NodePilot.Api.Services;
 public sealed class SettingsTestProbe
 {
     private readonly ILogger<SettingsTestProbe> _log;
-    private readonly IHttpClientFactory _httpFactory;
+    private readonly ILlmClientFactory _llmFactory;
     private readonly IOptionsMonitor<LdapOptions>? _ldapOptions;
 
     public SettingsTestProbe(
         ILogger<SettingsTestProbe> log,
-        IHttpClientFactory httpFactory,
+        ILlmClientFactory llmFactory,
         IOptionsMonitor<LdapOptions>? ldapOptions = null)
     {
         _log = log;
-        _httpFactory = httpFactory;
+        _llmFactory = llmFactory;
         _ldapOptions = ldapOptions;
     }
 
@@ -92,12 +90,12 @@ public sealed class SettingsTestProbe
     }
 
     /// <summary>
-    /// LLM connectivity probe. Sends a GET to <c>{ApiRoot}/models</c>, which every
-    /// OpenAI-compatible endpoint (OpenAI Cloud, Ollama, LM Studio, vLLM, LocalAI, llama.cpp)
-    /// supports as a cheap "is it up and does my key work" check, without spending tokens on a
-    /// chat completion. The root is the configured BaseUrl minus its dialect suffix, so a BaseUrl
-    /// pointing straight at <c>/responses</c> or <c>/chat/completions</c> probes the sibling
-    /// <c>/models</c> instead of a nested path that doesn't exist.
+    /// Verifies inference access with a small completion using the draft endpoint, key and model.
+    /// Model lists can be public even when inference requires authentication. The normal client
+    /// factory preserves dialect selection, compatibility retries and guarded HTTP transport.
+    /// Each attempt permits at most 16 output tokens; the whole probe has a 40-second ceiling.
+    /// A reply without text passes: at that budget a reasoning model returns nothing visible, and
+    /// the endpoint still proved it accepts the key. Anything not in the dialect's shape fails.
     /// </summary>
     public async Task<SettingsTestProbeResult> TestLlmAsync(LlmTestProbeRequest request, CancellationToken ct)
     {
@@ -105,48 +103,58 @@ public sealed class SettingsTestProbe
         if (request.Settings is null) throw new ArgumentException("Llm settings must be supplied.", nameof(request));
 
         var sw = Stopwatch.StartNew();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            // Single guarded egress path: the SSRF-guarded named "Llm" client plus the shared
-            // LlmEndpointGuard — the same validation the runtime LLM calls use. Rejects
-            // cloud-metadata / non-http(s) BaseUrls before any connect.
-            using var client = _httpFactory.CreateClient(LlmHttpClient.Name);
-            // Honor the profile deadline with a 40 s probe ceiling. If the handler's shorter
-            // connect/TLS deadline fires first, its named stage remains visible in the result.
-            client.Timeout = TimeSpan.FromSeconds(Math.Min(request.Settings.TimeoutSeconds, 40));
-            // HeadersRead ends HttpClient's timeout at the headers; keep the error-body read
-            // inside the same bounded probe lifetime, including caller cancellation.
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(client.Timeout);
-            var io = deadline.Token;
+            if (string.IsNullOrWhiteSpace(request.Settings.Model))
+                return SettingsTestProbeResult.Failure("A model is required to test inference access.",
+                    sw.Elapsed.TotalMilliseconds, "Configuration");
 
-            var url = LlmEndpointGuard.ResolveEndpoint(request.Settings.BaseUrl).ApiRoot + "/models";
-            using var probe = new HttpRequestMessage(HttpMethod.Get, url);
-            if (!string.IsNullOrEmpty(request.Settings.ApiKey))
-                probe.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.Settings.ApiKey);
-
-            using var response = await client.SendAsync(probe, HttpCompletionOption.ResponseHeadersRead, io);
-            if (!response.IsSuccessStatusCode)
+            var timeoutSeconds = Math.Min(request.Settings.TimeoutSeconds, 40);
+            deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+            var client = _llmFactory.Create(new LlmProfileOptions
             {
-                // Read one extra character to detect truncation without buffering or waiting
-                // for the end of an arbitrarily large upstream error response.
-                var charset = response.Content.Headers.ContentType?.CharSet;
-                var encoding = string.IsNullOrEmpty(charset) ? Encoding.UTF8 : Encoding.GetEncoding(charset.Trim('"'));
-                using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(io), encoding,
-                    detectEncodingFromByteOrderMarks: true, bufferSize: 256);
-                var prefix = new char[201];
-                var length = await reader.ReadBlockAsync(prefix.AsMemory(), io);
-                var body = new string(prefix, 0, Math.Min(length, 200)) + (length > 200 ? "…" : "");
-                sw.Stop();
-                return SettingsTestProbeResult.Failure(
-                    $"LLM endpoint returned {(int)response.StatusCode} {response.StatusCode}: {body}",
-                    sw.Elapsed.TotalMilliseconds,
-                    response.StatusCode.ToString());
-            }
+                BaseUrl = request.Settings.BaseUrl,
+                ApiKey = request.Settings.ApiKey,
+                Model = request.Settings.Model,
+                MaxTokens = 16,
+                TimeoutSeconds = timeoutSeconds,
+            });
+            await client.CompleteAsync(
+                new LlmRequest("You are a connection test.", "Reply OK."), deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
             sw.Stop();
             return SettingsTestProbeResult.Success(
-                $"LLM endpoint {request.Settings.BaseUrl} accepted the probe.",
+                $"LLM endpoint {request.Settings.BaseUrl} completed the inference probe for {request.Settings.Model}.",
                 sw.Elapsed.TotalMilliseconds);
+        }
+        catch (Exception ex) when (deadline.IsCancellationRequested && ex is OperationCanceledException or LlmException)
+        {
+            sw.Stop();
+            return SettingsTestProbeResult.Failure("LLM probe cancelled or timed out.",
+                sw.Elapsed.TotalMilliseconds, nameof(OperationCanceledException));
+        }
+        catch (LlmException ex) when (ex.Kind == LlmErrorKind.EmptyCompletion)
+        {
+            // The endpoint accepted the key and answered in its own format; the 16-token budget
+            // simply left no visible text, which is what a reasoning model does. That answers the
+            // only question this probe asks, so it counts as reachable. A deadline that fired is
+            // already handled above, so reaching here means the endpoint really did answer.
+            sw.Stop();
+            return SettingsTestProbeResult.Success(
+                $"LLM endpoint {request.Settings.BaseUrl} accepted the inference probe for "
+                + $"{request.Settings.Model}; the reply carried no text within the probe's token budget.",
+                sw.Elapsed.TotalMilliseconds);
+        }
+        catch (LlmException ex)
+        {
+            sw.Stop();
+            var body = ex.BodyExcerpt;
+            if (body?.Length > 200) body = body[..200] + "…";
+            var kind = ex.HttpStatus is int status ? ((HttpStatusCode)status).ToString() : ex.Kind.ToString();
+            return SettingsTestProbeResult.Failure(
+                $"LLM probe failed: {ex.Message}" + (body is null ? "" : $" {body}"),
+                sw.Elapsed.TotalMilliseconds, kind);
         }
         catch (Exception ex)
         {
@@ -277,8 +285,9 @@ public sealed class SettingsTestProbe
 }
 
 public sealed record SmtpTestProbeRequest(SmtpSettingsDto Settings, string? ToAddress);
+
 /// <summary>
-    /// <paramref name="ProfileId"/> only looks up a stored API key when
+/// <paramref name="ProfileId"/> only looks up a stored API key when
 /// <paramref name="Settings"/> sends the unchanged-secret marker; the connection under test comes
 /// entirely from <paramref name="Settings"/>. Keeping the id out of the settings DTO means the two
 /// can't disagree.

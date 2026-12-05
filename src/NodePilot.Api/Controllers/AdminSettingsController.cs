@@ -385,6 +385,7 @@ public sealed class AdminSettingsController : ControllerBase
                 {
                     BaseUrl = request.Settings.BaseUrl,
                     ApiKey = stored.ApiKey,
+                    Model = request.Settings.Model,
                     TimeoutSeconds = request.Settings.TimeoutSeconds,
                 },
             };

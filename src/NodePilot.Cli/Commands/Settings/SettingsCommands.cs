@@ -413,7 +413,7 @@ public sealed class SettingsTestLlmCommand : BaseCommand<SettingsTestLlmSettings
     {
         if (string.IsNullOrWhiteSpace(settings.File))
         {
-            writer.Error("--file <PATH> is required (body shape: { profileId?: string, settings: { baseUrl, apiKey?, timeoutSeconds } }). "
+            writer.Error("--file <PATH> is required (body shape: { profileId?: string, settings: { baseUrl, model, apiKey?, timeoutSeconds } }). "
                          + "profileId is only needed when apiKey is the \"__unchanged__\" marker.");
             return ExitCodes.Error;
         }

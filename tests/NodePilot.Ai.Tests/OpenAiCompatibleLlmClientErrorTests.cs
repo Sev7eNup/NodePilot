@@ -86,7 +86,7 @@ public sealed class OpenAiCompatibleLlmClientErrorTests : IDisposable
     }
 
     [Fact]
-    public async Task CompleteAsync_ResponseWithNeitherContentNorToolCalls_IsMalformed()
+    public async Task CompleteAsync_ResponseWithNeitherContentNorToolCalls_IsAnEmptyCompletion()
     {
         RespondJson(new
         {
@@ -96,8 +96,9 @@ public sealed class OpenAiCompatibleLlmClientErrorTests : IDisposable
 
         var act = () => Client().CompleteAsync(Prompt(), TestContext.Current.CancellationToken);
 
+        // Its own kind, apart from a broken body: the shape was right and the answer was empty.
         (await act.Should().ThrowAsync<LlmException>())
-            .Which.Kind.Should().Be(LlmErrorKind.MalformedResponse);
+            .Which.Kind.Should().Be(LlmErrorKind.EmptyCompletion);
     }
 
     [Fact]

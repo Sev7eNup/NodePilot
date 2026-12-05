@@ -16,6 +16,7 @@ internal static class LlmErrorCodes
         LlmErrorKind.Unauthorized => "LLM_UNAUTHORIZED",
         LlmErrorKind.RateLimited => "LLM_RATE_LIMITED",
         LlmErrorKind.MalformedResponse => "LLM_MALFORMED_RESPONSE",
+        LlmErrorKind.EmptyCompletion => "LLM_EMPTY_COMPLETION",
         LlmErrorKind.UpstreamError => "LLM_UPSTREAM_ERROR",
         _ => "LLM_UNKNOWN",
     };

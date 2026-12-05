@@ -22,6 +22,11 @@ then go through the usual flow of edit lock, save, and publish. Stale proposals 
 ## Configuration
 
 Profiles are created and tested under **Settings / System / Integrations / LLM**.
+The connection test sends a small inference request with the draft model and key, using
+at most 16 output tokens per attempt. It verifies inference access rather than public
+model-list availability; compatibility retries can issue another small request. A reply
+without text passes: at that budget a reasoning model returns none, and the endpoint has
+still shown it accepts the key.
 `Llm:Enabled=true` enables the features, `Llm:ActiveProfileId` selects the profile in use.
 If this selection is missing or points to no existing profile, AI responds with
 `503 LLM_NO_ACTIVE_PROFILE`. The service still starts.
@@ -137,6 +142,7 @@ is not interpreted by the lexer in use.
 | 503 | `LLM_UNAUTHORIZED` | Access key missing or rejected. |
 | 503 | `LLM_RATE_LIMITED` | Provider throttles requests. |
 | 502 | `LLM_MALFORMED_RESPONSE` | Unusable response format. |
+| 502 | `LLM_EMPTY_COMPLETION` | Right format, no text and no tool call. |
 | 502 | `LLM_UPSTREAM_ERROR` | Error of the provider or the transport. |
 | 429 | No dedicated code | Local request limit reached. |
 

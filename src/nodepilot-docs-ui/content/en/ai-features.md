@@ -284,7 +284,7 @@ The API key should be set through the environment variable `Llm__Profiles__<id>_
 
 Tool calling is a property of the model and is therefore configured per profile. It requires a model with reliable function-calling support and is necessary for the global AI chat to query the enabled knowledge sources.
 
-The LLM connection can be tested per profile in the administrative settings. Changes to the `Llm` section take effect without a service restart. If AI is enabled but no profile is selected, all AI endpoints answer with `503 LLM_NO_ACTIVE_PROFILE`; the service still starts normally.
+The LLM connection can be tested per profile in the administrative settings. The test sends a small inference request with the draft model and key, using at most 16 output tokens per attempt; compatibility retries can issue another small request. A public model list alone does not verify inference access. A reply without text counts as success: at that budget a reasoning model returns none, and the endpoint has still shown it accepts the key. Changes to the `Llm` section take effect without a service restart. If AI is enabled but no profile is selected, all AI endpoints answer with `503 LLM_NO_ACTIVE_PROFILE`; the service still starts normally.
 
 ## Configuring the global AI chat
 

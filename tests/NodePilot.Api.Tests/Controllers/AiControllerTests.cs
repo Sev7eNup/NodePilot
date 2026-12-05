@@ -146,6 +146,7 @@ public class AiControllerTests
     [InlineData(LlmErrorKind.Unreachable, 503, "LLM_UNREACHABLE")]
     [InlineData(LlmErrorKind.Timeout, 503, "LLM_TIMEOUT")]
     [InlineData(LlmErrorKind.MalformedResponse, 502, "LLM_MALFORMED_RESPONSE")]
+    [InlineData(LlmErrorKind.EmptyCompletion, 502, "LLM_EMPTY_COMPLETION")]
     [InlineData(LlmErrorKind.UpstreamError, 502, "LLM_UPSTREAM_ERROR")]
     public async Task GenerateScript_PreStreamLlmException_MappedToHttp(
         LlmErrorKind kind, int expectedStatus, string expectedCode)

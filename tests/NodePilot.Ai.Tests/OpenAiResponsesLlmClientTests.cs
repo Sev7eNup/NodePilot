@@ -387,7 +387,7 @@ public sealed class OpenAiResponsesLlmClientTests : IDisposable
     }
 
     [Fact]
-    public async Task CompleteAsync_OutputWithNeitherTextNorFunctionCall_ThrowsMalformedResponse()
+    public async Task CompleteAsync_OutputWithNeitherTextNorFunctionCall_ThrowsEmptyCompletion()
     {
         Respond(new
         {
@@ -399,7 +399,8 @@ public sealed class OpenAiResponsesLlmClientTests : IDisposable
         var ex = await Assert.ThrowsAsync<LlmException>(() =>
             BuildClient().CompleteAsync(Prompt(), CancellationToken.None));
 
-        ex.Kind.Should().Be(LlmErrorKind.MalformedResponse);
+        // A run that produced only reasoning items; the body itself is well formed.
+        ex.Kind.Should().Be(LlmErrorKind.EmptyCompletion);
     }
 
     [Fact]
