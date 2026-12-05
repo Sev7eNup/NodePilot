@@ -463,7 +463,8 @@ public static class SettingsSectionAdapters
     /// </summary>
     private static IReadOnlyList<string> LlmConfigKeys(LlmOptions s)
     {
-        var keys = new List<string> { "Llm:Enabled", "Llm:ActiveProfileId" };
+        // "Llm:Profiles" itself is listed so the form owns the map even when it holds no profile.
+        var keys = new List<string> { "Llm:Enabled", "Llm:ActiveProfileId", "Llm:Profiles" };
         foreach (var id in s.Profiles.Keys.OrderBy(k => k, StringComparer.Ordinal))
         {
             foreach (var field in LlmProfileFieldNames)
@@ -835,6 +836,7 @@ public static class SettingsSectionAdapters
         "Authentication:Ldap:UseSsl", "Authentication:Ldap:BaseDn", "Authentication:Ldap:UpnSuffix",
         "Authentication:Ldap:BindTimeoutSeconds", "Authentication:Ldap:ServiceBindDn",
         "Authentication:Ldap:ServicePassword", "Authentication:Ldap:JitUserDefaultRootRole",
+        "Authentication:Ldap:GlobalRoleMappings",
         "Authentication:Windows:Enabled", "Authentication:Windows:AllowNtlmFallback",
         "Authentication:Windows:NtlmDisabledByPolicy",
         "Authentication:Oidc:Enabled", "Authentication:Oidc:Authority",
