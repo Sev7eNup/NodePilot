@@ -55,6 +55,14 @@ three stages, released in full once. [ADR 0017](adr/0017-parallel-team-delegatio
 adds parallel delegation bundles and live team hints; nested teams and
 resumption after restart remain excluded. Implemented and on `main` (`AiAgentActivity`, `AiAgentTeamActivity`).
 
+### Browser demo entry (decided 2026-12-02, scheduled later)
+
+The demo at `/demo/` is the second-largest entry to the website after the home pages, but most visitors
+leave on its start view. Check what the start view offers and make the first step obvious (a tour or a
+first workflow), so that more visitors reach a sub-page. Measure it against the server log: share of demo visitor-days
+that open a sub-page (workflows, executions, …), bots excluded. November 2026 baseline: 28 % of all
+visitor-days opened the demo, 16 % of those a sub-page. Rules for the demo stay in `src/nodepilot-ui/CLAUDE.md`.
+
 28 items in eight waves. The wave order is deliberate: first what is currently
 dishonest is made honest, then we build.
 

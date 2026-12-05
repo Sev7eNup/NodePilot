@@ -537,12 +537,12 @@
       "gmsa-service-accounts"
     ],
     "publishedAt": "2026-10-18",
-    "modifiedAt": null,
+    "modifiedAt": "2026-12-01",
     "text": {
       "de": {
         "title": "WinRM verstehen: Was eine erfolgreiche Verbindung tatsächlich belegt",
-        "seoTitle": "WinRM-Verbindung testen: was Test-WSMan wirklich prüft",
-        "summary": "Test-WSMan antwortet, aber Remoting scheitert? Was ein WinRM-Verbindungstest belegt: Listener, Verschlüsselung, Kerberos, SPN, Rechte, JEA und Double Hop.",
+        "seoTitle": "Test-WSMan: was ein WinRM-Test wirklich prüft",
+        "summary": "Test-WSMan antwortet, aber Remoting scheitert? Was der WinRM-Test belegt und was nicht: Listener, Kerberos, SPN, Rechte, JEA und Double Hop.",
         "lead": "Was belegt ein erfolgreicher WinRM-Verbindungstest tatsächlich?",
         "category": "PRAXIS",
         "indexTitle": "WinRM verstehen: Was eine erfolgreiche Verbindung tatsächlich belegt",
@@ -843,7 +843,7 @@
       "ai-workflows"
     ],
     "publishedAt": "2026-11-20",
-    "modifiedAt": null,
+    "modifiedAt": "2026-12-01",
     "text": {
       "de": {
         "title": "PowerShell try/catch: Fehler erkennen und Aufträge zuverlässig abbrechen",
@@ -856,8 +856,8 @@
       },
       "en": {
         "title": "PowerShell try/catch: detect errors and fail unattended jobs reliably",
-        "seoTitle": "PowerShell try/catch: handle errors in unattended jobs",
-        "summary": "Use PowerShell try/catch, ErrorAction Stop and exit codes to detect failures in unattended scripts, with tested success and failure examples.",
+        "seoTitle": "PowerShell try catch: catch errors with ErrorAction Stop",
+        "summary": "PowerShell try/catch only catches terminating errors. Add -ErrorAction Stop so a failing cmdlet reaches catch, and exit non-zero so scheduled jobs fail.",
         "lead": "Why does a PowerShell script continue after an error?",
         "category": "PRACTICE",
         "indexTitle": "PowerShell try/catch for unattended jobs",

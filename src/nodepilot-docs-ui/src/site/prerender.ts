@@ -84,13 +84,35 @@ export function keepPage(doc: Document, route: SiteRoute): void {
   }
 }
 
-/** Articles carry their real publication or update date; other pages get none rather than a guessed one. */
+/** Latest real change among the published articles a page lists. */
+function newestArticleChange(include: (article: ReturnType<typeof visibleArticles>[number]) => boolean): string | undefined {
+  const dates = visibleArticles()
+    .filter(include)
+    .map((article) => article.modifiedAt ?? article.publishedAt)
+    .filter((date): date is string => Boolean(date))
+    .sort()
+  return dates[dates.length - 1]
+}
+
+/**
+ * Articles carry their real publication or update date. The home page, the blog index and the use case
+ * pages list articles and take the newest date of those they list. Other pages get none rather than a guessed one.
+ */
 export function sitemap(origin: string, pages: RoutePage[]): string {
   return sitemapXml(
     origin,
     pages.filter((page) => page.listed).map((page) => {
-      const entry = page.route.page === 'article' ? articleBySlug[page.route.slug] : undefined
-      return { path: page.path, lastmod: entry?.modifiedAt ?? entry?.publishedAt ?? undefined }
+      const { route } = page
+      let lastmod: string | undefined
+      if (route.page === 'article') {
+        const entry = articleBySlug[route.slug]
+        lastmod = entry?.modifiedAt ?? entry?.publishedAt ?? undefined
+      } else if (route.page === 'home' || route.page === 'blog') {
+        lastmod = newestArticleChange(() => true)
+      } else if (route.page === 'solution') {
+        lastmod = newestArticleChange((article) => article.solution === route.slug)
+      }
+      return { path: page.path, lastmod }
     }),
   )
 }

@@ -90,6 +90,20 @@ describe('website SEO contract', () => {
     expect(document.querySelectorAll('link[rel="canonical"], link[hreflang], [data-site-schema]')).toHaveLength(0)
   })
 
+  it('links every published article of a use case from its page', () => {
+    for (const slug of ['powershell-automation', 'scorch-alternative', 'self-hosted-automation'] as const) {
+      for (const lang of ['de', 'en'] as const) {
+        const { document } = parseHTML(shell)
+        keepPage(document, { page: 'solution', slug })
+        renderSiteContent(document, { page: 'solution', slug }, lang, '/')
+        const linked = [...document.querySelectorAll('#solution-page [data-related-articles] a[data-site-path^="blog/"]')]
+          .map(link => link.getAttribute('data-site-path')?.slice('blog/'.length))
+        const expected = articles.filter(article => article.status === 'published' && article.solution === slug).map(article => article.slug)
+        expect([...linked].sort(), `${slug} ${lang}`).toEqual([...expected].sort())
+      }
+    }
+  })
+
   it('links the newest published articles from the home page', () => {
     const { document } = parseHTML(shell)
     keepPage(document, { page: 'home' })
