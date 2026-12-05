@@ -589,8 +589,13 @@ function Invoke-HealthProbe {
     param(
         [Parameter(Mandatory)][string]$Url,
         [Parameter(Mandatory)][string]$CertificateThumbprint,
-        [int]$TimeoutSeconds = 60
+        [int]$TimeoutSeconds = 60,
+        # With a service name the wait ends early once that service has finally failed to start.
+        [string]$ServiceName = '',
+        # The caller's own start was not accepted, so the service's exit code is from an earlier run.
+        [switch]$StartFailed
     )
+    $watch = @{ Restarts = 0; ExitCodeIsCurrent = (-not $StartFailed) }
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
         try {
@@ -598,6 +603,7 @@ function Invoke-HealthProbe {
             if ($response.StatusCode -eq 200) { return $true }
         }
         catch { }
+        if ($ServiceName -and (Test-NodePilotServiceGaveUp -ServiceName $ServiceName -Watch $watch)) { return $false }
         Start-Sleep -Seconds 2
     }
     return $false
@@ -1406,22 +1412,23 @@ if ($isLocalSystem) {
 }
 
 Write-Step "Starting service" -Phase 'service'
-Send-NodePilotProgress -Callback $ProgressCallback -Phase 'service' -Message 'Starting the service and checking readiness' -Detail 'This can take up to three minutes.'
+Send-NodePilotProgress -Callback $ProgressCallback -Phase 'service' -Message 'Starting the service and checking readiness' -Detail 'A first start can take several minutes.'
+# A failed start is not final: Windows ends a start that takes longer than 30 seconds to connect,
+# and the wait below starts a stopped service again.
+$startFailed = $false
 try {
     Start-Service -Name $ServiceName -ErrorAction Stop
 } catch {
-    Show-NodePilotServiceStartDiagnostics -DataPath $DataPath
-    throw "Start-Service failed: $($_.Exception.Message)"
+    $startFailed = $true
+    Write-Warn "  Start-Service failed: $($_.Exception.Message)"
 }
-# Probe-Timeout 180s instead of 60s: if a previous failed install left the service in
-# a restart-recovery loop (failure-action restart/5000ms), each crash + SCM-recovery cycle
-# burns ~30s; the new config can take 2-3 cycles to take effect. 180s covers that without
-# spamming "false-positive failed" reports for installs that ARE actually succeeding.
+# The budget covers a cold first start, where every binary is new and scanned by antivirus on
+# first load. A service that has finally failed to start ends the wait early.
 $probeUrl = "https://localhost:$HttpsPort/healthz/ready"
-Write-Info "  Probing $probeUrl (up to 180s)..."
-if (-not (Invoke-HealthProbe -Url $probeUrl -CertificateThumbprint $NormalizedThumbprint -TimeoutSeconds 180)) {
+Write-Info "  Probing $probeUrl (up to 15 minutes)..."
+if (-not (Invoke-HealthProbe -Url $probeUrl -CertificateThumbprint $NormalizedThumbprint -TimeoutSeconds 900 -ServiceName $ServiceName -StartFailed:$startFailed)) {
     Show-NodePilotServiceStartDiagnostics -DataPath $DataPath
-    throw "Service did not report /healthz/ready within 180s. Check the NodePilot and Windows Application logs for the startup error."
+    throw "Service did not report /healthz/ready. Check the NodePilot and Windows Application logs for the startup error."
 }
 Write-Ok "  /healthz/ready -> 200 OK"
 

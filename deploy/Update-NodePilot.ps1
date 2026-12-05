@@ -193,11 +193,16 @@ function Wait-NodePilotReady {
         [Parameter(Mandatory)][int]$Port,
         [AllowEmptyString()][string]$CertificateThumbprint = '',
         [switch]$SkipCertificateCheck,
-        [int]$TimeoutSeconds = 60
+        [int]$TimeoutSeconds = 60,
+        # With a service name the wait ends early once that service has finally failed to start.
+        [string]$ServiceName = '',
+        # The caller's own start was not accepted, so the service's exit code is from an earlier run.
+        [switch]$StartFailed
     )
     $scheme = if ($CertificateThumbprint -or $SkipCertificateCheck) { 'https' } else { 'http' }
     $probeUrl = "${scheme}://localhost:$Port/healthz/ready"
     Write-Info "Probing $probeUrl (up to ${TimeoutSeconds}s)..."
+    $watch = @{ Restarts = 0; ExitCodeIsCurrent = (-not $StartFailed) }
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
         try {
@@ -211,6 +216,7 @@ function Wait-NodePilotReady {
             if ($response.StatusCode -eq 200) { return $true }
         }
         catch { }
+        if ($ServiceName -and (Test-NodePilotServiceGaveUp -ServiceName $ServiceName -Watch $watch)) { return $false }
         Start-Sleep -Seconds 2
     }
     return $false
@@ -433,17 +439,22 @@ try {
         if ($LASTEXITCODE -ne 0) { Write-Warn "  sc.exe config (start= auto) returned $LASTEXITCODE" }
 
         Write-Step "Starting service '$ServiceName'"
-        Send-NodePilotProgress -Callback $ProgressCallback -Phase 'service' -Message 'Starting the service and checking readiness' -Detail 'This can take up to one minute.'
-        # Diagnostics before the rollback, not after: the catch block below wipes the new binaries,
-        # and an operator who only gets "the service cannot be started" has nothing left to look at.
+        Send-NodePilotProgress -Callback $ProgressCallback -Phase 'service' -Message 'Starting the service and checking readiness' -Detail 'A first start can take several minutes.'
+        # A failed start is not final: Windows ends a start that takes longer than 30 seconds to
+        # connect, and the wait below starts a stopped service again.
+        $startFailed = $false
         try {
             Start-Service -Name $ServiceName -ErrorAction Stop
         } catch {
-            Show-NodePilotServiceStartDiagnostics -DataPath $DataPath
-            throw "Start-Service failed: $($_.Exception.Message)"
+            $startFailed = $true
+            Write-Warn "Start-Service failed: $($_.Exception.Message)"
         }
 
-        if (-not (Wait-NodePilotReady -Port $HttpsPort -CertificateThumbprint $probeThumbprint -SkipCertificateCheck:$probeUnpinned -TimeoutSeconds 60)) {
+        # The budget covers a cold first start of the new binaries; a service that has finally
+        # failed to start ends the wait early.
+        if (-not (Wait-NodePilotReady -Port $HttpsPort -CertificateThumbprint $probeThumbprint -SkipCertificateCheck:$probeUnpinned -TimeoutSeconds 900 -ServiceName $ServiceName -StartFailed:$startFailed)) {
+            # Diagnostics before the rollback, not after: the catch block below wipes the new
+            # binaries, and an operator who only gets "did not become ready" has nothing left to look at.
             Show-NodePilotServiceStartDiagnostics -DataPath $DataPath
             throw 'Service did not become ready after upgrade. Check the NodePilot and Windows Application logs for the startup error.'
         }

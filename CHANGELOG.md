@@ -20,6 +20,11 @@ exhaustive.
 
 ### Fixed
 
+- A cold first start no longer fails on the 30-second window Windows gives a service to report
+  in. The service now reports to the service manager at the very start instead of after
+  configuration and startup checks, and the server setup, server updates and the desktop setup
+  wait up to 15 minutes for readiness instead of one to three. A configuration error found at
+  startup stops the service with exit code 1064 and is written to the NodePilot log.
 - The LLM connection test now proves inference access instead of reading a model list. Some
   endpoints serve that list without a key, so the test reported success while the key was
   rejected for real requests. It sends a small completion instead, capped at 16 output tokens;

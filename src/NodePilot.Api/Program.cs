@@ -13,6 +13,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Serilog;
 
+// Connect to the service manager first. Windows ends a service that has not connected within
+// 30 seconds, and everything below can take longer than that on a cold first start.
+var earlyService = EarlyWindowsService.StartIfWindowsService();
+
 // Bootstrap config: read appsettings + env BEFORE the host so the bootstrap logger
 // picks the same file format the host logger will use later (avoids CMTrace/JSON
 // auto-detection mismatches on the rolling file's first lines).
@@ -90,6 +94,14 @@ Serilog.Debugging.SelfLog.Enable(Console.Error);
 // the OpenTelemetry sink is added when telemetry is enabled.
 LoggingSetup.ConfigureHostLogging(builder.Host);
 builder.Host.UseWindowsService();
+// The service is already connected; this lifetime hands the host to it instead of connecting again.
+if (earlyService is not null)
+{
+    builder.Services.AddSingleton<IHostLifetime>(sp => new EarlyWindowsServiceLifetime(
+        earlyService,
+        sp.GetRequiredService<IHostApplicationLifetime>(),
+        sp.GetRequiredService<IOptions<HostOptions>>()));
+}
 
 // Production: bind Kestrel directly to HTTPS using a cert from the Windows cert store.
 // No-op when Kestrel:Https:Enabled is false (dev/test default), so the existing --urls
@@ -662,6 +674,13 @@ app.MapNodePilotDocsSite();
 
 // SPA fallback
 app.MapFallbackToFile("index.html");
+
+// A stop that arrived during bootstrap ends here, before any hosted service starts.
+if (earlyService is not null && earlyService.CompleteStopRequestedDuringBootstrap())
+{
+    await app.DisposeAsync();
+    return;
+}
 
 await app.RunAsync();
 
