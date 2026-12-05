@@ -206,7 +206,8 @@ src/nodepilot-ui/coverage-sonar/
 .claude/settings.json
 .claude/plans/
 
-# Codex CLI scratch artifacts
+# Codex CLI local config and scratch artifacts
+.codex/
 .codex-artifacts/
 src/nodepilot-ui/reliability-current/
 src/nodepilot-ui/reliability-history/
