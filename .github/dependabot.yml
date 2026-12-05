@@ -38,7 +38,15 @@ updates:
     # WireMock.Net.OpenApiParser -> RamlToOpenApiConverter -> Microsoft.OpenApi.YamlReader),
     # which collides with the 2.x floor above and fails restore with NU1605. Lift it together
     # with the Microsoft.OpenApi entry, once Swashbuckle majors.
+    #
+    # The PowerShell train (SDK + System.Management.Automation, which move together) targets
+    # net11.0 from 7.7.0 on and does not restore against net10.0-windows: NU1202 in six
+    # projects. Lift both entries when the target framework moves.
     ignore:
+      - dependency-name: "Microsoft.PowerShell.SDK"
+        versions: [">=7.7.0"]
+      - dependency-name: "System.Management.Automation"
+        versions: [">=7.7.0"]
       - dependency-name: "Microsoft.OpenApi"
         versions: [">=3.0.0"]
       - dependency-name: "Spectre.Console*"
