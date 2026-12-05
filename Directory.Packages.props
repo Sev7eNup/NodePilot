@@ -57,9 +57,9 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
-    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
-    <PackageVersion Include="Npgsql" Version="10.0.3" />
-    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.1" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <PackageVersion Include="Microsoft.Data.SqlClient" Version="7.1.2" />
     <PackageVersion Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <!-- Direct pin: Microsoft.Data.Sqlite 10.x still floors SQLitePCLRaw at 2.1.11, whose
          lib.e_sqlite3 bundles SQLite < 3.50.2 (GHSA-2m69-gcr7-jv3q / CVE-2025-6965, HIGH).
@@ -71,18 +71,19 @@
 
   <!-- Remote execution / scheduling -->
   <ItemGroup>
-    <!-- SDK and System.Management.Automation are one release train — never split them. -->
+    <!-- SDK and System.Management.Automation are one release train — never split them.
+         Held at 7.6.x: 7.7.0 targets net11.0 and does not restore against net10.0-windows. -->
     <PackageVersion Include="Microsoft.PowerShell.SDK" Version="7.6.9" />
     <PackageVersion Include="System.Management.Automation" Version="7.6.9" />
     <!-- Quartz + Quartz.Extensions.Hosting pinned to the same version so the Cron evaluator
          (Data, maintenance windows) and the scheduler host (Scheduler) never drift. -->
-    <PackageVersion Include="Quartz" Version="4.7.2" />
-    <PackageVersion Include="Quartz.Extensions.Hosting" Version="4.7.2" />
+    <PackageVersion Include="Quartz" Version="4.9.2" />
+    <PackageVersion Include="Quartz.Extensions.Hosting" Version="4.9.2" />
   </ItemGroup>
 
   <!-- Serilog logging -->
   <ItemGroup>
-    <PackageVersion Include="Serilog" Version="4.4.0" />
+    <PackageVersion Include="Serilog" Version="4.4.1" />
     <!-- AspNetCore / Extensions.Hosting / Settings.Configuration are one family and were split
          across 9.x / 10.0.0 until now; they move together so the host builder extension methods
          and the configuration reader agree on the same Serilog.Extensions.* surface. -->
@@ -93,7 +94,7 @@
     <PackageVersion Include="Serilog.Sinks.Async" Version="2.1.0" />
     <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
-    <PackageVersion Include="Serilog.Sinks.OpenTelemetry" Version="4.2.0" />
+    <PackageVersion Include="Serilog.Sinks.OpenTelemetry" Version="4.3.0" />
   </ItemGroup>
 
   <!--
@@ -136,7 +137,7 @@
          2.9.0 is still 2.x so Swashbuckle's Models namespace stays compatible — do NOT take
          Microsoft.OpenApi 3.x while Swashbuckle 10.x asks for the 2.x surface.
          Also forced in Api.Tests over WireMock.Net.OpenApiParser's 2.4.1. -->
-    <PackageVersion Include="Microsoft.OpenApi" Version="2.13.0" />
+    <PackageVersion Include="Microsoft.OpenApi" Version="2.13.1" />
   </ItemGroup>
 
   <!-- Security-pinned floors over vulnerable transitives -->
@@ -173,9 +174,9 @@
     <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
     <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.0" />
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.28.0" />
-    <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.0" />
+    <PackageVersion Include="Microsoft.Extensions.AI" Version="10.11.1" />
     <PackageVersion Include="Microsoft.Extensions.AI.Abstractions" Version="10.10.0" />
-    <PackageVersion Include="JsonSchema.Net" Version="9.6.0" />
+    <PackageVersion Include="JsonSchema.Net" Version="9.7.1" />
     <PackageVersion Include="YamlDotNet" Version="18.1.0" />
     <!-- JsonSchema.Net uses Humanizer.Core 3.x; align WireMock's localization family. -->
     <PackageVersion Include="Humanizer" Version="3.0.10" />
