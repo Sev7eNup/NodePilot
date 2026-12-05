@@ -10,14 +10,16 @@ not a reprint.
 Entries were reconstructed from the published release notes, so they are condensed rather than
 exhaustive.
 
+> [!IMPORTANT]
+> **Desktop setup 1.5.1 to 1.5.5: a fresh installation cannot be completed.** After installing on
+> a machine without NodePilot, the first-time setup window stays dark, so the first administrator
+> cannot be created. Use the desktop setup 1.5.6 or later for new installations. Updating a desktop
+> installation that already has an administrator is not affected, and neither is the server setup.
+
 ## [Unreleased]
 
 ### Fixed
 
-- The desktop app shows its first-time setup page again. Since 1.5.1 the window stayed dark after
-  a fresh installation, because the hardened Electron build could not read the page from the app
-  archive, so the first administrator could not be created there. The desktop release check now
-  creates that administrator through the setup window instead of calling the API directly.
 - Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
   offered an administrator without elevation "Continue", which gave that account full control of
   the data directory, and the service then refused to read its JWT key. The server setup, server
@@ -27,8 +29,21 @@ exhaustive.
 ### Security
 
 - The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
+
+## [1.5.6] - 2026-12-05
+
+### Fixed
+
+- The desktop app shows its first-time setup page again. Since 1.5.1 the window stayed dark after
+  a fresh installation, so the first administrator could not be created there. Updating a desktop
+  installation that already has an administrator was not affected.
+
+### Security
+
 - `dompurify` in the UI moves to 3.5.1, which closes the moderate advisory GHSA-qm7q-q8h9-jg8q
   in 3.4.17 and earlier and the high advisory GHSA-hrxw-jjj6-2g2j in versions before 3.5.0.
+- The npm dependencies of the UI, the documentation and the desktop shell move to versions without
+  known advisories.
 
 ## [1.5.5] - 2026-11-29
 
@@ -2413,7 +2428,8 @@ multi-step automation in the browser, with no agents on the targets.
 - PostgreSQL or SQL Server; optional HA, LDAP / Windows SSO, ECS/SIEM logging
 - Licensed under Apache-2.0
 
-[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.5...main
+[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.6...main
+[1.5.6]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.6
 [1.5.5]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.5
 [1.5.4]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.4
 [1.5.3]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.3
