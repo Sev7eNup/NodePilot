@@ -195,16 +195,16 @@ function SidebarGroup({
   // prev/next always reveals the active item. A manual toggle wins from then on.
   const [override, setOverride] = useState<boolean | null>(null)
   const open = override ?? items.some((i) => i.path === current)
+  const panel = `np-nav-${id}`
 
   return (
     <div className={first ? 'mt-1.5' : 'mt-[18px]'}>
-      {/* Disclosure button. No `aria-controls`: the panel is conditionally rendered, so the
-          id it would name does not exist while collapsed. */}
       <button
         type="button"
         onClick={() => setOverride(!open)}
         className="np-sb-section-title mb-[5px]"
         aria-expanded={open}
+        aria-controls={panel}
       >
         <span>{t(navGroupKey(id))}</span>
         <ChevronRight
@@ -212,26 +212,28 @@ function SidebarGroup({
           className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
         />
       </button>
-      {open && (
-        <div className="grid gap-[3px]">
-          {items.map(({ path, icon: Icon }) => (
-            // The active item is decided here rather than by route matching: the address
-            // carries a trailing slash that three different servers normalise their own way.
-            <Link
-              key={path}
-              to={docPath(lang, path)}
-              onClick={onNavigate}
-              className={path === current ? 'np-nav active' : 'np-nav'}
-              aria-current={path === current ? 'page' : undefined}
-            >
-              <span className="np-nav-icon">
-                <Icon size={18} aria-hidden />
-              </span>
-              <span>{t(navTitleKey(path))}</span>
-            </Link>
-          ))}
-        </div>
-      )}
+      {/* A collapsed group is hidden, not dropped: its links stay in the document, so every
+          chapter is reachable from every other one. Search engines read the rendered page,
+          and a sidebar that renders one section at a time leaves the rest linked only from
+          the sitemap. */}
+      <div id={panel} className={open ? 'grid gap-[3px]' : 'hidden'}>
+        {items.map(({ path, icon: Icon }) => (
+          // The active item is decided here rather than by route matching: the address
+          // carries a trailing slash that three different servers normalise their own way.
+          <Link
+            key={path}
+            to={docPath(lang, path)}
+            onClick={onNavigate}
+            className={path === current ? 'np-nav active' : 'np-nav'}
+            aria-current={path === current ? 'page' : undefined}
+          >
+            <span className="np-nav-icon">
+              <Icon size={18} aria-hidden />
+            </span>
+            <span>{t(navTitleKey(path))}</span>
+          </Link>
+        ))}
+      </div>
     </div>
   )
 }
