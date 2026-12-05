@@ -2,6 +2,13 @@
 
 PowerShell `try/catch` fängt terminierende Fehler ab. Viele Cmdlets melden Fehler zunächst nichtterminierend: Eine rote Fehlermeldung erscheint, während das Skript weiterläuft. Mit `-ErrorAction Stop` lässt sich ein solcher Fehler für den betreffenden Aufruf in den `catch`-Pfad bringen. Dort muss feststehen, ob der Auftrag wiederhergestellt werden kann oder als fehlgeschlagen enden soll.
 
+Kurz gesagt: `-ErrorAction Stop` an den Aufruf setzen, der fehlschlagen kann, den Fehler in `catch` behandeln und das Skript mit einem Exitcode ungleich 0 beenden, damit der Scheduler den Fehlschlag erkennt.
+
+```powershell
+try { Get-Item -LiteralPath 'C:\np-does-not-exist.json' -ErrorAction Stop }
+catch { Write-Error $_; exit 1 }
+```
+
 Das ist bei geplanten Aufgaben besonders sichtbar. Eine Eingabedatei fehlt, der nächste Befehl schreibt trotzdem „Fertig“, und morgens muss jemand herausfinden, welche Aussage stimmt. Die folgenden Beispiele zeigen dieses Verhalten ohne Änderungen an Diensten, Konten oder Systemeinstellungen.
 
 ## Warum catch trotz Fehlermeldung nicht läuft

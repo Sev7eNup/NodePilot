@@ -84,13 +84,56 @@ export function keepPage(doc: Document, route: SiteRoute): void {
   }
 }
 
-/** Articles carry their real publication or update date; other pages get none rather than a guessed one. */
-export function sitemap(origin: string, pages: RoutePage[]): string {
+/** Latest real change among the published articles a page lists. */
+function newestArticleChange(include: (article: ReturnType<typeof visibleArticles>[number]) => boolean): string | undefined {
+  const dates = visibleArticles()
+    .filter(include)
+    .map((article) => article.modifiedAt ?? article.publishedAt)
+    .filter((date): date is string => Boolean(date))
+    .sort()
+  return dates[dates.length - 1]
+}
+
+/**
+ * Files a page's content comes from, relative to the package root, for the pages that have
+ * their own. The build resolves them to the date of the commit that last touched them.
+ *
+ * The product page is missing on purpose: its markup sits in the shared index.html with every
+ * other page's, so a date taken from that file would move whenever anything else did.
+ */
+export const pageSources: Partial<Record<SiteRoute['page'], readonly string[]>> = {
+  experience: ['src/site/experience/'],
+  videos: ['src/site/videos.json', 'src/site/videos.ts'],
+  impressum: ['src/site/legal/impressum.de.html'],
+  datenschutz: ['src/site/legal/datenschutz.de.html'],
+}
+
+/** Newest change among a page's source files, as `YYYY-MM-DD`. */
+export type SourceDate = (sources: readonly string[]) => string | undefined
+
+/**
+ * Articles carry their real publication or update date. The home page, the blog index and the use case
+ * pages list articles and take the newest date of those they list. The remaining pages are dated by their
+ * own source files; one without either stays undated rather than carrying a guess.
+ */
+export function sitemap(origin: string, pages: RoutePage[], sourceDate: SourceDate = () => undefined): string {
   return sitemapXml(
     origin,
     pages.filter((page) => page.listed).map((page) => {
-      const entry = page.route.page === 'article' ? articleBySlug[page.route.slug] : undefined
-      return { path: page.path, lastmod: entry?.modifiedAt ?? entry?.publishedAt ?? undefined }
+      const { route } = page
+      let lastmod: string | undefined
+      if (route.page === 'article') {
+        const entry = articleBySlug[route.slug]
+        lastmod = entry?.modifiedAt ?? entry?.publishedAt ?? undefined
+      } else if (route.page === 'home' || route.page === 'blog') {
+        lastmod = newestArticleChange(() => true)
+      } else if (route.page === 'solution') {
+        lastmod = newestArticleChange((article) => article.solution === route.slug)
+      } else {
+        const sources = pageSources[route.page]
+        lastmod = sources ? sourceDate(sources) : undefined
+      }
+      return { path: page.path, lastmod }
     }),
   )
 }

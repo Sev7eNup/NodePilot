@@ -194,3 +194,23 @@ test('opens the selected passage in prose, code and tables, including on the cur
   await expect(marked).toHaveCount(0)
   await expect(page.locator('article h1')).toBeInViewport({ ratio: 1 })
 })
+
+test('links every chapter from every page, with the closed sections out of sight', async ({ page }) => {
+  await page.goto(`${DOCS}/en/getting-started/quickstart/`)
+  // Wait for hydration: until React takes over, the prerendered markup is on screen.
+  await expect(page.locator('a.np-nav.active')).toHaveText('Quick start')
+
+  // One chapter from each group the sidebar keeps closed here. Rendering only the open
+  // section would leave these reachable from the sitemap alone, which is how a crawler
+  // ends up knowing an address without ever fetching it.
+  const closed = ['concepts/workflows', 'designer/overview', 'configuration/database', 'deployment/production', 'enterprise/folder-rbac', 'security/hardening', 'cli']
+  for (const path of closed) {
+    await expect(page.locator(`a.np-nav[href="/en/${path}/"]`), path).toHaveCount(1)
+    await expect(page.locator(`a.np-nav[href="/en/${path}/"]`), path).toBeHidden()
+  }
+
+  // The reader still sees one section at a time.
+  await expect(page.locator('a.np-nav[href="/en/getting-started/installation/"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Security', exact: true }).click()
+  await expect(page.locator('a.np-nav[href="/en/security/hardening/"]')).toBeVisible()
+})

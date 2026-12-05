@@ -6,6 +6,7 @@ import {
   keepPage,
   llmsTxt,
   originPrefix,
+  pageSources,
   pageUrl,
   rewriteRelativeUrls,
   robots,
@@ -119,6 +120,33 @@ describe('sitemap and robots', () => {
     const article = articleBySlug['scorch-import']
     expect(xml).toContain(`<loc>https://x.test/blog/scorch-import/</loc><lastmod>${article.modifiedAt ?? article.publishedAt}</lastmod>`)
     expect(xml).toContain('<loc>https://x.test/product/</loc></url>')
+  })
+
+  it('dates pages that list articles by the newest article they list', () => {
+    const xml = sitemap('https://x.test', pages)
+    const changed = (articles: ReturnType<typeof visibleArticles>) =>
+      articles.map((article) => article.modifiedAt ?? article.publishedAt ?? '').sort().pop()
+    const published = visibleArticles()
+    expect(xml).toContain(`<loc>https://x.test/</loc><lastmod>${changed(published)}</lastmod>`)
+    expect(xml).toContain(`<loc>https://x.test/blog/</loc><lastmod>${changed(published)}</lastmod>`)
+    const useCase = published.filter((article) => article.solution === 'scorch-alternative')
+    expect(xml).toContain(`<loc>https://x.test/scorch-alternative/</loc><lastmod>${changed(useCase)}</lastmod>`)
+    expect(xml).toContain('<loc>https://x.test/walkthrough/</loc></url>')
+  })
+
+  it('dates the remaining pages by their own source files, in both languages', () => {
+    const xml = sitemap('https://x.test', pages, (sources) => (sources === pageSources.experience ? '2026-10-20' : '2026-09-30'))
+    expect(xml).toContain('<loc>https://x.test/walkthrough/</loc><lastmod>2026-10-20</lastmod>')
+    expect(xml).toContain('<loc>https://x.test/en/walkthrough/</loc><lastmod>2026-10-20</lastmod>')
+    expect(xml).toContain('<loc>https://x.test/tutorials/</loc><lastmod>2026-09-30</lastmod>')
+    expect(xml).toContain('<loc>https://x.test/impressum/</loc><lastmod>2026-09-30</lastmod>')
+  })
+
+  it('leaves the product page undated: its markup is shared with every other page', () => {
+    expect(pageSources.product).toBeUndefined()
+    const xml = sitemap('https://x.test', pages, () => '2026-09-30')
+    expect(xml).toContain('<loc>https://x.test/product/</loc></url>')
+    expect(xml).toContain('<loc>https://x.test/en/product/</loc></url>')
   })
 
   it('points robots.txt at both sitemaps of the same origin', () => {

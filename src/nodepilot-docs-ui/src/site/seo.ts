@@ -138,11 +138,12 @@ export function renderSiteContent(doc: Document, route: SiteRoute, lang: Lang, b
       SOLUTION_SLUGS.filter(slug => slug !== entry?.solution && (route.page !== 'solution' || slug !== route.slug)).map(slug => `<li><a data-site-path="${slug}">${solutions[lang][slug].title}</a></li>`).join('') + '</ul>'
   }
   // Pages without a topic of their own (the home page) link the newest articles, so new posts are reachable from there.
+  // A use case page lists every article of its topic: it is the only page that links the older ones.
   const newestFirst = [...available].sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))
   for (const holder of doc.querySelectorAll('[data-related-articles]')) {
-    const related = (entry ? available.filter(article => entry.related.includes(article.slug))
+    const related = entry ? available.filter(article => entry.related.includes(article.slug)).slice(0, 3)
       : route.page === 'solution' ? available.filter(article => article.solution === route.slug)
-      : newestFirst).slice(0, 3)
+      : newestFirst.slice(0, 3)
     const docs = entry?.docs ?? 'getting-started/quickstart'
     holder.setAttribute('aria-labelledby', 'related-articles-heading')
     holder.innerHTML = `<h2 id="related-articles-heading">${lang === 'de' ? 'Passende Beiträge und nächste Schritte' : 'Related articles and next steps'}</h2><ul>` +

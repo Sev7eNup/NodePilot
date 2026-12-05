@@ -17,9 +17,13 @@ is written for the Windows-service install and its steps do not apply here.
 
 Two notes that cost people time:
 
-- **`C:\ProgramData\NodePilot` is readable by administrators only.** Opening it from Explorer as a
-  standard user gives "access denied" — that is the intended ACL, not damage. Use an elevated
-  terminal.
+- **The files in `C:\ProgramData\NodePilot` are readable by administrators only.** Local users may
+  list the folder itself, so Explorer opens it without a prompt; opening `logs\` or a file gives
+  "access denied" — that is the intended ACL, not damage. Use an elevated terminal. If Explorer
+  offers **Continue** on a subfolder, confirming it gives your account permanent full control
+  there. Never grant yourself write access on `C:\ProgramData\NodePilot` itself: the backend then
+  refuses to read its JWT key at the next start. Remove only the account the error names with
+  `icacls C:\ProgramData\NodePilot /remove:g "<account>"`, and leave `BUILTIN\Users` in place.
 - **`%TEMP%` is the temp folder of whoever the installer ran as.** If you elevated with a different
   administrator account, the log is in *that* account's temp directory, not yours.
 

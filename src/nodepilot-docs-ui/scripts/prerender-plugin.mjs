@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseHTML } from 'linkedom'
-import { keepPage, llmsTxt, originPrefix, rewriteRelativeUrls, robots, routePages, setBaseMeta, sitemap } from '../src/site/prerender.ts'
+import { keepPage, llmsTxt, originPrefix, pageSources, rewriteRelativeUrls, robots, routePages, setBaseMeta, sitemap } from '../src/site/prerender.ts'
+import { newestOf, sourceDates } from './source-dates.mjs'
 import { renderSiteContent, renderSiteHead, sectionHeadings } from '../src/site/seo.ts'
 import { resolveRoute } from '../src/site/router.ts'
 import { experienceMarkup } from '../src/site/experience/markup.ts'
@@ -57,7 +58,8 @@ export function prerenderSite(outDir, origin, preview = process.env.NP_BLOG_PREV
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, document.toString())
   }
-  writeFileSync(join(root, 'sitemap.xml'), sitemap(origin, pages))
+  const dates = sourceDates(resolve(fileURLToPath(new URL('..', import.meta.url))), [...new Set(Object.values(pageSources).flat())])
+  writeFileSync(join(root, 'sitemap.xml'), sitemap(origin, pages, (sources) => newestOf(dates, sources)))
   writeFileSync(join(root, 'robots.txt'), robots(origin))
   writeFileSync(join(root, 'llms.txt'), llmsTxt(origin, pages))
   return pages.length
