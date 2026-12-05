@@ -487,11 +487,14 @@ function LlmCard() {
           ProfileId: selected?.id ?? null,
           Settings: {
             BaseUrl: selected?.baseUrl ?? '',
+            Model: selected?.model ?? '',
             ApiKey: selected ? serializeSecretField(secretOf(selected.id).mode, secretOf(selected.id).value) : null,
             TimeoutSeconds: selected?.timeoutSeconds ?? 90,
           },
         })}
-      />
+      >
+        <p className="text-sm text-on-surface-variant">{t('adminSettings:llmProbeHint')}</p>
+      </TestProbeModal>
     </>
   );
 }

@@ -58,7 +58,7 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
                 : throw new InvalidOperationException("Unknown blob.");
     }
 
-    private (AdminSettingsController controller, RuntimeOverridesWriter writer, CapturingAuditWriter audit, IConfigurationRoot cfg) NewController(SmtpOptions? initialSmtp = null, LlmOptions? initialLlm = null, RetentionOptions? initialRetention = null, LdapOptions? initialLdap = null, WindowsAuthOptions? initialWindows = null, NodePilotTelemetryOptions? initialTelemetry = null, Action<IConfigurationBuilder>? configure = null)
+    private (AdminSettingsController controller, RuntimeOverridesWriter writer, CapturingAuditWriter audit, IConfigurationRoot cfg) NewController(SmtpOptions? initialSmtp = null, LlmOptions? initialLlm = null, RetentionOptions? initialRetention = null, LdapOptions? initialLdap = null, WindowsAuthOptions? initialWindows = null, NodePilotTelemetryOptions? initialTelemetry = null, Action<IConfigurationBuilder>? configure = null, ILlmClientFactory? llmFactory = null)
     {
         var overridesPath = Path.Combine(_tempDir, "appsettings.runtime.json");
         var writer = new RuntimeOverridesWriter(overridesPath, NullLogger<RuntimeOverridesWriter>.Instance);
@@ -83,7 +83,7 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
         configure?.Invoke(configBuilder);
         var cfg = configBuilder.Build();
         var audit = new CapturingAuditWriter();
-        var probe = new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new StubHttpClientFactory());
+        var probe = new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, llmFactory ?? new FakeLlmClientFactory());
 
         var controller = new AdminSettingsController(
             writer,
@@ -101,6 +101,35 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
             new NoopClusterState());
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
         return (controller, writer, audit, cfg);
+    }
+
+    [Theory]
+    [InlineData("__unchanged__")]
+    [InlineData("********")]
+    public async Task TestLlm_StoredKey_PreservesTheUnsavedModelAndEndpoint(string marker)
+    {
+        var factory = new FakeLlmClientFactory(new FakeLlmClient().EnqueueContent("OK"));
+        var options = LlmTestOptions.WithProfile(id: "stored");
+        options.Profiles["stored"].ApiKey = "stored-key";
+        var (controller, _, audit, _) = NewController(initialLlm: options, llmFactory: factory);
+
+        var result = await controller.TestLlm(new LlmTestProbeRequest("stored", new LlmProfileProbeDto
+        {
+            BaseUrl = "http://localhost:1234/v1/responses",
+            ApiKey = marker,
+            Model = "unsaved-model",
+            TimeoutSeconds = 17,
+        }), TestContext.Current.CancellationToken);
+
+        result.Result.Should().BeOfType<OkObjectResult>().Which.Value.Should().BeOfType<SettingsTestProbeResult>()
+            .Which.Ok.Should().BeTrue();
+        var profile = factory.Profiles.Should().ContainSingle().Subject;
+        profile.Model.Should().Be("unsaved-model");
+        profile.BaseUrl.Should().Be("http://localhost:1234/v1/responses");
+        profile.ApiKey.Should().Be("stored-key");
+        profile.TimeoutSeconds.Should().Be(17);
+        profile.MaxTokens.Should().Be(16);
+        audit.Calls.Should().ContainSingle().Which.Details.Should().NotContain("stored-key");
     }
 
     private static JsonElement OpenTelemetryPayload(string headers, string serviceName = "np-test")
@@ -174,7 +203,8 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
 
         var result = await controller.PutSection("Security", JsonSerializer.SerializeToElement(new SecuritySettingsDto
         {
-            StrictAllowedHosts = true, AllowedHosts = "*",
+            StrictAllowedHosts = true,
+            AllowedHosts = "*",
         }), TestContext.Current.CancellationToken);
 
         result.Should().BeOfType<BadRequestObjectResult>();
@@ -1166,7 +1196,7 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
         try
         {
             // Rebuild the controller against a config root that observes the env-var.
-            var probe = new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new StubHttpClientFactory());
+            var probe = new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new FakeLlmClientFactory());
             var envCfg = new ConfigurationBuilder()
                 .AddInMemoryCollection(cfg.AsEnumerable())
                 .AddEnvironmentVariables(envPrefix)
@@ -1226,7 +1256,7 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
                 .AddInMemoryCollection(cfg.AsEnumerable())
                 .AddEnvironmentVariables(envPrefix)
                 .Build();
-            var probe = new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new StubHttpClientFactory());
+            var probe = new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new FakeLlmClientFactory());
             var controller = new AdminSettingsController(
                 writer, envCfg, new PassthroughProtector(),
                 NoopAuditWriter.Instance, probe,
@@ -1521,7 +1551,8 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
         // at boot. Merely finding the string somewhere in the JSON does not prove it applies.
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
-            ContentRootPath = _tempDir, EnvironmentName = "Testing"
+            ContentRootPath = _tempDir,
+            EnvironmentName = "Testing",
         });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?> { ["AllowedHosts"] = "*" });
         builder.Configuration.AddJsonFile(writer.OverridesPath);

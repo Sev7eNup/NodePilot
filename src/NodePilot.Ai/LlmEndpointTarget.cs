@@ -23,8 +23,7 @@ public enum LlmApiFlavor
 /// </summary>
 /// <param name="PostUrl">The exact URL completions are POSTed to.</param>
 /// <param name="ApiRoot">
-/// The endpoint root, that is <see cref="PostUrl"/> minus its dialect suffix. Sibling paths hang
-/// off this; currently only the settings test-probe's <c>/models</c>.
+/// The endpoint root, that is <see cref="PostUrl"/> minus its dialect suffix, for sibling API paths.
 /// </param>
 /// <param name="Flavor">The wire dialect the endpoint speaks.</param>
 public sealed record LlmEndpointTarget(string PostUrl, string ApiRoot, LlmApiFlavor Flavor);

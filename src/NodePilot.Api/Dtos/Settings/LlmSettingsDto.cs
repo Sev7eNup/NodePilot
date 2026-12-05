@@ -109,6 +109,10 @@ public sealed class LlmProfileProbeDto
     /// stored one.</summary>
     public string? ApiKey { get; set; }
 
+    [Required(AllowEmptyStrings = false)]
+    [StringLength(255)]
+    public string Model { get; set; } = "";
+
     [Range(5, 3600)]
     public int TimeoutSeconds { get; set; } = 90;
 }

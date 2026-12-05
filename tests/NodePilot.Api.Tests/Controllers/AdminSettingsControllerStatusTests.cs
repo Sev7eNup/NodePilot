@@ -57,7 +57,7 @@ public sealed class AdminSettingsControllerStatusTests : IDisposable
             cfg,
             new NullProtector(),
             NoopAuditWriter.Instance,
-            new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new StubHttpClientFactory()),
+            new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new FakeLlmClientFactory()),
             new StaticOptionsMonitor<SmtpOptions>(new SmtpOptions()),
             new StaticOptionsMonitor<LlmOptions>(new LlmOptions()),
             new StaticOptionsMonitor<RetentionOptions>(new RetentionOptions()),

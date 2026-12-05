@@ -62,7 +62,7 @@ public sealed class AdminSettingsControllerRestartTests : IDisposable
             new ConfigurationBuilder().Build(),
             new NullProtector(),
             audit,
-            new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new StubHttpClientFactory()),
+            new SettingsTestProbe(NullLogger<SettingsTestProbe>.Instance, new FakeLlmClientFactory()),
             new StaticOptionsMonitor<SmtpOptions>(new SmtpOptions()),
             new StaticOptionsMonitor<LlmOptions>(new LlmOptions()),
             new StaticOptionsMonitor<RetentionOptions>(new RetentionOptions()),

@@ -264,10 +264,11 @@ internal sealed class LlmHttpTransport
         try
         {
             using var sr = new StreamReader(stream);
-            var raw = await sr.ReadToEndAsync(ct);
-            return raw.Length > BodyExcerptMaxChars
-                ? raw[..BodyExcerptMaxChars] + "…"
-                : raw;
+            // Diagnostics need a prefix, not EOF from an unbounded error stream.
+            var prefix = new char[BodyExcerptMaxChars + 1];
+            var length = await sr.ReadBlockAsync(prefix.AsMemory(), ct);
+            return new string(prefix, 0, Math.Min(length, BodyExcerptMaxChars))
+                + (length > BodyExcerptMaxChars ? "…" : "");
         }
         catch
         {
