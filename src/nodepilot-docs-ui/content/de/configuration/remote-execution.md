@@ -13,6 +13,8 @@ Remote-Activities werden ohne zusätzlichen Agent über WinRM ausgeführt; auf d
 
 Ohne gesetzte Maschine (bzw. `targetMachineId: "localhost"` ohne Credential) läuft `runScript` engine-local auf dem API-Host statt über eine managed WinRM-Session — standardmäßig als eigener Windows-PowerShell-5.1-Prozess (`engine: auto`), nur mit `engine: runspace` im API-Prozess. **Produkt-Feature, kein Guard einziehen.** Ideal für Demos — und der Escape-Hatch für den SCOrch-Stil: das Script kann die Remote-Verbindung **selbst** aufbauen (`Invoke-Command -ComputerName SRV01 -Credential $c { … }` / `New-PSSession`), z. B. für dynamische Ziellisten oder Fan-out auf N Maschinen in einem Node.
 
+Ein als Variable (`{{...}}`) angegebenes Ziel, das sich zu einem leeren Wert auflöst, gilt nicht als „keine Maschine gesetzt“: Der Schritt scheitert mit einem Zielauflösungsfehler, statt auf den API-Host auszuweichen.
+
 Trade-offs beim Self-Managen: läuft auf dem **API-Host** (der braucht Netz-/WinRM-Zugriff selbst); der DPAPI-Credential-Store ist **nicht** verdrahtet (`PSCredential` im Script bauen, Secret via `{{globals.NAME}}`); kein Machine-Targeting/-Test/-Audit; und Hardening wie `Remote:RequireWinRmSsl` + der Session-Pool **greifen nicht** — die hängen am managed WinRM-Pfad.
 
 ## Identität & Rechte auf dem Zielsystem
