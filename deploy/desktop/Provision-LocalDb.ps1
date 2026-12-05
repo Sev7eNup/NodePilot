@@ -620,11 +620,10 @@ foreach ($protectedDir in @($KeyRingDir, $LogsDir, $ArchiveDir)) {
 # --- 9. start services + health poll ---------------------------------------------------------
 Write-Step 'Starting services'
 & sc.exe start $DbServiceName | Out-Null
-# Windows ends a service that has not connected to the service manager within 30 seconds, and the
-# API connects only after it has loaded its binaries, waited for the database and migrated it.
-# Reading the binaries once here moves the cold file cache and the antivirus scan of a fresh
-# install out of that window; starting only once PostgreSQL accepts connections does the same for
-# the database wait.
+# Windows ends a service that has not connected to the service manager within 30 seconds. The API
+# connects at the start of its entry point, but the runtime has to load first. Reading the
+# binaries once here moves the cold file cache and the antivirus scan of a fresh install out of
+# that window.
 Write-Step 'Warming up the application files'
 foreach ($binary in @(Get-ChildItem -LiteralPath $AppPath -Recurse -File -Include '*.dll', '*.exe')) {
     [void][System.IO.File]::ReadAllBytes($binary.FullName)
@@ -645,20 +644,13 @@ $origin = "https://localhost:$HttpsPort"
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 [System.Net.ServicePointManager]::ServerCertificateValidationCallback = { param($s,$certArg,$chain,$errs) $certArg.Thumbprint -eq $certThumbprint }
 $curlExe = Join-Path $env:SystemRoot 'System32\curl.exe'
-# The first start after an install can still miss the 30-second window on a slow machine: every
-# binary is cold and scanned by antivirus, and the empty database gets its whole schema. A second
-# start finds the binaries cached and the migrations already committed.
-$apiStartAttempts = 0
-for ($i = 0; $i -lt 90; $i++) {
-    $apiState = (Get-CimInstance -ClassName Win32_Service -Filter "Name='$ApiServiceName'").State
-    if ($apiState -eq 'Stopped') {
-        if ($apiStartAttempts -ge 5) { break }
-        if ($apiStartAttempts -gt 0) {
-            Write-Warning "The '$ApiServiceName' service stopped while starting. Starting it again."
-        }
-        $apiStartAttempts++
-        & sc.exe start $ApiServiceName | Out-Null
-    }
+# One time budget instead of counted start attempts: on a slow machine the first start after an
+# install takes minutes, because every binary is cold and scanned by antivirus. A service that
+# has finally failed to start ends the wait early.
+& sc.exe start $ApiServiceName | Out-Null
+$apiWatch = @{ Restarts = 0; ExitCodeIsCurrent = ($LASTEXITCODE -eq 0) }
+$readyDeadline = (Get-Date).AddMinutes(15)
+while ((Get-Date) -lt $readyDeadline) {
     try {
         $resp = Invoke-WebRequest -Uri "$origin/healthz/ready" -UseBasicParsing -TimeoutSec 3
         if ($resp.StatusCode -eq 200) { $ready = $true; break }
@@ -667,6 +659,7 @@ for ($i = 0; $i -lt 90; $i++) {
         $code = (& $curlExe -sk --http1.1 -o NUL -w '%{http_code}' "$origin/healthz/ready" 2>$null)
         if ("$code".Trim() -eq '200') { $ready = $true; break }
     }
+    if (Test-DesktopServiceGaveUp -Name $ApiServiceName -Watch $apiWatch) { break }
     Start-Sleep -Seconds 2
 }
 [System.Net.ServicePointManager]::ServerCertificateValidationCallback = $null

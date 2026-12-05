@@ -87,6 +87,48 @@ function Wait-NodePilotProcessesUnderPath {
     return @($blocking)
 }
 
+function Test-NodePilotServiceGaveUp {
+    <#
+    .SYNOPSIS
+        Tells a readiness wait whether the service has finally failed to start. Never throws.
+    .DESCRIPTION
+        A stopped service is not final while it can still come up, so it is started again here,
+        at most three times. It is final when the service reported a startup error, which a
+        restart cannot fix, or when it is found stopped after the third restart.
+    .PARAMETER Watch
+        State the caller keeps across calls. Start with @{ Restarts = 0; ExitCodeIsCurrent = <bool> }.
+        ExitCodeIsCurrent says whether the last start was accepted: only then does the exit code
+        belong to this run and not to an earlier one.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ServiceName,
+        [Parameter(Mandatory)][hashtable]$Watch
+    )
+
+    $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
+    if (-not $service) { return $false }
+
+    if ($service.State -ne 'Stopped') {
+        $Watch.ExitCodeIsCurrent = $true
+        return $false
+    }
+
+    # 1064 is EarlyWindowsService.BootFailureExitCode: startup failed before the host ran.
+    if ($Watch.ExitCodeIsCurrent -and $service.ExitCode -eq 1064) {
+        Write-Warn "  The '$ServiceName' service stopped with a startup error."
+        return $true
+    }
+    if ($Watch.Restarts -ge 3) {
+        Write-Warn "  The '$ServiceName' service is stopped again after $($Watch.Restarts) restarts."
+        return $true
+    }
+    Write-Warn "  The '$ServiceName' service is stopped. Starting it again."
+    $Watch.Restarts++
+    & sc.exe start $ServiceName | Out-Null
+    $Watch.ExitCodeIsCurrent = ($LASTEXITCODE -eq 0)
+    return $false
+}
+
 function Show-NodePilotServiceStartDiagnostics {
     <#
     .SYNOPSIS

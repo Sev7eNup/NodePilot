@@ -34,6 +34,41 @@ function Test-DesktopServiceExists {
     return $LASTEXITCODE -ne 1060
 }
 
+function Test-DesktopServiceGaveUp {
+    # Tells a readiness wait whether the service has finally failed to start. A stopped service
+    # is started again, at most three times; it is final when it reported a startup error, which
+    # a restart cannot fix, or when it is found stopped after the third restart. $Watch is state
+    # the caller keeps across calls and starts as @{ Restarts = 0; ExitCodeIsCurrent = <bool> }.
+    # ExitCodeIsCurrent says whether the last start was accepted: only then does the exit code
+    # belong to this run and not to an earlier one.
+    param(
+        [Parameter(Mandatory)] [string] $Name,
+        [Parameter(Mandatory)] [hashtable] $Watch
+    )
+    $service = Get-CimInstance -ClassName Win32_Service -Filter "Name='$Name'" -ErrorAction SilentlyContinue
+    if (-not $service) { return $false }
+
+    if ($service.State -ne 'Stopped') {
+        $Watch.ExitCodeIsCurrent = $true
+        return $false
+    }
+
+    # 1064 is EarlyWindowsService.BootFailureExitCode: startup failed before the host ran.
+    if ($Watch.ExitCodeIsCurrent -and $service.ExitCode -eq 1064) {
+        Write-Warning "The '$Name' service stopped with a startup error."
+        return $true
+    }
+    if ($Watch.Restarts -ge 3) {
+        Write-Warning "The '$Name' service is stopped again after $($Watch.Restarts) restarts."
+        return $true
+    }
+    Write-Warning "The '$Name' service stopped while starting. Starting it again."
+    $Watch.Restarts++
+    & sc.exe start $Name | Out-Null
+    $Watch.ExitCodeIsCurrent = ($LASTEXITCODE -eq 0)
+    return $false
+}
+
 function Wait-DesktopProcessExit {
     param([Parameter(Mandatory)] [int[]] $ProcessId, [int] $TimeoutSeconds = 30)
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)

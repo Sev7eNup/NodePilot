@@ -3276,12 +3276,14 @@ foreach ($serviceConsumer in @(
 Assert-TextMatches -Name 'desktop service removal waits until the service is gone' `
     -Text $desktopRuntime -Pattern '(?s)function Remove-DesktopService.*?sc\.exe delete.*?while \(Test-DesktopServiceExists'
 
-# The API connects to the service manager only after it has waited for and migrated the database,
-# and Windows ends a service that has not connected within 30 seconds.
+# A cold first start takes minutes on a slow machine, and Windows ends a service that has not
+# connected to the service manager within 30 seconds.
 Assert-TextMatches -Name 'the desktop provisioner waits for PostgreSQL before starting the API' `
     -Text $desktopProvision -Pattern '(?s)pg_isready\.exe.*?Waiting for readiness'
 Assert-TextMatches -Name 'the desktop provisioner starts the API again after a failed start' `
-    -Text $desktopProvision -Pattern '(?s)\$apiState -eq ''Stopped''.*?sc\.exe start \$ApiServiceName'
+    -Text $desktopRuntime -Pattern '(?s)function Test-DesktopServiceGaveUp.*?-ne ''Stopped''.*?sc\.exe start \$Name'
+Assert-TextMatches -Name 'the desktop provisioner waits by time and asks whether the API gave up' `
+    -Text $desktopProvision -Pattern '(?s)\$readyDeadline = \(Get-Date\)\.AddMinutes\(15\).*?Test-DesktopServiceGaveUp -Name \$ApiServiceName'
 
 # The data question never reached the script: Inno freezes [UninstallRun] parameters at install time.
 Assert-TextDoesNotMatch -Name 'the desktop uninstall does not run from [UninstallRun]' `

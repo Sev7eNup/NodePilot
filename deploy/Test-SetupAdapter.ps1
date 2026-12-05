@@ -1644,6 +1644,55 @@ try {
         Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue
     }
 
+    # The readiness wait asks this on every poll. The service state and sc.exe are replaced, so
+    # the decision is tested without a registered service.
+    & {
+        $script:fakeService = $null
+        $script:startCalls = 0
+        $script:startExit = 0
+        function Get-CimInstance { param($ClassName, $Filter, $ErrorAction) return $script:fakeService }
+        function sc.exe { $script:startCalls++; $global:LASTEXITCODE = $script:startExit }
+
+        $watch = @{ Restarts = 0; ExitCodeIsCurrent = $true }
+        Assert-True -Name 'an unknown service does not end the wait' `
+            -Condition (-not (Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch))
+
+        $script:fakeService = [pscustomobject]@{ State = 'Running'; ExitCode = 0 }
+        Assert-True -Name 'a running service does not end the wait' `
+            -Condition (-not (Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch) -and
+                        $script:startCalls -eq 0)
+
+        $script:fakeService = [pscustomobject]@{ State = 'Stopped'; ExitCode = 1064 }
+        Assert-True -Name 'a reported startup error ends the wait without another start' `
+            -Condition ((Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch) -and
+                        $script:startCalls -eq 0)
+
+        # The service dies between two polls every time, so it is never seen running. The limit
+        # must hold on the restarts issued here, not on what a poll happens to observe.
+        $watch = @{ Restarts = 0; ExitCodeIsCurrent = $true }
+        $script:fakeService = [pscustomobject]@{ State = 'Stopped'; ExitCode = 1067 }
+        $gaveUpAt = 0
+        for ($poll = 1; $poll -le 10 -and $gaveUpAt -eq 0; $poll++) {
+            if (Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch) { $gaveUpAt = $poll }
+        }
+        Assert-True -Name 'a service that is only ever seen stopped is restarted three times, then given up' `
+            -Condition ($gaveUpAt -eq 4 -and $script:startCalls -eq 3)
+
+        # After a start Windows did not accept, the exit code is left over from an earlier run.
+        $script:startCalls = 0
+        $script:startExit = 1053
+        $watch = @{ Restarts = 0; ExitCodeIsCurrent = $false }
+        $script:fakeService = [pscustomobject]@{ State = 'Stopped'; ExitCode = 1064 }
+        Assert-True -Name 'a stale startup error does not end the wait before a start was accepted' `
+            -Condition (-not (Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch) -and
+                        $script:startCalls -eq 1 -and -not $watch.ExitCodeIsCurrent)
+        $script:startExit = 0
+        [void](Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch)
+        Assert-True -Name 'a startup error after an accepted start ends the wait' `
+            -Condition ($watch.ExitCodeIsCurrent -and
+                        (Test-NodePilotServiceGaveUp -ServiceName 'NodePilot' -Watch $watch))
+    }
+
     # A path that never existed must be an empty answer, not an exception: callers use it to
     # decide whether to proceed, and a throw there would abort an otherwise fine installation.
     Assert-True -Name 'a non-existent path reports no processes' `
