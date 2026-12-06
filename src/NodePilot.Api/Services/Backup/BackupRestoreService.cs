@@ -43,17 +43,21 @@ public sealed class BackupRestoreService(
         var reader = BackupFileReader.Parse(content);
         if (string.IsNullOrEmpty(passphrase))
             throw new BackupRestoreException("A passphrase is required to preview this fully encrypted backup.");
-        _ = reader.TryUnlock(passphrase)
+        var protector = reader.TryUnlock(passphrase)
             ?? throw new BackupRestoreException("Passphrase is incorrect.");
 
         var sections = new List<BackupPreviewSection>();
-        foreach (var key in RestoreOrder.Concat([BackupSections.Settings]))
+        foreach (var key in RestoreOrder)
         {
             if (reader.Sections[key] is null) continue;
             sections.Add(await PreviewSectionAsync(key, reader, ct));
         }
 
-        return new BackupPreviewResult(true, reader.AppVersion, sections, []);
+        BackupSettingsChanges? settingsChanges = null;
+        if (reader.Sections[BackupSections.Settings] is not null)
+            sections.Add(PreviewSettings(reader, protector, out settingsChanges));
+
+        return new BackupPreviewResult(true, reader.AppVersion, sections, [], settingsChanges);
     }
 
     private async Task<BackupPreviewSection> PreviewSectionAsync(string key, BackupFileReader reader, CancellationToken ct)
@@ -105,14 +109,85 @@ public sealed class BackupRestoreService(
                 var names = await db.NotificationRules.Select(r => r.Name).ToListAsync(ct);
                 return DiffByName(key, Items(reader, key), "name", names);
             }
-            case BackupSections.Settings:
-            {
-                var obj = (reader.Sections[key] as JsonObject)?["runtimeJson"] as JsonObject;
-                var count = obj?.Count ?? 0;
-                return new BackupPreviewSection(key, count, count, 0);
-            }
             default:
                 throw new InvalidOperationException($"No restore preview for backup section '{key}'.");
+        }
+    }
+
+    /// <summary>Version of the runtime settings file, as a restore that overwrites it must present.</summary>
+    public string CurrentSettingsEtag() => RuntimeOverridesWriter.ComputeEtag(overrides.ReadOrEmpty());
+
+    /// <summary>
+    /// Compares the backup's runtime settings with the current file, by configuration key. A
+    /// replacement removes every key the backup does not carry, so those count as conflicts too.
+    /// </summary>
+    private BackupPreviewSection PreviewSettings(
+        BackupFileReader reader, PassphraseSecretProtector protector, out BackupSettingsChanges changes)
+    {
+        var backup = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if ((reader.Sections[BackupSections.Settings] as JsonObject)?["runtimeJson"] is JsonObject runtimeJson)
+            FlattenSettings(runtimeJson, "", protector, backup);
+        var currentFile = overrides.ReadOrEmpty();
+        FlattenSettings(currentFile, "", protector, current);
+
+        var changed = backup.Where(kv => current.TryGetValue(kv.Key, out var value) && value != kv.Value)
+            .Select(kv => kv.Key).OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+        var removed = current.Keys.Where(k => !backup.ContainsKey(k))
+            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+        changes = new BackupSettingsChanges(changed, removed, RuntimeOverridesWriter.ComputeEtag(currentFile));
+        return new BackupPreviewSection(
+            BackupSections.Settings,
+            backup.Count,
+            backup.Keys.Count(k => !current.ContainsKey(k)),
+            changed.Count + removed.Count);
+    }
+
+    // Leaf values by configuration key. Secrets are decrypted so equal secrets compare equal; the
+    // values only serve the comparison and are never returned.
+    private void FlattenSettings(
+        JsonObject node, string prefix, PassphraseSecretProtector protector, Dictionary<string, string> into)
+    {
+        foreach (var (key, value) in node)
+        {
+            if (prefix.Length == 0 && key == RuntimeOverridesWriter.MetaSectionKey) continue;
+            FlattenSettingsValue(value, prefix.Length == 0 ? key : $"{prefix}:{key}", protector, into);
+        }
+    }
+
+    private void FlattenSettingsValue(
+        JsonNode? value, string path, PassphraseSecretProtector protector, Dictionary<string, string> into)
+    {
+        switch (value)
+        {
+            case JsonObject enc when enc.Count == 1
+                && enc.TryGetPropertyValue(WorkflowDefinitionSecretRewriter.EncKey, out var b64)
+                && b64 is JsonValue bv && bv.TryGetValue(out string? sealedValue) && sealedValue is not null:
+                into[path] = JsonValue.Create(protector.Unprotect(Convert.FromBase64String(sealedValue))).ToJsonString();
+                break;
+            case JsonObject obj when obj.Count > 0:
+                FlattenSettings(obj, path, protector, into);
+                break;
+            case JsonArray arr when arr.Count > 0:
+                for (var i = 0; i < arr.Count; i++)
+                    FlattenSettingsValue(arr[i], $"{path}:{i}", protector, into);
+                break;
+            case JsonValue text when text.TryGetValue(out string? s) && s is not null
+                && EncryptingJsonConfigurationProvider.LooksEncrypted(s):
+                try
+                {
+                    var blob = Convert.FromBase64String(s[EncryptingJsonConfigurationProvider.EncryptedValuePrefix.Length..]);
+                    into[path] = JsonValue.Create(atRest.Unprotect(blob)).ToJsonString();
+                }
+                catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException)
+                {
+                    // Undecryptable on this host: compared as ciphertext, which reads as changed.
+                    into[path] = text.ToJsonString();
+                }
+                break;
+            default:
+                into[path] = value?.ToJsonString() ?? "null";
+                break;
         }
     }
 
@@ -188,7 +263,7 @@ public sealed class BackupRestoreService(
     /// </param>
     public async Task<BackupRestoreResult> RestoreAsync(
         byte[] content, string passphrase, IReadOnlyDictionary<string, RestoreConflictPolicy> policies,
-        Guid? restoredByUserId, CancellationToken ct)
+        Guid? restoredByUserId, string? settingsEtag, CancellationToken ct)
     {
         var reader = BackupFileReader.Parse(content);
         var protector = reader.TryUnlock(passphrase)
@@ -228,8 +303,23 @@ public sealed class BackupRestoreService(
         // a retry starts clean. SQLite (tests) returns a non-retrying strategy -> runs once.
         var results = new List<SectionRestoreResult>();
         var warnings = new List<string>();
-        var restoresSettings = reader.Sections[BackupSections.Settings] is not null;
+        // Settings are replaced as a whole or not at all, so only Overwrite applies them.
+        var backupHasSettings = reader.Sections[BackupSections.Settings] is not null;
+        var restoresSettings = backupHasSettings
+            && policies.TryGetValue(BackupSections.Settings, out var settingsPolicy)
+            && settingsPolicy == RestoreConflictPolicy.Overwrite;
         var originalSettings = restoresSettings ? overrides.ReadOrEmpty() : null;
+        // An overwrite applies what the preview showed. A file that changed since then would lose
+        // settings the caller never saw, so it needs a new preview.
+        if (originalSettings is not null)
+        {
+            if (string.IsNullOrEmpty(settingsEtag))
+                throw new BackupRestoreException(
+                    "Overwriting the runtime settings requires the settings ETag from the restore preview.");
+            if (!string.Equals(RuntimeOverridesWriter.ComputeEtag(originalSettings), settingsEtag, StringComparison.Ordinal))
+                throw new BackupRestoreException(
+                    "Runtime settings changed since the preview. Run the preview again and confirm the changes it shows.");
+        }
         var restoredSettings = restoresSettings ? BuildRestoredSettings(reader, protector) : null;
         var commitMarkerId = Guid.NewGuid();
         var strategy = db.Database.CreateExecutionStrategy();
@@ -381,7 +471,11 @@ public sealed class BackupRestoreService(
             ? new SettingsRestoreResult(
                 true,
                 "Runtime settings replaced atomically with the database restore. A service restart may be required.")
-            : null;
+            : backupHasSettings
+                ? new SettingsRestoreResult(
+                    false,
+                    "Runtime settings were kept. Choose Overwrite for the settings section to replace them with the backup.")
+                : null;
 
         return new BackupRestoreResult(results, settings, warnings);
     }

@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Field, Hint, VariableInsertField, type ConfigProps } from '../shared';
 import { FieldGrid } from '../panelChrome';
 
+// The mask an export leaves in place of a secret. The server never accepts it as a key.
+const REDACTED_SECRET = '***';
+
 interface FieldMapping {
   name?: string;
   path?: string;
@@ -60,6 +63,9 @@ export function WebhookTriggerConfig({ config, onUpdate, upstreamVars = [] }: Re
           placeholder={t('webhookTrigger.secretPlaceholder')}
           autoComplete="off"
         />
+        {config.secret === REDACTED_SECRET && (
+          <p className="text-xs text-error" role="alert">{t('webhookTrigger.secretRedactedHint')}</p>
+        )}
       </Field>
       <Field label={t('webhookTrigger.signatureMode')}>
         <select

@@ -345,6 +345,33 @@ public class WorkflowImportExportControllerTests
     }
 
     [Fact]
+    public async Task Import_HeaderWebhookWithRedactedSecret_ReportsThatTheSecretMustBeReplaced()
+    {
+        var db = CreateContext();
+        const string redactedDefinition = """
+        {
+          "nodes": [
+            { "id": "hook", "type": "activity", "data": { "activityType": "webhookTrigger", "config": {
+              "path": "hook", "method": "POST", "secret": "***"
+            } } }
+          ],
+          "edges": []
+        }
+        """;
+
+        var result = await NewController(db).ImportExport.Import(
+            EnvelopeWithSingle("Exported", redactedDefinition, enabled: true),
+            null, CancellationToken.None);
+
+        var response = (result.Result.Should().BeOfType<OkObjectResult>().Subject.Value
+                        as ImportWorkflowsResponse)!;
+        response.Created.Should().Be(1);
+        response.Errors.Should().ContainSingle().Which.Should()
+            .Contain("redacted export").And.Contain("imported as DISABLED until the secret is replaced");
+        (await db.Workflows.SingleAsync()).IsEnabled.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Import_NameCollision_AppendsSuffixAndReportsRename()
     {
         var db = CreateContext();

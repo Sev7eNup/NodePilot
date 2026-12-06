@@ -257,7 +257,7 @@ Operational checks:
 
 - `GET /healthz/live` verifies process liveness.
 - `GET /healthz/ready` checks database readiness only, preserving the local break-glass path during a DC outage.
-- `GET /healthz/directory` separately checks LDAPS, service bind and directory readability across every configured DC; loss of only a secondary reports `Degraded` and lists healthy/failed endpoints.
+- `GET /healthz/directory` separately checks LDAPS, service bind and directory readability across every configured DC; reports `Degraded` when some but not all configured endpoints fail; the response body carries only the status, not the per-endpoint lists.
 - `GET /healthz/leader` is the HAProxy active-node probe.
 - Admin settings exposes an authentication connection test for current LDAPS endpoints.
 - Authentication configuration validation fails startup/saves for plaintext or malformed LDAP endpoints, missing allowlists/service bind, excessive sync/staleness intervals, auto-link, NTLM fallback, mismatched OIDC/SCIM authorities, incomplete OIDC or weak SCIM tokens.

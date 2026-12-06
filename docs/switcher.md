@@ -153,9 +153,9 @@ UNC share (`\\server\share\...`). Relative allowlist paths are rejected. The acc
 elevated switcher must have read access to the files or shares.
 
 JSON escapes every backslash, so the doubled form below is the correct one and stays recommended.
-Because the file is edited by hand on the machine, `workflowAllowListPath`, `runbookAllowListPath`
-and `cliPath` also accept paths written with single backslashes — `"D:\Scripts\runbooks.txt"` and
-`"\\fileserver\automation\runbooks.txt"` load as written. The tolerance is limited to those three
+Because the file is edited by hand on the machine, `workflowAllowListPath`, `runbookAllowListPath`,
+`cliPath` and `switcherKeyPath` also accept paths written with single backslashes — `"D:\Scripts\runbooks.txt"` and
+`"\\fileserver\automation\runbooks.txt"` load as written. The tolerance is limited to those four
 properties; a stray backslash anywhere else, for instance in `profile`, remains a load error.
 
 The configuration is loaded at every system check, not only when a switch starts. An unusable file

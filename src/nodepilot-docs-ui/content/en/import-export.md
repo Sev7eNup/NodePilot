@@ -14,7 +14,7 @@ NodePilot uses two separate export formats:
 | `POST /import` | Import — creates new entries; on a name collision the suffix `" (Imported 2)"` is added. Target folder via `?folderId=` (absent → root); RBAC = edit permission on the target folder (UI: the currently selected folder, CLI: `--target-folder`, MCP: the `folderId` parameter). |
 | `POST /import-scorch` | SCOrch import |
 
-Envelope: `nodepilot-workflow-export/v1`. **Secrets are redacted here** (`***`) — this is a sharing artifact, not a DR artifact.
+Envelope: `nodepilot-workflow-export/v1`. **Secrets are redacted here** (`***`) — this is a sharing artifact, not a DR artifact. The mask is never accepted as a webhook secret: an imported workflow whose `webhookTrigger` still carries it cannot be enabled or published (`400 redacted_webhook_secret`), and the webhook endpoint rejects it, until a real secret is set.
 
 ### SCOrch import
 
@@ -105,6 +105,7 @@ The complete configuration payload, including its metadata and section list, is 
 - Runs in a transaction wrapped by the EF execution strategy, in dependency order, with ID remapping.
 - Aborts and rolls back the complete restore if any selected part produces a warning or cannot be restored completely; settings-file changes are compensated if the database commit fails.
 - Conflict policy: `skip` / `rename` / `overwrite`. Most sections match by name; workflows match by id first and then by name within their target folder, because workflow names are not unique. An unknown policy or section name rejects the restore with 400 instead of falling back to `skip`.
+- Settings are the exception: the runtime settings file is replaced as a whole or not at all. Only `overwrite` for the `settings` section replaces it; `skip` (the default) and `rename` leave every runtime setting as it is. The preview lists the configuration keys an overwrite would change and the ones it would remove because the backup does not contain them, and returns the version of the settings file it compared against (`settingsChanges.etag`). An overwrite has to send that value back as `settingsEtag` (CLI: `--settings-etag`); if the settings changed since the preview, the restore is refused with `409` and a new preview is needed.
 - Last-admin protection.
 
 ### Endpoints & CLI

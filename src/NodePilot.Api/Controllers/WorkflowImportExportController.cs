@@ -210,7 +210,8 @@ public class WorkflowImportExportController : WorkflowsControllerBase
             definitionJson = CustomActivityReferences.RemapByKey(definitionJson, customActivityIdsByKey, out var missingCustomKeys);
             foreach (var key in missingCustomKeys)
                 errors.Add($"workflows[{i}] ({item.Name}): imported as DISABLED; it uses custom node '{key}', which does not exist on this instance, so that step fails at run time. Create or import custom node '{key}' under Custom Nodes, then replace the step in the designer with the node from the palette, or delete this workflow and import it again so the key is linked.");
-            var hmacError = NodePilot.Api.Security.WebhookHmacSecurity.ValidateDefinition(definitionJson);
+            var hmacError = NodePilot.Api.Security.WebhookHmacSecurity.FindRedactedSecret(definitionJson)
+                ?? NodePilot.Api.Security.WebhookHmacSecurity.ValidateDefinition(definitionJson);
 
             var finalName = UniqueName(item.Name, takenNames);
             takenNames.Add(finalName);

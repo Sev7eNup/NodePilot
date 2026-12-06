@@ -7,10 +7,10 @@ This reference covers the contracts to preserve when changing the installer or s
 
 | Component | Location or identity |
 |---|---|
-| API, SPA and PowerShell modules | `C:\Program Files\NodePilot\app` |
+| API, SPA, PowerShell modules and the rendered `appsettings.Production.json` | `C:\Program Files\NodePilot\app` |
 | Electron / PostgreSQL binaries | `C:\Program Files\NodePilot\desktop` / `pgsql` |
 | CLI / MCP clients | `C:\Program Files\NodePilot\tools\np` / `tools\mcp` |
-| Database, logs, keys, configuration and backups | `%ProgramData%\NodePilot` |
+| Database, logs, keys, runtime settings overrides, backups and `desktop.json` | `%ProgramData%\NodePilot` |
 | `NodePilot` service | LocalSystem; starts at boot, depends on `NodePilotDb` |
 | `NodePilotDb` service | NetworkService; PostgreSQL bound to `127.0.0.1` |
 
@@ -64,8 +64,8 @@ For paths, health checks and recovery, see [troubleshooting](desktop-troubleshoo
    and neither may the console user (RDP, switched user). Setup runs a check as the
    original user (`ExecAsOriginalUser`), which reports that account's SID, and passes it as
    `-HandoffUserSid`; `Resolve-DesktopHandoffTarget` reads the profile of exactly that SID
-   and fails provisioning when the account has no profile. Setup run as SYSTEM or another
-   service account by software distribution hands off to the user signed in at the
+   and fails provisioning when the account has no profile. Setup run as SYSTEM, LocalService or
+   NetworkService by software distribution hands off to the user signed in at the
    console, or to the service account when nobody is signed in. `Update-Desktop.ps1`
    passes the account running the update; `-HandoffUserProfile` overrides the directory
    for the dev loop and tests.

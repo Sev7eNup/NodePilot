@@ -196,7 +196,7 @@ public sealed class BackupControllerTests : IDisposable
     public async Task Restore_WithoutFile_Returns400()
     {
         var result = await Controller().Restore(
-            EmptyFile(), Passphrase, policy: null, TestContext.Current.CancellationToken);
+            EmptyFile(), Passphrase, policy: null, settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<BadRequestObjectResult>();
     }
@@ -207,7 +207,7 @@ public sealed class BackupControllerTests : IDisposable
         var backup = await ExportBytesAsync();
 
         var result = await Controller().Restore(
-            FileOf(backup), passphrase: "", policy: null, TestContext.Current.CancellationToken);
+            FileOf(backup), passphrase: "", policy: null, settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<BadRequestObjectResult>();
     }
@@ -218,7 +218,7 @@ public sealed class BackupControllerTests : IDisposable
         var backup = await ExportBytesAsync();
 
         var result = await Controller().Restore(
-            FileOf(backup), "definitely-the-wrong-pass", policy: null, TestContext.Current.CancellationToken);
+            FileOf(backup), "definitely-the-wrong-pass", policy: null, settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<ConflictObjectResult>(
             "a wrong passphrase fails authenticated decryption and is a conflict, not a server fault");
@@ -230,7 +230,7 @@ public sealed class BackupControllerTests : IDisposable
         var result = await Controller().Restore(
             FileOf(Encoding.UTF8.GetBytes("not a backup at all")),
             Passphrase,
-            policy: null,
+            policy: null, settingsEtag: null,
             TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<BadRequestObjectResult>();
@@ -243,7 +243,7 @@ public sealed class BackupControllerTests : IDisposable
         var audit = new CapturingAuditWriter();
 
         var result = await Controller(audit).Restore(
-            FileOf(backup), Passphrase, policy: null, TestContext.Current.CancellationToken);
+            FileOf(backup), Passphrase, policy: null, settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<OkObjectResult>()
             .Which.Value.Should().BeOfType<BackupRestoreResult>();
@@ -257,7 +257,7 @@ public sealed class BackupControllerTests : IDisposable
         var audit = new CapturingAuditWriter();
 
         var result = await Controller(audit).Restore(
-            FileOf(backup), Passphrase, policy: "overwrite", TestContext.Current.CancellationToken);
+            FileOf(backup), Passphrase, policy: "overwrite", settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<OkObjectResult>();
         audit.Calls.Single().Details.Should().Contain("Overwrite",
@@ -273,7 +273,7 @@ public sealed class BackupControllerTests : IDisposable
         var result = await Controller(audit).Restore(
             FileOf(backup),
             Passphrase,
-            policy: $"{BackupSections.Machines}=Rename",
+            policy: $"{BackupSections.Machines}=Rename", settingsEtag: null,
             TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<OkObjectResult>();
@@ -293,7 +293,7 @@ public sealed class BackupControllerTests : IDisposable
         var audit = new CapturingAuditWriter();
 
         var result = await Controller(audit).Restore(
-            FileOf(backup), Passphrase, policy, TestContext.Current.CancellationToken);
+            FileOf(backup), Passphrase, policy, settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<BadRequestObjectResult>();
         audit.Calls.Should().BeEmpty();
@@ -306,7 +306,7 @@ public sealed class BackupControllerTests : IDisposable
         var audit = new CapturingAuditWriter();
 
         var result = await Controller(audit).Restore(
-            FileOf(backup), Passphrase, policy: "Machines=rename,,", TestContext.Current.CancellationToken);
+            FileOf(backup), Passphrase, policy: "Machines=rename,,", settingsEtag: null, TestContext.Current.CancellationToken);
 
         result.Result.Should().BeOfType<OkObjectResult>();
         audit.Calls.Single().Details.Should().Contain("Rename");
