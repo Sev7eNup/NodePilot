@@ -176,7 +176,7 @@ and [forwarder configuration](https://help.splunk.com/en/splunk-enterprise/forwa
   `GET /api/audit`; SIEM ingest of audit events requires a supported collector reading the same
   ECS log file (Audit-Writer events render through Serilog when Logging:Format=ecs-json).
   A dedicated outbox + push-sink with retry / backpressure is on the roadmap
-  ([`roadmap.md`](roadmap.md), "Audit- und SIEM-Zustellung über eine Outbox absichern").
+  ([`roadmap.md`](roadmap.md), "Secure audit and SIEM delivery via an outbox").
 - **No CEF / LEEF format.** ArcSight / QRadar customers can wait for the V2 plan.
 - **No syslog sink.** Add via Filebeat or a Serilog.Sinks.Syslog package separately.
 

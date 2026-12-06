@@ -50,7 +50,7 @@ probably good enough.
 
 **The failover sequence** (after leader A crashes):
 1. A's `ClusterLeaderService` can no longer renew its lease (the database is unreachable, or the process is dead).
-2. B's `ClusterLeaderService` runs every 10 s and sees `ExpiresAt < db_now` → an atomic `UPDATE … WHERE OwnerNodeId='' OR ExpiresAt < now`.
+2. B's `ClusterLeaderService` runs every 10 s and sees `ExpiresAt < db_now` → an atomic `UPDATE … WHERE Resource='primary' AND ExpiresAt < db_now`.
 3. B increments `LeaseEpoch` (+1) and is the new leader. The `OnLeadershipAcquired` event fires.
 4. B's `TriggerOrchestrator` starts all trigger sources (Quartz, file watcher, etc.).
 5. B's `ClusterFailoverRecoveryHost` cancels foreign `Running`/`Paused` executions and orphaned `Pending` executions without a dispatch-outbox entry, with audit entries. Durable `Pending` requests with an outbox entry are retained, assigned to B and have their dispatch leases released so the worker can start them.
@@ -259,8 +259,8 @@ Start-Service NodePilot
 
 ```powershell
 Stop-Service NodePilot       # on B
-# A's lease renew does not fail either, but as soon as B's lease expires (30 s after the stop)
-# A acquires the lease on its next renew tick.
+# B releases its lease on a graceful stop, so A acquires it on its next renew tick (~10 s).
+# If that release fails, A takes over once B's lease expires (30 s TTL).
 ```
 
 ### Debugging "both nodes are followers"
