@@ -67,7 +67,10 @@ public class ExecutionDispatchWorkerTests
     [Fact]
     public async Task DurableWorker_ClaimGateReleasesBeforeRun_AndDoesNotPrefetchBeyondWorkerCount()
     {
-        await using var connection = new SqliteConnection("DataSource=:memory:");
+        // Two workers hit the database at once, and one SqliteConnection is not thread-safe.
+        // Each context opens its own connection; this one only keeps the shared database alive.
+        await using var connection = new SqliteConnection(
+            $"Data Source=dispatch-claim-gate-{Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False");
         await connection.OpenAsync();
         var signal = new ExecutionDispatchSignal();
         var firstWave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -92,7 +95,7 @@ public class ExecutionDispatchWorkerTests
         var concurrency = new NodePilot.Engine.Activities.InMemoryWorkflowConcurrencyGate();
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(connection));
+        services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(connection.ConnectionString));
         services.AddSingleton(engine.Object);
         services.AddSingleton<IClusterStateProvider>(cluster);
         services.AddSingleton<IMaintenanceWindowEvaluator>(NodePilot.TestCommons.StubMaintenanceWindowEvaluator.AllowAll);
