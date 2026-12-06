@@ -118,7 +118,9 @@ public sealed class SettingsTestProbe
                 ApiKey = request.Settings.ApiKey,
                 Model = request.Settings.Model,
                 MaxTokens = 16,
-                TimeoutSeconds = timeoutSeconds,
+                // One second past the probe deadline, so the deadline always fires first and a
+                // stall is reported as a timeout rather than as whatever the client was doing.
+                TimeoutSeconds = timeoutSeconds + 1,
             });
             await client.CompleteAsync(
                 new LlmRequest("You are a connection test.", "Reply OK."), deadline.Token);

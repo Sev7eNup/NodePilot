@@ -199,6 +199,8 @@ public sealed class AdminSettingsController : ControllerBase
 
         var oldSnapshot = snapshot.ReadSection(descriptor.SectionPath);
         var newSection = adapter.BuildSectionObject(dto, oldSnapshot);
+        // A form writes only its own fields; options it does not manage stay as they are.
+        SettingsSectionOwnership.PreserveUnmanaged(newSection, oldSnapshot, descriptor.SectionPath, adapter.ConfigKeys);
 
         using var candidate = snapshot.WithSection(descriptor.SectionPath, newSection);
         var issues = BootValidatorRunner.RunAllSafely(candidate.Configuration);
@@ -213,7 +215,7 @@ public sealed class AdminSettingsController : ControllerBase
             });
         }
 
-        StripEnvLockedKeys(newSection, descriptor.SectionPath);
+        StripEnvLockedKeys(newSection, descriptor.SectionPath, adapter.ConfigKeys);
 
         var username = User.Identity?.Name ?? "unknown";
         var now = DateTimeOffset.UtcNow;
@@ -449,15 +451,17 @@ public sealed class AdminSettingsController : ControllerBase
         };
     }
 
-    private void StripEnvLockedKeys(JsonObject section, string sectionPath)
+    private void StripEnvLockedKeys(JsonObject section, string sectionPath, IReadOnlyList<string> managedKeys)
     {
         var toRemove = new List<string>();
         foreach (var kvp in section)
         {
             var fullPath = PersistedConfigKey(sectionPath, kvp.Key);
+            // Options the form does not manage were kept from the stored section and stay as stored.
+            if (!SettingsSectionOwnership.IsFormKey(fullPath, managedKeys)) continue;
             if (kvp.Value is JsonObject child)
             {
-                StripEnvLockedKeys(child, fullPath);
+                StripEnvLockedKeys(child, fullPath, managedKeys);
                 if (child.Count == 0) toRemove.Add(kvp.Key);
             }
             else

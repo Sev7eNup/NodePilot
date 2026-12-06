@@ -30,7 +30,7 @@ The calculation lives in `PerformanceSizing`, the detection in `PerformancePlanF
 | Setting | CPU formula | Lower bound | Auto upper bound |
 |---|---|---:|---:|
 | `Engine:Runspace:MaxRunspaces` | `min(64, max(8, cores * 4))` | 8 | 64 |
-| `Engine:Runspace:MinRunspaces` | `MaxRunspaces / 8` | 1 | 8 |
+| `Engine:Runspace:MinRunspaces` | `1` (fixed) | 1 | 8 |
 | `Engine:MaxConcurrentSteps` | `cores * 32` | 32 | 600 |
 | `Engine:MaxScriptProcesses` | `cores * 4`; memory: 40% of the detected memory at 80 MB per process (15% in desktop operation) | 8 | `Engine:MaxConcurrentSteps` |
 | `Threading:MinWorkerThreads` and `MinIoCompletionThreads` | `max(200, cores * 16)` | 64 | 768 |

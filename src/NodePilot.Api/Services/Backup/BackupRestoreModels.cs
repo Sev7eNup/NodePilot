@@ -30,7 +30,16 @@ public sealed record BackupPreviewResult(
     bool IntegrityVerified,
     string? AppVersion,
     IReadOnlyList<BackupPreviewSection> Sections,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings,
+    BackupSettingsChanges? SettingsChanges);
+
+/// <summary>
+/// Configuration keys of the runtime settings file that an Overwrite of the settings section
+/// would change or remove. Names only, never values. Null when the backup has no settings.
+/// <see cref="Etag"/> is the version of the file the comparison was made against; an overwrite
+/// must send it back and is refused when the file has changed since.
+/// </summary>
+public sealed record BackupSettingsChanges(IReadOnlyList<string> Changed, IReadOnlyList<string> Removed, string Etag);
 
 /// <summary>Outcome for one restored section.</summary>
 public sealed record SectionRestoreResult(

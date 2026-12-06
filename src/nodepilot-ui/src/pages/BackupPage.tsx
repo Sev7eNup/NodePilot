@@ -10,6 +10,9 @@ import { confirmDialog } from '../stores/confirmStore';
 
 const MIN_PASSPHRASE = 12;
 const POLICIES: RestorePolicy[] = ['skip', 'rename', 'overwrite'];
+// Runtime settings are replaced as a whole or kept; there is nothing to rename.
+const SETTINGS_SECTION = 'settings';
+const SETTINGS_POLICIES: RestorePolicy[] = ['skip', 'overwrite'];
 
 export function BackupPage() {
   const { t } = useTranslation(['backup', 'common']);
@@ -159,8 +162,8 @@ function RestoreTab() {
     meta: { handlesError: true },
   });
   const restoreMutation = useMutation({
-    mutationFn: (args: { file: File; passphrase: string; policyString: string }) =>
-      backupApi.restore(args.file, args.passphrase, args.policyString),
+    mutationFn: (args: { file: File; passphrase: string; policyString: string; settingsEtag: string | null }) =>
+      backupApi.restore(args.file, args.passphrase, args.policyString, args.settingsEtag),
     meta: { handlesError: true },
   });
 
@@ -188,10 +191,13 @@ function RestoreTab() {
     restoreMutation.reset();
     if (!file || !passphrase) return;
     if (!(await confirmDialog({ message: t('backup:restore.confirm'), danger: true }))) return;
-    restoreMutation.mutate({ file, passphrase, policyString });
+    // The server refuses to overwrite settings that changed since this preview.
+    restoreMutation.mutate({ file, passphrase, policyString, settingsEtag: preview?.settingsChanges?.etag ?? null });
   };
 
   const preview = previewMutation.data ?? null;
+  const settingsChanges = preview?.settingsChanges ?? { changed: [], removed: [], etag: '' };
+  const settingsOverwrite = policies[SETTINGS_SECTION] === 'overwrite';
   const result: BackupRestoreResult | null = restoreMutation.data ?? null;
   const busy = previewMutation.isPending || restoreMutation.isPending;
   const error = (previewMutation.error as Error | null)?.message
@@ -269,13 +275,35 @@ function RestoreTab() {
                       onChange={(e) => setPolicies((p) => ({ ...p, [s.section]: e.target.value as RestorePolicy }))}
                       className="input-field py-1 text-xs"
                     >
-                      {POLICIES.map((p) => <option key={p} value={p}>{t(`backup:restore.policy.${p}`)}</option>)}
+                      {(s.section === SETTINGS_SECTION ? SETTINGS_POLICIES : POLICIES)
+                        .map((p) => <option key={p} value={p}>{t(`backup:restore.policy.${p}`)}</option>)}
                     </select>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+
+          {settingsOverwrite && (settingsChanges.changed.length > 0 || settingsChanges.removed.length > 0) && (
+            <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-on-surface font-label space-y-2">
+              <p className="flex items-start gap-1.5 text-sm">
+                <WarningAltFilled size={14} className="mt-0.5 shrink-0 text-amber-600" />
+                {t('backup:restore.settingsChanges.title')}
+              </p>
+              {settingsChanges.changed.length > 0 && (
+                <div>
+                  <p className="font-semibold">{t('backup:restore.settingsChanges.changed')}</p>
+                  <ul className="font-mono">{settingsChanges.changed.map((key) => <li key={key}>{key}</li>)}</ul>
+                </div>
+              )}
+              {settingsChanges.removed.length > 0 && (
+                <div>
+                  <p className="font-semibold">{t('backup:restore.settingsChanges.removed')}</p>
+                  <ul className="font-mono">{settingsChanges.removed.map((key) => <li key={key}>{key}</li>)}</ul>
+                </div>
+              )}
+            </div>
+          )}
 
           {preview.warnings.length > 0 && (
             <div className="text-xs text-amber-600 font-label space-y-0.5">

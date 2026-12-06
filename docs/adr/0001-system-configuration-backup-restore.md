@@ -230,6 +230,15 @@ commit, and restored to their original content if the database commit fails. A c
 failure aborts with a critical manual-recovery error. The result keeps its own settings line
 because a service restart may still be required.
 
+The replacement happens only when the caller chose `overwrite` for the `settings` section. With
+`skip` (the default) or `rename` the runtime file stays untouched and the settings line reports
+`applied: false`. The preview compares the backup with the current file by configuration key and
+names the keys an overwrite would change or remove (`settingsChanges`), never their values. It
+also returns the ETag of the file it compared against. An overwrite must present that ETag; the
+restore compares it with the file it is about to replace and aborts when they differ, so a setting
+saved after the preview is never removed unseen. First-boot provisioning passes `overwrite` with
+the current ETag, because its target is empty and nobody previews it.
+
 A failed COMMIT acknowledgement does not prove rollback. Each restore writes a stable
 `BACKUP_RESTORE_DB_COMMITTED` audit marker inside the database transaction. After a commit
 exception, the failed transaction is released and a separate bounded read checks that marker.

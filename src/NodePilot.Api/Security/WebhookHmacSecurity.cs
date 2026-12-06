@@ -76,6 +76,38 @@ internal static class WebhookHmacSecurity
         return null;
     }
 
+    /// <summary>
+    /// Names the first webhook trigger whose secret is still the mask of a redacted export, in
+    /// any signature mode. An export replaces every secret with the mask, and the mask is public
+    /// knowledge, so it must never become the effective key.
+    /// </summary>
+    internal static string? FindRedactedSecret(string definitionJson)
+    {
+        if (!WorkflowDefinitionDocument.TryParse(definitionJson, out var definition)
+            || definition is null)
+        {
+            return null; // Structural validation owns malformed definitions.
+        }
+
+        foreach (var trigger in definition.Nodes.Where(x =>
+                     string.Equals(x.Type, "webhookTrigger", StringComparison.Ordinal)))
+        {
+            var config = trigger.Data.Config;
+            if (config.ValueKind == JsonValueKind.Object
+                && config.TryGetProperty("secret", out var secret)
+                && secret.ValueKind == JsonValueKind.String
+                && IsRedactedSecret(secret.GetString()))
+            {
+                return $"webhookTrigger '{trigger.Id}' still carries the placeholder of a redacted export as its secret; assign a real secret";
+            }
+        }
+
+        return null;
+    }
+
+    internal static bool IsRedactedSecret(string? secret)
+        => string.Equals(secret, WorkflowSecretMask.Value, StringComparison.Ordinal);
+
     internal static bool IsV2Mode(string? mode)
         => string.Equals(mode, SignatureModeV2, StringComparison.OrdinalIgnoreCase);
 

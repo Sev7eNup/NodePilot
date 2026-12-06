@@ -237,6 +237,55 @@ public class WorkflowsEditLockTests
         workflow.IsEnabled.Should().BeFalse();
     }
 
+    private const string RedactedWebhookSecretDefinition = """
+        {
+          "nodes": [
+            { "id": "hook", "type": "activity", "data": { "activityType": "webhookTrigger", "config": {
+              "path": "hook", "method": "POST", "secret": "***"
+            } } }
+          ],
+          "edges": []
+        }
+        """;
+
+    [Fact]
+    public async Task Enable_WebhookSecretStillRedacted_IsRejected()
+    {
+        var db = CreateContext();
+        var workflow = NewWorkflow(enabled: false);
+        workflow.DefinitionJson = RedactedWebhookSecretDefinition;
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync();
+
+        var result = await NewHarness(db).Workflows.Enable(workflow.Id, CancellationToken.None);
+
+        result.Should().BeOfType<BadRequestObjectResult>()
+            .Which.Value!.ToString().Should().Contain("redacted_webhook_secret");
+        await db.Entry(workflow).ReloadAsync();
+        workflow.IsEnabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Publish_WebhookSecretStillRedacted_IsRejectedAndRemainsLocked()
+    {
+        var db = CreateContext();
+        await SeedUserAsync(db, OwnerId, "alice");
+        var workflow = NewWorkflow(enabled: false, lockedBy: OwnerId);
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync();
+
+        var result = await NewHarness(db).Editing.Publish(
+            workflow.Id,
+            new PublishWorkflowRequest("Imported", null, RedactedWebhookSecretDefinition, ExpectedVersion: 1),
+            CancellationToken.None);
+
+        result.Result.Should().BeOfType<BadRequestObjectResult>()
+            .Which.Value!.ToString().Should().Contain("redacted_webhook_secret");
+        await db.Entry(workflow).ReloadAsync();
+        workflow.IsEnabled.Should().BeFalse();
+        workflow.CheckedOutByUserId.Should().Be(OwnerId);
+    }
+
     [Fact]
     public async Task Enable_InvalidAgentConfiguration_IsRejectedLikePublish()
     {

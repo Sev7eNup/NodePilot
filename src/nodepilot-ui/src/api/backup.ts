@@ -16,11 +16,21 @@ export interface BackupPreviewSection {
   new: number;
   conflicts: number;
 }
+/**
+ * Configuration keys an Overwrite of the settings section would change or remove. `etag` is the
+ * version of the settings file the comparison was made against; a restore sends it back.
+ */
+export interface BackupSettingsChanges {
+  changed: string[];
+  removed: string[];
+  etag: string;
+}
 export interface BackupPreviewResult {
   integrityVerified: boolean;
   appVersion: string | null;
   sections: BackupPreviewSection[];
   warnings: string[];
+  settingsChanges: BackupSettingsChanges | null;
 }
 
 export type RestorePolicy = 'skip' | 'rename' | 'overwrite';
@@ -60,11 +70,12 @@ export const backupApi = {
     return api.postForm<BackupPreviewResult>('/backup/preview', form);
   },
 
-  restore: (file: File, passphrase: string, policy: string) => {
+  restore: (file: File, passphrase: string, policy: string, settingsEtag: string | null) => {
     const form = new FormData();
     form.append('file', file);
     form.append('passphrase', passphrase);
     if (policy) form.append('policy', policy);
+    if (settingsEtag) form.append('settingsEtag', settingsEtag);
     return api.postForm<BackupRestoreResult>('/backup/restore', form);
   },
 };

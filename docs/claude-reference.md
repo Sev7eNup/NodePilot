@@ -199,7 +199,9 @@ Real customer data does not belong in fixtures.
 Settings saves write atomically to `appsettings.runtime.json`. The
 `IsHotReloadable` flag in [SettingsSchema.cs](../src/NodePilot.Api/Configuration/SettingsSchema.cs)
 decides the restart notice. Mixed sections stay restart-required when part of
-their values is bound at boot.
+their values is bound at boot. A save rewrites only the keys its form manages
+(the adapter's `ConfigKeys`); every other option stored in the same section of
+the runtime file is kept (`SettingsSectionOwnership`).
 
 | Behaviour | Sections |
 |---|---|

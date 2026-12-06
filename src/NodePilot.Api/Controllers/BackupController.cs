@@ -121,7 +121,8 @@ public sealed class BackupController : ControllerBase
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(BackupSections.MaximumUploadBytes)]
     public async Task<ActionResult<BackupRestoreResult>> Restore(
-        IFormFile file, [FromForm] string passphrase, [FromForm] string? policy, CancellationToken ct)
+        IFormFile file, [FromForm] string passphrase, [FromForm] string? policy,
+        [FromForm] string? settingsEtag, CancellationToken ct)
     {
         if (file is null || file.Length == 0) return BadRequest(new { error = "Backup file is required." });
         if (file.Length > BackupSections.MaximumArchiveBytes)
@@ -135,7 +136,7 @@ public sealed class BackupController : ControllerBase
         BackupRestoreResult result;
         try
         {
-            result = await _restore.RestoreAsync(bytes, passphrase, policies, this.GetCurrentUserId(), ct);
+            result = await _restore.RestoreAsync(bytes, passphrase, policies, this.GetCurrentUserId(), settingsEtag, ct);
         }
         catch (BackupFormatException ex)
         {

@@ -69,7 +69,7 @@ public class BackupSnapshotTests
                 NullLogger<BackupRestoreService>.Instance,
                 new WorkflowVersionDefinitionProtector(atRest, NullLogger<WorkflowVersionDefinitionProtector>.Instance));
             await restore.RestoreAsync(backup.Content, passphrase,
-                new Dictionary<string, RestoreConflictPolicy>(), null, ct);
+                new Dictionary<string, RestoreConflictPolicy>(), null, null, ct);
 
             var machines = await destination.ManagedMachines.ToListAsync(ct);
             var restoredCredentials = await destination.Credentials.ToListAsync(ct);
