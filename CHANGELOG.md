@@ -40,6 +40,11 @@ exhaustive.
 
 ### Security
 
+- The `***` that a workflow export puts in place of a webhook secret is never accepted as the
+  secret. An imported workflow that still carries it cannot be enabled or published
+  (`400 redacted_webhook_secret`), its webhook rejects every call, and the designer says that a
+  new secret is needed. Workflows imported earlier with a header secret of `***` stop accepting
+  webhooks until a real secret is set.
 - The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
 
 ## [1.5.6] - 2026-12-05

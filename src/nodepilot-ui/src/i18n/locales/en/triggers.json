@@ -42,6 +42,7 @@
     "secretOptional": "Secret (optional)",
     "secretHmac": "HMAC secret (32+ UTF-8 bytes, CSPRNG-generated)",
     "secretPlaceholder": "Shared secret / HMAC key",
+    "secretRedactedHint": "This is the placeholder an export leaves behind, not a real secret. Set a new secret: until then the workflow cannot be enabled and the webhook rejects every call.",
     "signatureMode": "Verification",
     "signatureModeHeader": "Shared secret header (X-Webhook-Secret)",
     "signatureModeLegacy": "Legacy body-only HMAC (disabled — migrate)",
