@@ -68,7 +68,7 @@ override-validation pipeline.
 - [ExecutionDebugController.cs](../src/NodePilot.Api/Controllers/ExecutionDebugController.cs) — owner-check on `POST /api/executions/{id}/resume`
 - [ExecutionsController.cs](../src/NodePilot.Api/Controllers/ExecutionsController.cs) — `Execute`/`Retry` capture `StartedByUserId`
 - [ExternalTriggerController.cs](../src/NodePilot.Api/Controllers/ExternalTriggerController.cs) — same capture for external triggers
-- [DebugCoordinator.cs](../src/NodePilot.Engine/Debug/DebugCoordinator.cs) — `C-2-b`: rejects override keys that target reserved engine variables (`__callDepth`, `globals.*`)
+- [DebugOverrides.cs](../src/NodePilot.Engine/Debug/DebugOverrides.cs) — `C-2-b`: rejects override keys that target reserved engine variables (`__callDepth`, `globals.*`)
 
 ## High
 
@@ -422,7 +422,7 @@ default, reachable in a development setup that switches the guard off on purpose
 debug-session caller cannot OOM the engine's variable-resolution pass.
 
 - [ExecutionDebugController.cs](../src/NodePilot.Api/Controllers/ExecutionDebugController.cs) — controller-level limits
-- [DebugCoordinator.cs](../src/NodePilot.Engine/Debug/DebugCoordinator.cs) — engine-level limits
+- [DebugOverrides.cs](../src/NodePilot.Engine/Debug/DebugOverrides.cs) — engine-level limits
 
 ### L-5 — DPAPI Scope Fail-Fast on Typo
 Previous `== "LocalMachine" ? LocalMachine : CurrentUser` ternary silently fell back to
@@ -458,8 +458,9 @@ or escape-laden username fields.
 - [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs)
 
 ### L-16 — Retention Archive-Path Probe
-One-shot startup probe validates the configured archive path (normalize + write-test +
-ACL-check). Bad config fails loudly at startup, not silently at first retention sweep.
+Each retention sweep validates the configured archive path (normalize + create directory +
+write/delete a probe file) before archiving. A successful probe is cached until the path
+changes; a failed probe is logged and retried on the next sweep pass.
 
 - [ExecutionRetentionService.cs](../src/NodePilot.Scheduler/ExecutionRetentionService.cs) — execution archive
 - [AuditLogRetentionService.cs](../src/NodePilot.Scheduler/AuditLogRetentionService.cs) — audit archive
@@ -577,7 +578,7 @@ RSC-mode CSRF bypass: an action can execute before the 400 response. Vulnerable
 `>= 7.12.0, < 8.3.0`, patched 8.3.0.
 
 Not exploitable here — both apps are SPAs with no RSC/server request handler
-(`createBrowserRouter` in declarative mode, and a `HashRouter` in docs-ui; no `@react-router/*`
+(`createBrowserRouter` in declarative mode, and a `BrowserRouter` in docs-ui; no `@react-router/*`
 packages in either lockfile). Fixed forward anyway rather than risk-accepted, because the v7
 line has no patched release: `react-router-dom` stops at 7.18.1 and pins `react-router`
 exactly, so neither an `overrides` entry nor a caret bump can reach 8.3.0. npm's own
