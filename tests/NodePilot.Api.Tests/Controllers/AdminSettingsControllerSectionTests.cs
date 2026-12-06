@@ -127,7 +127,7 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
         profile.Model.Should().Be("unsaved-model");
         profile.BaseUrl.Should().Be("http://localhost:1234/v1/responses");
         profile.ApiKey.Should().Be("stored-key");
-        profile.TimeoutSeconds.Should().Be(17);
+        profile.TimeoutSeconds.Should().Be(18, "the client timeout sits one second past the probe deadline");
         profile.MaxTokens.Should().Be(16);
         audit.Calls.Should().ContainSingle().Which.Details.Should().NotContain("stored-key");
     }
