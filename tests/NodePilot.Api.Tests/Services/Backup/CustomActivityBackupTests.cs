@@ -40,7 +40,7 @@ public sealed class CustomActivityBackupTests : IDisposable
             .UseSqlite(connection).AddInterceptors(new DuplicateLiveKeyAtSave()).Options);
 
         var restore = () => Restore(dst).RestoreAsync(backup, Passphrase,
-            new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, ct);
+            new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, null, ct);
         await restore.Should().ThrowAsync<BackupRestoreException>().WithMessage("*live key*retry*");
         dst.ChangeTracker.Clear();
         (await dst.CustomActivityDefinitions.CountAsync(ct)).Should().Be(0);
@@ -149,7 +149,7 @@ public sealed class CustomActivityBackupTests : IDisposable
         serialized.Should().NotContain("inline-custom-default-secret");
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, null, CancellationToken.None);
 
         var restored = await new CustomActivityDefinitionStore(dst).GetByKeyAsync("disk_check", CancellationToken.None);
         restored.Should().NotBeNull();
@@ -181,7 +181,7 @@ public sealed class CustomActivityBackupTests : IDisposable
         {
             [BackupSections.CustomActivities] = RestoreConflictPolicy.Overwrite,
             [BackupSections.Workflows] = RestoreConflictPolicy.Overwrite,
-        }, RestoreActor, CancellationToken.None);
+        }, RestoreActor, null, CancellationToken.None);
 
         var wf = dst.Workflows.Single();
         CustomDefIdInFirstNode(wf.DefinitionJson).Should().Be(dstDef.Id.ToString(),
@@ -207,7 +207,7 @@ public sealed class CustomActivityBackupTests : IDisposable
         await Restore(dst).RestoreAsync(backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>
         {
             [BackupSections.CustomActivities] = RestoreConflictPolicy.Overwrite,
-        }, RestoreActor, ct);
+        }, RestoreActor, null, ct);
 
         var restored = (await store.GetByIdAsync(definition.Id, ct))!;
         restored.Version.Should().Be(3);
@@ -248,7 +248,7 @@ public sealed class CustomActivityBackupTests : IDisposable
         SeedAdmin(dst);
 
         var act = () => Restore(dst).RestoreAsync(
-            backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, CancellationToken.None);
+            backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, null, CancellationToken.None);
         await act.Should().ThrowAsync<BackupRestoreException>()
             .WithMessage("*__customDefinitionId*");
         dst.Workflows.Should().BeEmpty();
@@ -294,7 +294,7 @@ public sealed class CustomActivityBackupTests : IDisposable
         using var dst = TestDbFactory.Create();
         SeedAdmin(dst, adminId);
         await Restore(dst).RestoreAsync(
-            backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, CancellationToken.None);
+            backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, null, CancellationToken.None);
 
         var restored = JsonNode.Parse(dst.Workflows.Single().DefinitionJson)!;
         restored["nodes"]![0]!["data"]!["config"]!["parameters"]!["credentialId"]!

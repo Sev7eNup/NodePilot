@@ -228,7 +228,7 @@ public sealed partial class NodePilotApiClient
         return await ParseAsync<BackupPreviewResult>(res, ct);
     }
 
-    public async Task<BackupRestoreResult> RestoreBackupAsync(byte[] content, string passphrase, string? policy, CancellationToken ct)
+    public async Task<BackupRestoreResult> RestoreBackupAsync(byte[] content, string passphrase, string? policy, string? settingsEtag, CancellationToken ct)
     {
         using var form = new MultipartFormDataContent
         {
@@ -236,6 +236,7 @@ public sealed partial class NodePilotApiClient
             { new StringContent(passphrase), "passphrase" },
         };
         if (!string.IsNullOrEmpty(policy)) form.Add(new StringContent(policy), "policy");
+        if (!string.IsNullOrEmpty(settingsEtag)) form.Add(new StringContent(settingsEtag), "settingsEtag");
         using var res = await _http.PostAsync("api/backup/restore", form, ct);
         return await ParseAsync<BackupRestoreResult>(res, ct);
     }

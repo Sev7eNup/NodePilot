@@ -101,7 +101,7 @@ Not features, but violations of rules that are already binding in the repo.
 |---|---|---|
 | 12 | **`np alerting enable\|disable` + MCP tools** | CLAUDE.md: *"Every new API endpoint needs both clients."* The endpoints `POST /api/alerting/rules/{id}/enable\|disable` exist. Today the CLI reaches the state only indirectly via `np alerting update --enabled\|--disabled`; dedicated `enable\|disable` commands and the MCP tool are missing. |
 | 13 | **`np` command group for Custom Activities** | Same rule, same gap. The controller exists, the CLI group is missing. |
-| 14 | **Settings UI: alerting thresholds + complete retention** | (a) `Alerting:LongRunningSeconds` / `QueuedLongSeconds` have no schema section — the code comments literally *"Operator lowers … in the Settings UI"*, which doesn't exist. New section `Alerting`, hot-reloadable. (b) `RetentionOptions` has five sweepers, `RetentionSettingsDto` only three — Notifications and SupportEvents cannot be tuned via the UI, nor can the AuditLog verify parameters. (c) **Threshold unification done (#310):** `DashboardStats.LongRunningCount` uses `Alerting:LongRunningSeconds`. The Settings UI stays prioritized: Live Ops and the dashboard make the effect visible, but the operator can still only change the value via configuration. (a) and (b) remain open. |
+| 14 | **Settings UI: alerting thresholds + complete retention** | (a) `Alerting:LongRunningSeconds` / `QueuedLongSeconds` have no schema section — the code comments literally *"Operator lowers … in the Settings UI"*, which doesn't exist. New section `Alerting`, hot-reloadable. (b) `RetentionOptions` has six sweepers, `RetentionSettingsDto` only three — Notifications, SupportEvents and TriggerReceipts cannot be tuned via the UI, nor can the AuditLog verify parameters. (c) **Threshold unification done (#310):** `DashboardStats.LongRunningCount` uses `Alerting:LongRunningSeconds`. The Settings UI stays prioritized: Live Ops and the dashboard make the effect visible, but the operator can still only change the value via configuration. (a) and (b) remain open. |
 | 15 | ~~**Internationalize the config panes**~~ **Done** | All previously named components under `components/designer/properties/` run through `useTranslation`; no hard-wired German UI texts remain. |
 
 **Pattern for item 14:** `SettingsSchema.cs` → DTO under `Api/Dtos/Settings/` → adapter in
@@ -397,7 +397,7 @@ first verify it with the documented 500-parallel test, then commit. The gut-feel
 Not our problem, but documented so it isn't tried again:
 
 - **Microsoft.OpenApi 3.x** — Swashbuckle 10.2.3 requires the 2.x surface (transitive floor 2.7.5).
-  The pin on 2.x (currently 2.13.0) remains necessary. Only follow after a Swashbuckle major.
+  The pin on 2.x (currently 2.13.1) remains necessary. Only follow after a Swashbuckle major.
 - **TypeScript 7** — `typescript-eslint` aborts hard on load; support is only planned from TS ≥ 7.1.
   Side-by-side TS 6+7 or sacrificing the lint gate were both rejected.
 - **Spectre.Console 0.57.2** — `Spectre.Console.Cli` ends stably at 0.55.0 and pins the core to

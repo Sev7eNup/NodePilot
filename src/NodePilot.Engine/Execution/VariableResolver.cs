@@ -17,6 +17,14 @@ internal static class VariableResolver
         return id;
     }
 
+    // A configured target that resolves to nothing must not fall back to local execution.
+    internal static void RequireExplicitTarget(string? original, string? resolved)
+    {
+        if (!string.IsNullOrWhiteSpace(original) && string.IsNullOrWhiteSpace(resolved))
+            throw new InvalidOperationException(
+                $"The target machine '{original}' resolved to an empty value. The step was not run.");
+    }
+
     // Pre-compiled shared regexes used by both JSON-config expansion and single-string
     // resolution. Also consumed directly by <see cref="PowerShell.PowerShellActivitySupport"/>
     // (GlobalsPattern/StepPattern) for its PowerShell-quoted script-expansion path.

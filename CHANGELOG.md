@@ -18,20 +18,39 @@ exhaustive.
 
 ## [Unreleased]
 
+### Changed
+
+- Restoring a backup replaces the runtime settings only when `overwrite` is chosen for the
+  settings section. With `skip`, the default, and with `rename` they stay as they are; before,
+  they were replaced whatever was chosen. The preview names the configuration keys an overwrite
+  would change or remove, and the restore is refused if the settings changed after that preview.
+  On the command line, pass the value `np backup preview` prints as `--settings-etag`.
+
 ### Fixed
 
 - The LLM connection test now proves inference access instead of reading a model list. Some
   endpoints serve that list without a key, so the test reported success while the key was
   rejected for real requests. It sends a small completion instead, capped at 16 output tokens;
   a reply without text still counts, because a reasoning model returns none at that budget.
+- A step whose target machine is given as a variable no longer runs on the NodePilot server when
+  that variable resolves to an empty value. The step fails with a target-resolution error
+  instead. An empty target field still means local execution.
 - Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
   offered an administrator without elevation "Continue", which gave that account full control of
   the data directory, and the service then refused to read its JWT key. The server setup, server
   updates and the desktop setup now let local users list the directory itself, without access to
   file contents and without write rights, so Explorer opens it without asking.
+- Saving a section in the admin settings no longer removes options of that section that the
+  form does not show, such as custom redaction patterns, allowed metric prefixes, SQL connection
+  strings and the retention settings for support events.
 
 ### Security
 
+- The `***` that a workflow export puts in place of a webhook secret is never accepted as the
+  secret. An imported workflow that still carries it cannot be enabled or published
+  (`400 redacted_webhook_secret`), its webhook rejects every call, and the designer says that a
+  new secret is needed. Workflows imported earlier with a header secret of `***` stop accepting
+  webhooks until a real secret is set.
 - The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
 
 ## [1.5.6] - 2026-12-05

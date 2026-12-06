@@ -105,6 +105,45 @@ public sealed class WebhookHmacSecurityTests
             .Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"signatureMode\": \"header\",")]
+    [InlineData("\"signatureMode\": \"nodepilot-hmac-v2\",")]
+    public void FindRedactedSecret_MaskAsSecret_IsReportedInEverySignatureMode(string mode)
+    {
+        var definition = """
+        {
+          "nodes": [
+            { "id": "hook", "data": { "activityType": "webhookTrigger", "config": {
+              MODE "secret": "***"
+            } } }
+          ]
+        }
+        """.Replace("MODE", mode);
+
+        WebhookHmacSecurity.FindRedactedSecret(definition)
+            .Should().Contain("webhookTrigger 'hook'").And.Contain("redacted export");
+    }
+
+    [Theory]
+    [InlineData("\"secret\": \"s3cret\"")]
+    [InlineData("\"secret\": \"****\"")]
+    [InlineData("\"secret\": null")]
+    [InlineData("\"path\": \"hook\"")]
+    public void FindRedactedSecret_AnyOtherSecret_IsNotReported(string secret)
+    {
+        var definition = """
+        {
+          "nodes": [
+            { "id": "hook", "data": { "activityType": "webhookTrigger", "config": { SECRET } } },
+            { "id": "call", "data": { "activityType": "restApi", "config": { "secret": "***" } } }
+          ]
+        }
+        """.Replace("SECRET", secret);
+
+        WebhookHmacSecurity.FindRedactedSecret(definition).Should().BeNull();
+    }
+
     [Fact]
     public void ValidateDefinition_RejectsLegacyUnversionedHmacMode()
     {

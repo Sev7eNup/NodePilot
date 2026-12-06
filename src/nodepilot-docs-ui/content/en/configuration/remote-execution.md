@@ -13,6 +13,8 @@ Remote activities are executed over WinRM without an additional agent; nothing i
 
 Without a machine set (or with `targetMachineId: "localhost"` and no credential), `runScript` runs engine-local on the API host instead of through a managed WinRM session — by default as a separate Windows PowerShell 5.1 process (`engine: auto`), in-process only with `engine: runspace`. **This is a product feature; do not introduce a guard against it.** Ideal for demos — and the escape hatch for the SCOrch style: the script can establish the remote connection **itself** (`Invoke-Command -ComputerName SRV01 -Credential $c { … }` / `New-PSSession`), for example for dynamic target lists or fan-out to N machines from one node.
 
+A target given as a variable (`{{...}}`) that resolves to an empty value does not count as "no machine set": the step fails with a target-resolution error instead of falling back to the API host.
+
 The trade-offs of managing it yourself: it runs on the **API host** (which then needs network/WinRM access itself); the DPAPI credential store is **not** wired up (build the `PSCredential` in the script, take the secret from `{{globals.NAME}}`); there is no machine targeting, testing or auditing; and hardening such as `Remote:RequireWinRmSsl` and the session pool **do not apply** — those hang off the managed WinRM path.
 
 ## Identity and rights on the target system

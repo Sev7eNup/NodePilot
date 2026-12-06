@@ -164,6 +164,14 @@ public sealed class BackupPreviewCommand : BaseCommand<BackupPreviewSettings>
             console.Write(table);
         });
         foreach (var w in result.Warnings) writer.Warning($"  ! {w}");
+        if (result.SettingsChanges is { } changes && changes.Changed.Count + changes.Removed.Count > 0)
+        {
+            writer.Warning("Runtime settings are kept unless the policy contains settings=overwrite. An overwrite would:");
+            foreach (var key in changes.Changed) writer.Warning($"  change {Markup.Escape(key)}");
+            foreach (var key in changes.Removed) writer.Warning($"  remove {Markup.Escape(key)}");
+        }
+        if (result.SettingsChanges is not null)
+            writer.Info($"Settings ETag (pass as --settings-etag to overwrite settings): {Markup.Escape(result.SettingsChanges.Etag)}");
         return ExitCodes.Success;
     }
 }
@@ -183,8 +191,12 @@ public sealed class BackupRestoreSettings : GlobalSettings
     public string? PassphraseFile { get; set; }
 
     [CommandOption("--policy <SPEC>")]
-    [Description("Conflict policy: a bare value (skip|rename|overwrite) for all, and/or section=policy pairs, e.g. 'skip,users=overwrite'. Default: skip.")]
+    [Description("Conflict policy: a bare value (skip|rename|overwrite) for all, and/or section=policy pairs, e.g. 'skip,users=overwrite'. Default: skip. Runtime settings are replaced only with overwrite.")]
     public string? Policy { get; set; }
+
+    [CommandOption("--settings-etag <ETAG>")]
+    [Description("Settings ETag printed by 'np backup preview'. Required when the policy overwrites settings; the restore is refused if the settings changed since that preview.")]
+    public string? SettingsEtag { get; set; }
 
     [CommandOption("--yes")]
     [Description("Skip the confirmation prompt (required for non-interactive restore).")]
@@ -216,7 +228,7 @@ public sealed class BackupRestoreCommand : BaseCommand<BackupRestoreSettings>
 
         var api = ClientFactory.Create(session);
         var content = await File.ReadAllBytesAsync(settings.File, ct);
-        var result = await api.RestoreBackupAsync(content, passphrase, settings.Policy, ct);
+        var result = await api.RestoreBackupAsync(content, passphrase, settings.Policy, settings.SettingsEtag, ct);
 
         writer.WriteData(result, (console, value) =>
         {
