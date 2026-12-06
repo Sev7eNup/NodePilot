@@ -67,6 +67,53 @@ public sealed class StepDispatchContractTests
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ExplicitTarget_ResolvingToEmptyValue_FailsTheStepWithoutDispatch(string target)
+    {
+        var executor = Executor("log");
+        var registry = new ActivityRegistry([Executor("manualTrigger").Object, executor.Object]);
+        var (db, services, connection) = TestDbContext.CreateWithScopedServices(registry);
+        await using var dbLifetime = db;
+        await using var servicesLifetime = services;
+        await using var connectionLifetime = connection;
+        var workflow = Workflow(null, "{{manual.target}}");
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync();
+        var engine = new WorkflowEngine(db, NullLogger<WorkflowEngine>.Instance, services, Mock.Of<IExecutionNotifier>());
+        var result = await engine.ExecuteAsync(workflow, "manual", CancellationToken.None,
+            new Dictionary<string, string> { ["target"] = target });
+        result.Status.Should().Be(ExecutionStatus.Failed);
+        executor.Verify(e => e.ExecuteAsync(It.IsAny<StepExecutionContext>(), It.IsAny<JsonElement>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        var step = await db.StepExecutions.AsNoTracking().SingleAsync(s => s.StepId == "work");
+        step.Status.Should().Be(ExecutionStatus.Failed);
+        step.ErrorOutput.Should().Contain("{{manual.target}}").And.Contain("resolved to an empty value");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task NoConfiguredTarget_StillDispatchesLocally(string? target)
+    {
+        var executor = Executor("log");
+        var registry = new ActivityRegistry([Executor("manualTrigger").Object, executor.Object]);
+        var (db, services, connection) = TestDbContext.CreateWithScopedServices(registry);
+        await using var dbLifetime = db;
+        await using var servicesLifetime = services;
+        await using var connectionLifetime = connection;
+        var workflow = Workflow(null, target);
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync();
+        var engine = new WorkflowEngine(db, NullLogger<WorkflowEngine>.Instance, services, Mock.Of<IExecutionNotifier>());
+        var result = await engine.ExecuteAsync(workflow, "manual", CancellationToken.None);
+        result.Status.Should().Be(ExecutionStatus.Succeeded, result.ErrorMessage);
+        executor.Verify(e => e.ExecuteAsync(
+            It.Is<StepExecutionContext>(c => c.ResolvedMachine == null && c.TargetMachineId == null),
+            It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
     [InlineData("name")]
     [InlineData("hostname")]
     [InlineData("id")]

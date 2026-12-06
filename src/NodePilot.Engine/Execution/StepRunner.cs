@@ -201,6 +201,7 @@ internal sealed class StepRunner
 
         try
         {
+            VariableResolver.RequireExplicitTarget(node.Data.TargetMachineRaw, resolvedTargetMachine);
             credentialId = VariableResolver.ParseExplicitCredentialId(node.Data.CredentialRaw, resolvedCredential);
 
             var executor = stepRegistry.GetExecutor(node.Type ?? "unknown", stepScope.ServiceProvider);

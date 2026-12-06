@@ -32,6 +32,9 @@ exhaustive.
   endpoints serve that list without a key, so the test reported success while the key was
   rejected for real requests. It sends a small completion instead, capped at 16 output tokens;
   a reply without text still counts, because a reasoning model returns none at that budget.
+- A step whose target machine is given as a variable no longer runs on the NodePilot server when
+  that variable resolves to an empty value. The step fails with a target-resolution error
+  instead. An empty target field still means local execution.
 - Opening `C:\ProgramData\NodePilot` in Explorer no longer stops the next service start. Explorer
   offered an administrator without elevation "Continue", which gave that account full control of
   the data directory, and the service then refused to read its JWT key. The server setup, server
