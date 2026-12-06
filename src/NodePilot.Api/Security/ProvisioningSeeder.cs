@@ -81,13 +81,16 @@ public static class ProvisioningSeeder
             section => section,
             _ => RestoreConflictPolicy.Skip,
             StringComparer.OrdinalIgnoreCase);
+        // Settings are replaced as a whole or not at all; Skip would leave the seed's settings out.
+        policies[BackupSections.Settings] = RestoreConflictPolicy.Overwrite;
 
         BackupRestoreResult result;
         try
         {
             // No principal: this runs at first boot, before anyone has logged in. A restored
             // workflow that is enabled therefore needs one Publish before its triggers can fire.
-            result = await restore.RestoreAsync(content, passphrase, policies, restoredByUserId: null, ct);
+            result = await restore.RestoreAsync(
+                content, passphrase, policies, restoredByUserId: null, restore.CurrentSettingsEtag(), ct);
         }
         catch (BackupRestoreException ex)
         {

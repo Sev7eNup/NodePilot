@@ -157,7 +157,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
                 new ResourceAuthorizationService(restoringDb));
             await restore.RestoreAsync(backup, Passphrase,
                 new Dictionary<string, RestoreConflictPolicy> { [BackupSections.Workflows] = RestoreConflictPolicy.Overwrite },
-                RestoreActor, request.Token);
+                RestoreActor, null, request.Token);
 
             dst.ChangeTracker.Clear();
             (await dst.Workflows.SingleAsync(w => w.Id == workflowId, ct)).FolderId.Should().Be(privateFolder.Id);
@@ -204,7 +204,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, [BackupSections.Machines, BackupSections.Credentials]);
         using var dst = TestDbFactory.Create();
 
-        await Restore(dst).RestoreAsync(backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, ct);
+        await Restore(dst).RestoreAsync(backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, null, ct);
 
         var machines = await dst.ManagedMachines.AsNoTracking().OrderBy(machine => machine.Hostname).ToListAsync(ct);
         machines.Should().HaveCount(2);
@@ -227,7 +227,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         dst.GlobalVariables.Add(new GlobalVariable { Id = Guid.NewGuid(), Name = name, Value = "original" });
         await dst.SaveChangesAsync(ct);
 
-        await Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.GlobalVariables, RestoreConflictPolicy.Rename), RestoreActor, ct);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.GlobalVariables, RestoreConflictPolicy.Rename), RestoreActor, null, ct);
 
         var restored = await dst.GlobalVariables.SingleAsync(variable => variable.Value == "restored", ct);
         restored.Name.Length.Should().BeLessThanOrEqualTo(100);
@@ -257,7 +257,9 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var restore = new BackupRestoreService(restoring, _atRest, targetSettings,
             NullLogger<BackupRestoreService>.Instance, VersionProtector());
 
-        var action = () => restore.RestoreAsync(backup, Passphrase, new Dictionary<string, RestoreConflictPolicy>(), RestoreActor, ct);
+        var action = () => restore.RestoreAsync(backup, Passphrase,
+            Policy(BackupSections.Settings, RestoreConflictPolicy.Overwrite), RestoreActor,
+            restore.CurrentSettingsEtag(), ct);
 
         (await action.Should().ThrowAsync<BackupRestoreException>()).Which.Message.Should().Contain("newer settings were preserved");
         targetSettings.ReadSection("Stats")!["WindowDays"]!.GetValue<int>().Should().Be(90);
@@ -318,8 +320,10 @@ public sealed class BackupRestoreServiceTests : IDisposable
             var restore = new BackupRestoreService(restoringDb, _atRest, targetSettings,
                 NullLogger<BackupRestoreService>.Instance, VersionProtector(), hub, projection,
                 new ResourceAuthorizationService(restoringDb));
+            var policies = Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite);
+            policies[BackupSections.Settings] = RestoreConflictPolicy.Overwrite;
             var failure = await Record.ExceptionAsync(() => restore.RestoreAsync(backup, Passphrase,
-                Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite), RestoreActor, ct));
+                policies, RestoreActor, restore.CurrentSettingsEtag(), ct));
 
             dst.ChangeTracker.Clear();
             (await dst.Workflows.SingleAsync(w => w.Id == workflowId, ct)).FolderId.Should()
@@ -405,7 +409,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         await Restore(dst).RestoreAsync(backup, Passphrase,
             new Dictionary<string, RestoreConflictPolicy> { [BackupSections.Workflows] = RestoreConflictPolicy.Rename },
-            RestoreActor, ct);
+            RestoreActor, null, ct);
 
         dst.ChangeTracker.Clear();
         var restoredChild = await dst.Workflows.SingleAsync(w => w.Name == "Child (Restored 2)", ct);
@@ -430,7 +434,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         await Restore(dst).RestoreAsync(backup, Passphrase,
             new Dictionary<string, RestoreConflictPolicy> { [BackupSections.Workflows] = RestoreConflictPolicy.Skip },
-            RestoreActor, ct);
+            RestoreActor, null, ct);
 
         ChildWorkflowIds(await dst.Workflows.SingleAsync(w => w.Name == "Imported", ct)).Should().Equal(Guid.Empty);
         ChildWorkflowIds(await dst.Workflows.SingleAsync(w => w.Name == "Orphaned", ct)).Should().Equal(deletedChildId);
@@ -478,7 +482,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         {
             [BackupSections.Credentials] = RestoreConflictPolicy.Rename,
             [BackupSections.Machines] = RestoreConflictPolicy.Rename,
-        }, RestoreActor, CancellationToken.None);
+        }, RestoreActor, null, CancellationToken.None);
         var machine = await dst.ManagedMachines.SingleAsync(m => m.Id != machineId);
         var credential = await dst.Credentials.SingleAsync(c => c.Id != credentialId);
         var restored = JsonNode.Parse((await dst.Workflows.SingleAsync()).DefinitionJson);
@@ -496,7 +500,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, AllSections);
 
         using var dst = TestDbFactory.Create();
-        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         result.Sections.Should().Contain(r => r.Section == BackupSections.Workflows && r.Created == 1);
 
@@ -561,7 +565,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, [BackupSections.Users]);
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         var restored = dst.Users.Single(u => u.Username == alice.Username);
         restored.LastDirectorySyncAt.Should().Be(alice.LastDirectorySyncAt);
@@ -599,7 +603,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await src.SaveChangesAsync(ct);
         var backup = await ExportAsync(src, [BackupSections.Users]);
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, ct);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, ct);
         var membership = await dst.DirectoryMemberships.SingleAsync(m => m.UserId == userId, ct);
         if (freshnessOnly) membership.LastSeenAt = DateTime.UtcNow;
         else
@@ -613,7 +617,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         await Restore(dst).RestoreAsync(backup, Passphrase,
             new Dictionary<string, RestoreConflictPolicy> { [BackupSections.Users] = RestoreConflictPolicy.Overwrite },
-            RestoreActor, ct);
+            RestoreActor, null, ct);
 
         dst.ChangeTracker.Clear();
         (await dst.Users.SingleAsync(u => u.Id == userId, ct)).SecurityStamp.Should().Be(oldStamp + 1);
@@ -648,7 +652,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, [BackupSections.Folders]);
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         dst.SharedFolderPermissions.Should().ContainSingle(permission =>
             permission.PrincipalAuthority == issuer
@@ -674,7 +678,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         });
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         // The nested tree is restored (a fresh DB reuses the backup source ids).
         var restoredProd = dst.GlobalVariableFolders.Single(f => f.Path == "/Environment/Prod");
@@ -696,7 +700,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, AllSections);
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         dst.Workflows.Single(w => w.Name == "wf1").PublishedByUserId.Should().Be(RestoreActor);
     }
@@ -724,7 +728,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         await Restore(dst).RestoreAsync(
             backup, Passphrase, Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite),
-            RestoreActor, CancellationToken.None);
+            RestoreActor, null, CancellationToken.None);
 
         dst.Workflows.Single(w => w.Name == "wf1").PublishedByUserId.Should().Be(RestoreActor);
     }
@@ -739,7 +743,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, AllSections);
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), null, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), null, null, CancellationToken.None);
 
         dst.Workflows.Single(w => w.Name == "wf1").PublishedByUserId.Should().BeNull();
     }
@@ -752,8 +756,8 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, AllSections);
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
-        var second = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
+        var second = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         second.Sections.Single(r => r.Section == BackupSections.Workflows).Skipped.Should().Be(1);
         dst.Workflows.Count(w => w.Name == "wf1").Should().Be(1);
@@ -815,7 +819,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         using var dst = TestDbFactory.Create();
         var preview = await Restore(dst).PreviewAsync(backup, Passphrase, CancellationToken.None);
-        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         var section = WorkflowPreview(preview);
         (section.InBackup, section.New, section.Conflicts).Should().Be((2, 2, 0));
@@ -839,7 +843,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await dst.SaveChangesAsync();
 
         var preview = await Restore(dst).PreviewAsync(backup, Passphrase, CancellationToken.None);
-        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         WorkflowPreview(preview).Conflicts.Should().Be(1);
         var section = WorkflowResult(result);
@@ -879,7 +883,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var preview = await Restore(dst).PreviewAsync(backup, Passphrase, CancellationToken.None);
         WorkflowPreview(preview).Conflicts.Should().Be(1);
         var result = await Restore(dst).RestoreAsync(
-            backup, Passphrase, Policy(BackupSections.Workflows, policy), RestoreActor, CancellationToken.None);
+            backup, Passphrase, Policy(BackupSections.Workflows, policy), RestoreActor, null, CancellationToken.None);
 
         var workflows = await dst.Workflows.ToListAsync();
         workflows.Should().HaveCount(policy == RestoreConflictPolicy.Rename ? 3 : 2);
@@ -911,7 +915,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await dst.SaveChangesAsync();
 
         var preview = await Restore(dst).PreviewAsync(backup, Passphrase, CancellationToken.None);
-        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var result = await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         WorkflowPreview(preview).Conflicts.Should().Be(0);
         WorkflowResult(result).Created.Should().Be(2);
@@ -936,7 +940,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         var preview = await Restore(dst).PreviewAsync(backup, Passphrase, CancellationToken.None);
         var result = await Restore(dst).RestoreAsync(
-            backup, Passphrase, Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite), RestoreActor, CancellationToken.None);
+            backup, Passphrase, Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite), RestoreActor, null, CancellationToken.None);
 
         WorkflowPreview(preview).Conflicts.Should().Be(1);
         var section = WorkflowResult(result);
@@ -961,7 +965,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await dst.SaveChangesAsync();
 
         var result = await Restore(dst).RestoreAsync(
-            backup, Passphrase, Policy(BackupSections.Workflows, RestoreConflictPolicy.Rename), RestoreActor, CancellationToken.None);
+            backup, Passphrase, Policy(BackupSections.Workflows, RestoreConflictPolicy.Rename), RestoreActor, null, CancellationToken.None);
 
         var section = WorkflowResult(result);
         (section.Created, section.Renamed).Should().Be((1, 1));
@@ -984,7 +988,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         dst.Users.Add(existing);
         await dst.SaveChangesAsync();
 
-        await Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Users, RestoreConflictPolicy.Overwrite), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Users, RestoreConflictPolicy.Overwrite), RestoreActor, null, CancellationToken.None);
 
         var after = dst.Users.Single(u => u.Username == "admin");
         after.Role.Should().Be(UserRole.Admin);              // overwritten from backup
@@ -1025,7 +1029,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var act = () => Restore(dst).RestoreAsync(
             backup, Passphrase,
             Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite),
-            RestoreActor, CancellationToken.None);
+            RestoreActor, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<BackupRestoreException>().WithMessage("*locked*");
         var after = await dst.Workflows.AsNoTracking().SingleAsync(w => w.Id == original.Id);
@@ -1061,7 +1065,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await Restore(dst).RestoreAsync(
             backup, Passphrase,
             Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite),
-            RestoreActor, CancellationToken.None);
+            RestoreActor, null, CancellationToken.None);
 
         dst.ChangeTracker.Clear();
         var restored = await dst.Workflows.SingleAsync(w => w.Id == existing.Id);
@@ -1092,7 +1096,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         dst.Users.Add(new User { Id = sharedUserId, Username = "admin", Role = UserRole.Admin, PasswordHash = "h", IsActive = true });
         await dst.SaveChangesAsync();
 
-        var act = () => Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Users, RestoreConflictPolicy.Overwrite), RestoreActor, CancellationToken.None);
+        var act = () => Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Users, RestoreConflictPolicy.Overwrite), RestoreActor, null, CancellationToken.None);
         await act.Should().ThrowAsync<BackupRestoreException>().WithMessage("*no active Admin*");
     }
 
@@ -1137,7 +1141,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await dst.SaveChangesAsync();
 
         var act = () => Restore(dst).RestoreAsync(
-            backup, Passphrase, Policy(BackupSections.Users, policy), RestoreActor, CancellationToken.None);
+            backup, Passphrase, Policy(BackupSections.Users, policy), RestoreActor, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<BackupRestoreException>()
             .WithMessage("*different identity*never merged by username*");
@@ -1188,7 +1192,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var act = () => Restore(dst).RestoreAsync(
             backup, Passphrase,
             Policy(BackupSections.Users, RestoreConflictPolicy.Overwrite),
-            RestoreActor, CancellationToken.None);
+            RestoreActor, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<BackupRestoreException>()
             .WithMessage("*different identity*never merged by username*");
@@ -1235,7 +1239,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await dst.SaveChangesAsync();
 
         var act = () => Restore(dst).RestoreAsync(
-            backup, Passphrase, Policy(BackupSections.Users, policy), RestoreActor, CancellationToken.None);
+            backup, Passphrase, Policy(BackupSections.Users, policy), RestoreActor, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<BackupRestoreException>()
             .WithMessage($"*source id {sharedUserId} belongs to a different target identity*");
@@ -1256,7 +1260,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, [BackupSections.Workflows]);
 
         using var dst = TestDbFactory.Create();
-        var act = () => Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var act = () => Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
         await act.Should().ThrowAsync<BackupRestoreException>().WithMessage("*unresolvable*");
     }
 
@@ -1275,7 +1279,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var tampered = Encoding.UTF8.GetBytes(env.ToJsonString());
 
         using var dst = TestDbFactory.Create();
-        var act = () => Restore(dst).RestoreAsync(tampered, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var act = () => Restore(dst).RestoreAsync(tampered, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
         await act.Should().ThrowAsync<BackupFormatException>().WithMessage("*authentication*");
     }
 
@@ -1287,7 +1291,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, AllSections);
 
         using var dst = TestDbFactory.Create();
-        var act = () => Restore(dst).RestoreAsync(backup, "wrong-passphrase-x", Empty(), RestoreActor, CancellationToken.None);
+        var act = () => Restore(dst).RestoreAsync(backup, "wrong-passphrase-x", Empty(), RestoreActor, null, CancellationToken.None);
         await act.Should().ThrowAsync<BackupRestoreException>().WithMessage("*assphrase*");
     }
 
@@ -1307,7 +1311,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
 
         using var dst = TestDbFactory.Create();
         var act = () => Restore(dst).RestoreAsync(
-            incomplete, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+            incomplete, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<BackupRestoreException>()
             .WithMessage("*incomplete*");
@@ -1332,7 +1336,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         });
         await dst.SaveChangesAsync();
 
-        var act = () => Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Folders, RestoreConflictPolicy.Rename), RestoreActor, CancellationToken.None);
+        var act = () => Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Folders, RestoreConflictPolicy.Rename), RestoreActor, null, CancellationToken.None);
         await act.Should().NotThrowAsync();
 
         var team = dst.SharedWorkflowFolders
@@ -1363,7 +1367,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         });
         await dst.SaveChangesAsync();
 
-        await Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Folders, RestoreConflictPolicy.Rename), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Policy(BackupSections.Folders, RestoreConflictPolicy.Rename), RestoreActor, null, CancellationToken.None);
 
         var renamedTeam = dst.SharedWorkflowFolders.Single(f => f.Name == "team (Restored 2)");
         renamedTeam.Path.Should().Be("/team (Restored 2)");
@@ -1397,7 +1401,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await dst.SaveChangesAsync();
 
         await Restore(dst).RestoreAsync(backup, Passphrase,
-            Policy(BackupSections.GlobalVariableFolders, RestoreConflictPolicy.Rename), RestoreActor, CancellationToken.None);
+            Policy(BackupSections.GlobalVariableFolders, RestoreConflictPolicy.Rename), RestoreActor, null, CancellationToken.None);
 
         var renamedEnv = dst.GlobalVariableFolders.Single(f => f.Name == "Environment (Restored 2)");
         renamedEnv.Path.Should().Be("/Environment (Restored 2)");
@@ -1426,11 +1430,148 @@ public sealed class BackupRestoreServiceTests : IDisposable
         using var dst = TestDbFactory.Create();
         var restore = new BackupRestoreService(
             dst, _atRest, dstWriter, NullLogger<BackupRestoreService>.Instance, VersionProtector());
-        await restore.RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        var result = await restore.RestoreAsync(backup, Passphrase,
+            Policy(BackupSections.Settings, RestoreConflictPolicy.Overwrite), RestoreActor,
+            restore.CurrentSettingsEtag(), CancellationToken.None);
 
+        result.Settings!.Applied.Should().BeTrue();
         var after = dstWriter.ReadOrEmpty();
         after.ContainsKey("Foo").Should().BeFalse("an override absent from the backup must be removed (replace, not merge)");
         after["Smtp"]!["Port"]!.GetValue<int>().Should().Be(2525);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(RestoreConflictPolicy.Skip)]
+    [InlineData(RestoreConflictPolicy.Rename)]
+    public async Task Restore_Settings_WithoutOverwrite_KeepsTheRuntimeFileUntouched(RestoreConflictPolicy? policy)
+    {
+        var srcWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        srcWriter.MutateAndWrite(root => root["Smtp"] = new JsonObject { ["Port"] = 2525 });
+        using var src = TestDbFactory.Create();
+        var backup = (await new BackupService([new SettingsBackupPart(srcWriter, _atRest)], src)
+            .ExportAsync([BackupSections.Settings], Passphrase, "admin", CancellationToken.None)).Content;
+
+        var dstWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        dstWriter.MutateAndWrite(root => { root["Foo"] = new JsonObject { ["x"] = 1 }; root["Smtp"] = new JsonObject { ["Port"] = 25 }; });
+        var before = File.ReadAllText(dstWriter.OverridesPath);
+
+        using var dst = TestDbFactory.Create();
+        var restore = new BackupRestoreService(
+            dst, _atRest, dstWriter, NullLogger<BackupRestoreService>.Instance, VersionProtector());
+        var result = await restore.RestoreAsync(backup, Passphrase,
+            policy is { } chosen ? Policy(BackupSections.Settings, chosen) : Empty(),
+            RestoreActor, null, CancellationToken.None);
+
+        result.Settings!.Applied.Should().BeFalse();
+        File.ReadAllText(dstWriter.OverridesPath).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task Restore_SettingsOverwrite_SettingsChangedSinceThePreview_IsRefusedAndKeepsTheFile()
+    {
+        var srcWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        srcWriter.MutateAndWrite(root => root["Smtp"] = new JsonObject { ["Port"] = 2525 });
+        using var src = TestDbFactory.Create();
+        var backup = (await new BackupService([new SettingsBackupPart(srcWriter, _atRest)], src)
+            .ExportAsync([BackupSections.Settings], Passphrase, "admin", CancellationToken.None)).Content;
+
+        var dstWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        dstWriter.MutateAndWrite(root => root["Smtp"] = new JsonObject { ["Port"] = 25 });
+        using var dst = TestDbFactory.Create();
+        var restore = new BackupRestoreService(
+            dst, _atRest, dstWriter, NullLogger<BackupRestoreService>.Instance, VersionProtector());
+        var preview = await restore.PreviewAsync(backup, Passphrase, CancellationToken.None);
+        preview.SettingsChanges!.Removed.Should().BeEmpty();
+        preview.SettingsChanges.Etag.Should().Be(restore.CurrentSettingsEtag());
+
+        // Saved on the target after the preview: the preview never showed that it would be removed.
+        dstWriter.MutateAndWrite(root => root["Stats"] = new JsonObject { ["WindowDays"] = 30 });
+
+        var action = () => restore.RestoreAsync(backup, Passphrase,
+            Policy(BackupSections.Settings, RestoreConflictPolicy.Overwrite), RestoreActor,
+            preview.SettingsChanges.Etag, CancellationToken.None);
+
+        (await action.Should().ThrowAsync<BackupRestoreException>())
+            .Which.Message.Should().Contain("changed since the preview");
+        dstWriter.ReadSection("Stats")!["WindowDays"]!.GetValue<int>().Should().Be(30);
+        dstWriter.ReadSection("Smtp")!["Port"]!.GetValue<int>().Should().Be(25);
+    }
+
+    [Fact]
+    public async Task Restore_SettingsOverwrite_WithoutThePreviewEtag_IsRefused()
+    {
+        var srcWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        srcWriter.MutateAndWrite(root => root["Smtp"] = new JsonObject { ["Port"] = 2525 });
+        using var src = TestDbFactory.Create();
+        var backup = (await new BackupService([new SettingsBackupPart(srcWriter, _atRest)], src)
+            .ExportAsync([BackupSections.Settings], Passphrase, "admin", CancellationToken.None)).Content;
+
+        var dstWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        dstWriter.MutateAndWrite(root => root["Smtp"] = new JsonObject { ["Port"] = 25 });
+        using var dst = TestDbFactory.Create();
+        var restore = new BackupRestoreService(
+            dst, _atRest, dstWriter, NullLogger<BackupRestoreService>.Instance, VersionProtector());
+
+        var action = () => restore.RestoreAsync(backup, Passphrase,
+            Policy(BackupSections.Settings, RestoreConflictPolicy.Overwrite), RestoreActor, null, CancellationToken.None);
+
+        (await action.Should().ThrowAsync<BackupRestoreException>())
+            .Which.Message.Should().Contain("requires the settings ETag");
+        dstWriter.ReadSection("Smtp")!["Port"]!.GetValue<int>().Should().Be(25);
+    }
+
+    [Fact]
+    public async Task Preview_Settings_NamesChangedAndRemovedKeysAndComparesSecretsByValue()
+    {
+        var srcWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        srcWriter.MutateAndWrite(root => root["Smtp"] = new JsonObject
+        {
+            ["Port"] = 2525,
+            ["Host"] = "mail.example.test",
+            ["Password"] = EncryptingJsonConfigurationProvider.EncryptForPersist("same-secret", _atRest),
+            ["From"] = "ops@example.test",
+        });
+        using var src = TestDbFactory.Create();
+        var backup = (await new BackupService([new SettingsBackupPart(srcWriter, _atRest)], src)
+            .ExportAsync([BackupSections.Settings], Passphrase, "admin", CancellationToken.None)).Content;
+
+        var dstWriter = new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance);
+        dstWriter.MutateAndWrite(root =>
+        {
+            root["Smtp"] = new JsonObject
+            {
+                ["Port"] = 25,
+                ["Host"] = "mail.example.test",
+                ["Password"] = EncryptingJsonConfigurationProvider.EncryptForPersist("same-secret", _atRest),
+            };
+            root["Authentication"] = new JsonObject { ["Ldap"] = new JsonObject { ["Server"] = "dc01.example.test" } };
+        });
+
+        using var dst = TestDbFactory.Create();
+        var preview = await new BackupRestoreService(
+                dst, _atRest, dstWriter, NullLogger<BackupRestoreService>.Instance, VersionProtector())
+            .PreviewAsync(backup, Passphrase, CancellationToken.None);
+
+        preview.SettingsChanges!.Changed.Should().Equal("Smtp:Port");
+        preview.SettingsChanges.Removed.Should().Equal("Authentication:Ldap:Server");
+        var section = preview.Sections.Single(s => s.Section == BackupSections.Settings);
+        section.InBackup.Should().Be(4);
+        section.New.Should().Be(1, "only Smtp:From is absent from the target");
+        section.Conflicts.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Preview_WithoutSettingsSection_ReportsNoSettingsChanges()
+    {
+        using var src = TestDbFactory.Create();
+        await SeedFullAsync(src);
+        var backup = await ExportAsync(src, [BackupSections.Workflows]);
+        using var dst = TestDbFactory.Create();
+
+        var preview = await Restore(dst).PreviewAsync(backup, Passphrase, CancellationToken.None);
+
+        preview.SettingsChanges.Should().BeNull();
     }
 
     [Fact]
@@ -1461,7 +1602,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         var backup = await ExportAsync(src, [BackupSections.Workflows]);
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         (await dst.Workflows.SingleAsync()).MaxConcurrentExecutions.Should().Be(5);
     }
@@ -1489,7 +1630,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         await Restore(dst).RestoreAsync(
             backup, Passphrase,
             Policy(BackupSections.Workflows, RestoreConflictPolicy.Overwrite),
-            RestoreActor, CancellationToken.None);
+            RestoreActor, null, CancellationToken.None);
 
         dst.ChangeTracker.Clear();
         (await dst.Workflows.SingleAsync()).MaxConcurrentExecutions.Should().Be(3);
@@ -1513,7 +1654,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         });
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         (await dst.Workflows.SingleAsync()).MaxConcurrentExecutions.Should().BeNull();
     }
@@ -1536,7 +1677,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
         });
 
         using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, CancellationToken.None);
 
         (await dst.Workflows.SingleAsync()).MaxConcurrentExecutions.Should().BeNull();
     }
@@ -1557,7 +1698,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
             var interceptor = new PauseRestoreCommit();
             using var dst = new NodePilotDbContext(new DbContextOptionsBuilder<NodePilotDbContext>()
                 .UseSqlite(connection).AddInterceptors(interceptor).Options);
-            var restore = Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, timeout.Token);
+            var restore = Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, timeout.Token);
             Task<IDisposable>? shared = null;
             Task<IDisposable>? global = null;
             try
@@ -1623,7 +1764,7 @@ public sealed class BackupRestoreServiceTests : IDisposable
             Task<BackupRestoreResult> restore;
             using (await gate.AcquireAsync(timeout.Token))
             {
-                restore = Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, timeout.Token);
+                restore = Restore(dst).RestoreAsync(backup, Passphrase, Empty(), RestoreActor, null, timeout.Token);
                 restore.IsCompleted.Should().BeFalse("restore must wait before reading the target tree");
                 AddFolder(writer);
                 await writer.SaveChangesAsync(timeout.Token);

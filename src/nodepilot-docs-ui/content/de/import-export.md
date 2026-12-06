@@ -112,6 +112,7 @@ Der komplette Konfigurations-Payload inklusive Metadaten und Sektionsliste wird 
 - Läuft in EF-Execution-Strategy-gekapselter Transaktion in Abhängigkeitsreihenfolge mit ID-Remap.
 - Bricht den gesamten Restore ab und rollt ihn zurück, wenn eine gewählte Sektion eine Warnung erzeugt oder nicht vollständig wiederhergestellt werden kann; Settings-Dateiänderungen werden bei einem fehlgeschlagenen DB-Commit kompensiert.
 - Konflikt-Policy: `skip` / `rename` / `overwrite`. Die meisten Sektionen matchen per Name; Workflows matchen zuerst per Id und dann per Name innerhalb ihres Zielordners, weil Workflow-Namen nicht eindeutig sind. Eine unbekannte Policy oder ein unbekannter Sektionsname lehnt den Restore mit 400 ab, statt still auf `skip` zurückzufallen.
+- Die Einstellungen sind die Ausnahme: Die Laufzeit-Einstellungsdatei wird als Ganzes ersetzt oder gar nicht. Nur `overwrite` für die Sektion `settings` ersetzt sie; `skip` (der Standard) und `rename` lassen jede Laufzeit-Einstellung, wie sie ist. Die Vorschau nennt die Konfigurationsschlüssel, die ein Überschreiben ändern würde, und die, die es entfernen würde, weil das Backup sie nicht enthält, und liefert den Stand der Einstellungsdatei, mit dem sie verglichen hat (`settingsChanges.etag`). Ein Überschreiben muss diesen Wert als `settingsEtag` zurückschicken (CLI: `--settings-etag`); haben sich die Einstellungen seit der Vorschau geändert, wird der Restore mit `409` abgelehnt und eine neue Vorschau ist nötig.
 - Last-Admin-Schutz.
 
 ### Endpoints & CLI

@@ -107,7 +107,7 @@ public sealed class BackupAlertingTests : IDisposable
         await using var dst = TestDbFactory.Create();
         // Fresh DB must contain the referenced workflow so the target remaps (the export's
         // DependsOn pulled it in).
-        var result = await Restore(dst).RestoreAsync(bytes, Passphrase, AllSkip(), RestoreActor, CancellationToken.None);
+        var result = await Restore(dst).RestoreAsync(bytes, Passphrase, AllSkip(), RestoreActor, null, CancellationToken.None);
 
         result.Sections.Should().Contain(r => r.Section == BackupSections.Alerting && r.Created == 1);
         var restored = await dst.NotificationRules.Include(r => r.Routes).Include(r => r.Targets)
@@ -146,7 +146,7 @@ public sealed class BackupAlertingTests : IDisposable
         }
 
         await using var dst = TestDbFactory.Create();
-        await Restore(dst).RestoreAsync(bytes, Passphrase, AllSkip(), RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(bytes, Passphrase, AllSkip(), RestoreActor, null, CancellationToken.None);
 
         var restored = await dst.NotificationRules.Include(r => r.Routes).SingleAsync(r => r.Name == "prod-failures");
         restored.Kind.Should().Be(NotificationRuleKind.Custom);
@@ -176,7 +176,7 @@ public sealed class BackupAlertingTests : IDisposable
         var section = preview.Sections.Single(s => s.Section == BackupSections.Alerting);
         (section.InBackup, section.New, section.Conflicts).Should().Be((3, 2, 1));
 
-        var result = await Restore(dst).RestoreAsync(bytes, Passphrase, AllSkip(), RestoreActor, CancellationToken.None);
+        var result = await Restore(dst).RestoreAsync(bytes, Passphrase, AllSkip(), RestoreActor, null, CancellationToken.None);
         var restored = result.Sections.Single(r => r.Section == BackupSections.Alerting);
         (restored.Created, restored.Skipped).Should().Be((section.New, section.Conflicts));
     }
@@ -243,7 +243,7 @@ public sealed class BackupAlertingTests : IDisposable
 
         var policies = AllSkip();
         policies[BackupSections.Alerting] = policy;
-        await Restore(dst).RestoreAsync(bytes, Passphrase, policies, RestoreActor, CancellationToken.None);
+        await Restore(dst).RestoreAsync(bytes, Passphrase, policies, RestoreActor, null, CancellationToken.None);
 
         dst.ChangeTracker.Clear();
         var rule = await dst.NotificationRules.Include(r => r.Routes).Include(r => r.Targets)
