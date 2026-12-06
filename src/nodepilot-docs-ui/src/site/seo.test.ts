@@ -58,7 +58,8 @@ describe('website SEO contract', () => {
       if (['impressum', 'datenschutz'].includes(page.route.page)) expect(document.querySelectorAll('link[hreflang]')).toHaveLength(0)
       else expect(document.querySelectorAll('link[hreflang]')).toHaveLength(3)
     }
-  })
+    // Renders every listed page of the bilingual site, not a single unit of work.
+  }, 30_000)
 
   it('sends visitors of other languages to English and names the project as publisher', () => {
     const { document } = parseHTML(shell)
