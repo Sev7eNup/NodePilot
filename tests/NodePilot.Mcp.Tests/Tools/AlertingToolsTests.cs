@@ -77,6 +77,19 @@ public sealed class AlertingToolsTests
         json.Should().Contain(id.ToString()).And.Contain("\"created\":true");
         var body = api.Server.LogEntries.Last().RequestMessage!.Body!;
         body.Should().Contain("ExecutionCancelled").And.Contain("GenericWebhook").And.Contain("https://hook");
+        body.Should().Contain("\"isEnabled\":false", "a new rule starts disabled, as in the UI");
+    }
+
+    [Fact]
+    public async Task CreateAlertingRule_Enabled_PostsAnEnabledRule()
+    {
+        using var api = new TestApi();
+        api.Server.Given(Request.Create().WithPath("/api/alerting/rules").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(201).WithBodyAsJson(RuleJson(Guid.NewGuid(), "NewRule")));
+
+        await new AlertingTools(api.Client()).CreateAlertingRule("NewRule", "ExecutionFailed", emails: "ops@x", enabled: true);
+
+        api.Server.LogEntries.Last().RequestMessage!.Body!.Should().Contain("\"isEnabled\":true");
     }
 
     [Fact]

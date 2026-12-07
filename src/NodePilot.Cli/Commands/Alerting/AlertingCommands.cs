@@ -66,14 +66,14 @@ public class AlertingWriteSettings : GlobalSettings
     [CommandOption("--name <NAME>")] public string? Name { get; set; }
     [CommandOption("--description <TEXT>")] public string? Description { get; set; }
     [CommandOption("--disabled")]
-    [Description("Create/keep the rule disabled (default enabled).")]
+    [Description("Disable the rule on update. New rules start disabled anyway.")]
     public bool Disabled { get; set; }
     [CommandOption("--enabled")]
-    [Description("Force-enable the rule (overrides --disabled on update).")]
+    [Description("Enable the rule. New rules start disabled without it; on update it overrides --disabled.")]
     public bool Enabled { get; set; }
 
     [CommandOption("--event-types <LIST>")]
-    [Description("Comma-separated event types. Execution/workflow-scoped: ExecutionFailed,ExecutionSucceeded,ExecutionCancelled,ExecutionRunningLong,ExecutionQueuedLong,ScheduleMissed,WorkflowNoRecentSuccess,CredentialFailure. Global signals: ServiceStale,MachineUnreachable,BacklogHigh,PendingHigh,CancelRateHigh,CredentialExpiring.")]
+    [Description("Comma-separated event types: ExecutionFailed,ExecutionSucceeded,ExecutionCancelled,ExecutionRunningLong,ExecutionQueuedLong,CredentialFailure. Service, machine, backlog and schedule signals are system policies (np system-alert), not custom rules.")]
     public string? EventTypes { get; set; }
 
     [CommandOption("--filter-json <JSON>")]
@@ -122,8 +122,9 @@ public sealed class AlertingCreateCommand : BaseCommand<AlertingWriteSettings>
         if (routes.Count == 0) { writer.Error("At least one --email or --webhook is required."); return ExitCodes.Error; }
 
         var scope = s.Scope ?? "Global";
+        // New rules start disabled, as in the UI, until --enabled says otherwise.
         var req = new SaveNotificationRuleRequest(
-            s.Name, s.Description, !s.Disabled,
+            s.Name, s.Description, s.Enabled,
             AlertingCommandHelpers.SplitEvents(s.EventTypes), s.FilterJson, scope,
             s.CooldownMinutes ?? 0, s.MinOccurrences ?? 1, s.OccurrenceWindowMinutes ?? 0,
             routes, AlertingCommandHelpers.BuildTargets(scope, s.Folders, s.Workflows), s.DedupKeyTemplate);

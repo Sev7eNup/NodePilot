@@ -203,7 +203,7 @@ public static class CommandRegistration
             a.AddCommand<AlertingCatalogCommand>("catalog").WithDescription("Show the rule vocabulary: event types, filter fields, channels.");
             a.AddCommand<AlertingListCommand>("list").WithDescription("List all alerting rules.");
             a.AddCommand<AlertingGetCommand>("get").WithDescription("Show one alerting rule.");
-            a.AddCommand<AlertingCreateCommand>("create").WithDescription("Create an alerting rule (Admin only).");
+            a.AddCommand<AlertingCreateCommand>("create").WithDescription("Create an alerting rule, disabled unless --enabled (Admin only).");
             a.AddCommand<AlertingUpdateCommand>("update").WithDescription("Update an alerting rule (Admin only).");
             a.AddCommand<AlertingDeleteCommand>("delete").WithDescription("Delete an alerting rule (Admin only).");
             a.AddCommand<AlertingTestFireCommand>("test-fire").WithDescription("Send a test notification through a rule's routes (Admin only).");

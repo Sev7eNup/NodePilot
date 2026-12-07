@@ -51,10 +51,10 @@ public sealed class AlertingTools
     }
 
     [McpServerTool(Name = "create_alerting_rule")]
-    [Description("Create an alerting rule (Admin only). Notifies via the given routes when a matching event occurs.")]
+    [Description("Create an alerting rule (Admin only). Notifies via the given routes when a matching event occurs. The rule starts disabled unless enabled=true.")]
     public async Task<object> CreateAlertingRule(
         [Description("Rule name.")] string name,
-        [Description("Comma-separated event types. Execution/workflow-scoped: ExecutionFailed,ExecutionSucceeded,ExecutionCancelled,ExecutionRunningLong,ExecutionQueuedLong,ScheduleMissed,WorkflowNoRecentSuccess,CredentialFailure. Global signals: ServiceStale,MachineUnreachable,BacklogHigh,PendingHigh,CancelRateHigh,CredentialExpiring.")] string eventTypes,
+        [Description("Comma-separated event types: ExecutionFailed,ExecutionSucceeded,ExecutionCancelled,ExecutionRunningLong,ExecutionQueuedLong,CredentialFailure. Service, machine, backlog and schedule signals are system policies (the *_system_alert_* tools), not custom rules.")] string eventTypes,
         [Description("Optional description.")] string? description = null,
         [Description("Optional filter expression JSON (condition AST, operands of source 'event').")] string? filterExpressionJson = null,
         [Description("Global | Folders | Workflows (default Global).")] string scopeKind = "Global",
@@ -66,10 +66,11 @@ public sealed class AlertingTools
         [Description("Min occurrences before firing — flap suppression (default 1).")] int minOccurrences = 1,
         [Description("Occurrence window minutes for min-occurrences (default 0).")] int occurrenceWindowMinutes = 0,
         [Description("Optional dedup grouping template, e.g. '{{eventType}}:{{workflowId}}'.")] string? dedupKeyTemplate = null,
+        [Description("Enable the rule right away (default false: new rules start disabled, as in the UI).")] bool enabled = false,
         CancellationToken cancellationToken = default)
     {
         var req = new SaveNotificationRuleRequest(
-            name, description, true, Split(eventTypes), filterExpressionJson, scopeKind,
+            name, description, enabled, Split(eventTypes), filterExpressionJson, scopeKind,
             cooldownMinutes, minOccurrences, occurrenceWindowMinutes,
             BuildRoutes(emails, webhooks), BuildTargets(scopeKind, folderIds, workflowIds), dedupKeyTemplate);
         var rule = await ApiErrorMapper.Guard(() => _api.CreateAlertingRuleAsync(req, cancellationToken));
