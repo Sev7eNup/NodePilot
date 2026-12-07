@@ -605,6 +605,7 @@ internal static class PowerShellActivitySupport
 
         var work = StripMarkerLine(output, ErrorMarker);
         work = StripMarkerLine(work, PowerShellScriptWrapper.StartMarker);
+        work = StripMarkerLine(work, PowerShellScriptWrapper.EndMarker);
 
         // A marker's value is the first following line of the expected shape, not everything
         // after it: a program the script started without a new window can write into the same

@@ -323,17 +323,16 @@ public class ProcessExecutionEngine : IPowerShellExecutionEngine
             sw.Stop();
             if (budget.Exceeded) return EngineFailure(budget.Error, sw.Elapsed);
             var stdoutText = stdout.Text;
-            var stderrText = StripSerializedStreams(stderr.Text).TrimEnd();
             return new PowerShellExecutionResult
             {
                 // Error-based success, as over WinRM (!HadErrors): the script failed if it wrote
-                // any error record (ErrorMarker from the bootstrap or the wrapper's catch) or never
-                // started. `exit N` is not a failure; its code goes to ExitCode.
-                Success = DidExecute(stdoutText)
-                          && !stdoutText.Contains(PowerShellScriptWrapper.ErrorMarker, StringComparison.Ordinal),
+                // any error record (ErrorMarker from the bootstrap or the wrapper's catch), never
+                // started, or its process ended before the script did. `exit N` is not a failure;
+                // its code goes to ExitCode.
+                Success = Succeeded(stdoutText),
                 ExitCode = process.ExitCode,
                 Output = stdoutText.TrimEnd(),
-                Error = DidExecute(stdoutText) ? stderrText : DescribeMissingExecution(stderrText),
+                Error = DescribeError(stdoutText, StripSerializedStreams(stderr.Text).TrimEnd(), process.ExitCode),
                 TimedOut = false,
                 Duration = sw.Elapsed,
             };
@@ -462,12 +461,9 @@ public class ProcessExecutionEngine : IPowerShellExecutionEngine
 
             var exitCode = launched.GetExitCode();
             // Error-based success (see non-isolated path): fail on any error record
-            // (ErrorMarker) or on a script that never started, not on `exit N`.
-            var success = DidExecute(stdout)
-                          && !stdout.Contains(PowerShellScriptWrapper.ErrorMarker, StringComparison.Ordinal);
-            var error = StripSerializedStreams(stderr).TrimEnd();
-            if (!DidExecute(stdout))
-                error = DescribeMissingExecution(error);
+            // (ErrorMarker), on a script that never started or did not finish, not on `exit N`.
+            var success = Succeeded(stdout);
+            var error = DescribeError(stdout, StripSerializedStreams(stderr).TrimEnd(), exitCode);
 
             // Heuristic-only attribution (no completion-port): if a cap was set and the script
             // actually FAILED (a terminating error — e.g. an OutOfMemory throw under a memory cap),
@@ -589,6 +585,26 @@ public class ProcessExecutionEngine : IPowerShellExecutionEngine
     /// </summary>
     private static bool DidExecute(string stdout)
         => stdout.Contains(PowerShellScriptWrapper.StartMarker, StringComparison.Ordinal);
+
+    /// <summary>
+    /// True when the wrapper's end marker reached stdout. Without it the process was killed or
+    /// ended itself while the script ran, whatever its exit code says.
+    /// </summary>
+    private static bool DidFinish(string stdout)
+        => stdout.Contains(PowerShellScriptWrapper.EndMarker, StringComparison.Ordinal);
+
+    private static bool Succeeded(string stdout)
+        => DidExecute(stdout) && DidFinish(stdout)
+           && !stdout.Contains(PowerShellScriptWrapper.ErrorMarker, StringComparison.Ordinal);
+
+    private static string DescribeError(string stdout, string stderr, int exitCode)
+    {
+        if (!DidExecute(stdout)) return DescribeMissingExecution(stderr);
+        if (DidFinish(stdout)) return stderr;
+
+        var reason = $"The PowerShell process ended (exit code {exitCode}) before the script finished.";
+        return string.IsNullOrWhiteSpace(stderr) ? reason : stderr + Environment.NewLine + reason;
+    }
 
     /// <summary>
     /// Error text for a script that never started. stderr carries the parser error in the common

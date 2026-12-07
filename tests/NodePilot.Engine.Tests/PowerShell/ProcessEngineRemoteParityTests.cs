@@ -155,6 +155,19 @@ public class ProcessEngineRemoteParityTests
     }
 
     [Theory]
+    [InlineData(false, "Stop-Process -Id $PID -Force")]
+    [InlineData(true, "Stop-Process -Id $PID -Force")]
+    [InlineData(false, "[Environment]::Exit(0)")]
+    [InlineData(true, "[Environment]::Exit(0)")]
+    public async Task ProcessEndingWhileTheScriptRuns_FailsTheStep(bool isolated, string ending)
+    {
+        var result = await RunAsync($"$x = 'a'; {ending}; $after = 'y'", isolated);
+
+        result.Success.Should().BeFalse("the script never reached its end, whatever the exit code says");
+        result.ErrorOutput.Should().Contain("before the script finished");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task TopLevelReturn_AfterAFailedNativeCommand_IsGatedBySuccessExitCodes(bool isolated)
