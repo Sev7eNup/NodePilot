@@ -167,6 +167,8 @@ Der Setup-Token geht in das Profil des Benutzers, der den Installer **gestartet*
 
 Scheitert die Provisionierung, meldet der Installer das mit einem Verweis auf sein Log unter `%TEMP%\nodepilot-provision.log` und startet die Shell nicht — statt eine erfolgreiche Installation zu melden, die anschließend nicht startet. Ursachen und Abhilfen stehen im [Desktop-Troubleshooting](https://github.com/Sev7eNup/NodePilot/blob/main/docs/desktop-troubleshooting.md), eine Übersicht aller Logdateien unter [Logs & Diagnose](logs).
 
+Die Desktop-Setups 1.5.1 bis 1.5.5 zeigen nach einer Neuinstallation ein dunkles Fenster statt der Ersteinrichtung, der erste Administrator lässt sich dort nicht anlegen. Abhilfe: das Desktop-Setup 1.5.6 oder neuer über die betroffene Installation installieren. Die Daten bleiben erhalten, und weil noch kein Administrator existiert, erscheint beim nächsten Start die Einrichtungsseite.
+
 ## Dokumentation auf dem Gerät
 
 Das Paket bringt diese Dokumentation mit; die API liefert sie unter `/docs` aus. Der

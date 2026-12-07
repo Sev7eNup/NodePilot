@@ -99,7 +99,10 @@ remain committed on partial success or cancellation; retain the fallback and rer
 Use a maintenance window and pause secret/configuration changes and restore/import operations.
 Start every node with active+legacy providers first; encrypted runtime settings can already use
 the fallback during bootstrap. In HA, run the endpoint on each node with its own runtime file:
-database rows are shared, but a clean response covers only that node's local files. External
+database rows are shared, but a clean response covers only that node's local files. Only the
+leader accepts the call (a follower answers `503 follower_node`), so run it on the leader, then
+stop the service there so the next node takes over, start it again, and repeat until every node
+had its turn. External
 exported backups are not rewritten; retain their recovery key or replace those backups before
 retiring the old key permanently.
 

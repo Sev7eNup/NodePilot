@@ -92,12 +92,14 @@ from exhausting thread-pool / DB-pool resources for everyone else.
 
 ### H-4 — Account Lockout + Static-Cache Lifecycle
 Two separate concerns under the same finding:
-1. Login: 10 failures in 15 minutes locks the account for 15 minutes.
+1. Login: ten consecutive failed passwords lock the account for 15 minutes. The counter has no
+   time window; only a successful login resets it. Attempts during the lock are refused without
+   being counted, and after the lock expires the next failed password locks the account again.
 2. Engine: the three static dicts (`_runningExecutions`, `_debugHandles`, `_userExecutionCounts`) are atomically cleaned in `finally`.
 
 - [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — `LockoutFailureThreshold` / `LockoutDuration`
-- [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — branch logic: locked / lockout-just-expired / fresh-failure
-- [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — failure-counter increment on bad password
+- [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — `TryReserveUserAttemptAsync`: refuses a locked account, otherwise counts the attempt before the password check and sets the lock at the threshold in one statement
+- [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — `ReleaseUserAttemptAsync`: takes back an attempt that turned out not to be a password failure, such as a disabled account
 - [AuthController.cs](../src/NodePilot.Api/Controllers/AuthController.cs) — counter clear on successful login
 - [WorkflowEngine.cs](../src/NodePilot.Engine/WorkflowEngine.cs) — finally-block ensures all three caches release together
 

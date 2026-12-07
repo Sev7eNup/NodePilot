@@ -114,7 +114,7 @@ NodePilot starts one PowerShell process for every local script: a `runScript` st
 
 The automatic sizing provides a **safe, monotonically scaling default with bounded resource risk** — not a universal optimum. The optimum additionally depends on the number of workflows, the activity mix, step runtime, remote latency and the database provider; none of that is known at boot. Automatic sizing therefore targets light to moderate load.
 
-The measured high-load profile — 768 runspaces for 500 concurrent workflows on 20 cores — is deliberately reserved for manual mode, so that automatic sizing never silently scales it down. Anyone running that profile sets `Performance:ManualTuning: true` and takes the values from the load-profile table in [`docs/performance-improvements.md`](https://github.com/Sev7eNup/NodePilot/blob/main/docs/performance-improvements.md).
+The measured high-load profile — 768 runspaces for 500 concurrent workflows on 20 cores — is deliberately reserved for manual mode, so that automatic sizing never silently scales it down. Anyone running that profile sets `Performance:ManualTuning: true` and takes the values from the high-load preset under Manual Tuning in [`docs/performance-improvements.md`](https://github.com/Sev7eNup/NodePilot/blob/main/docs/performance-improvements.md#manual-tuning).
 
 ## Raising the limits by hand
 

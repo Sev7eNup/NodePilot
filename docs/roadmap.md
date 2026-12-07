@@ -237,13 +237,13 @@ changes is speculation.
 - Trigger runs need `Workflow.PublishedByUserId`. Publish, import, duplicate, restore, and `/enable` set the column if it is empty (`/enable` never overwrites an existing publisher). Still not covered are a workflow that reaches `IsEnabled=true` without one of these paths (first-boot provisioning → `missing_effective_principal`) and a deactivated publisher (`effective_principal_inactive`); both need one publish.
 - **Answer `Health`.** The orchestrator evaluates it sequentially for *every* trigger in the 5 s pass
   → **pure in-memory read**, no I/O, no lock. Anyone who needs real I/O probes on their own
-  timer and caches the verdict. A constant `Healthy` is allowed, but only with a comment that names the
-  gap (pattern: `EventLogTriggerSource`). Without it, a source that dies in operation stays
-  registered forever and never fires again.
+  timer and caches the verdict. A source whose API has no fault channel derives it from a task it
+  owns (pattern: `EventLogTriggerSource`, which reports `Faulted` once its reconciliation loop ends).
+  A constant `Healthy` is allowed only with a comment that names the gap. Without either, a source
+  that dies in operation stays registered forever and never fires again.
 
 | Trigger-gated item | Trigger |
 |---|---|
-| Real health for `eventLogTrigger` (own probe loop instead of a constant `Healthy`) | First reported case of a silently dead `eventLogTrigger` subscription. `EventLog` has no fault channel; the only probe would be an RPC to the EventLog service. |
 | Read API for runtime trigger state (`GET /api/triggers/status` + CLI + MCP) | An operator wants to inspect live state without waiting for an alert. The system policy `trigger-unhealthy` already covers "tell me"; this would be "let me browse". |
 
 ### Engine & Data Bus

@@ -178,6 +178,11 @@ installation that then does not start. Causes and remedies are in
 [desktop troubleshooting](https://github.com/Sev7eNup/NodePilot/blob/main/docs/desktop-troubleshooting.md),
 and an overview of every log file is under [Logs & diagnostics](logs).
 
+The desktop setups 1.5.1 to 1.5.5 show a dark window instead of the first-time setup after a fresh
+installation, so the first administrator cannot be created there. Install the desktop setup 1.5.6
+or later over the affected installation. The data is kept, and because no administrator exists yet,
+the setup page appears on the next start.
+
 ## The documentation on the machine
 
 The package ships this documentation with it; the API serves it at `/docs`. The documentation

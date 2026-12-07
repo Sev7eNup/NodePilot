@@ -98,6 +98,9 @@ Ein Wartungsfenster verwenden und Änderungen an Secrets/Einstellungen sowie Res
 pausieren. Zunächst alle Nodes mit Active+Legacy starten; der Fallback funktioniert bereits beim
 Laden verschlüsselter Laufzeiteinstellungen. In HA den Endpunkt auf jedem Node mit eigener
 Laufzeitdatei ausführen: Datenbankzeilen sind gemeinsam, das Dateiergebnis gilt nur für diesen Node.
+Nur der Leader nimmt den Aufruf an (ein Follower antwortet `503 follower_node`): also auf dem Leader
+ausführen, dort den Dienst stoppen, damit der nächste Node übernimmt, ihn wieder starten und das
+wiederholen, bis jeder Node an der Reihe war.
 Externe exportierte Backups werden nicht umgeschrieben; deren Wiederherstellungsschlüssel
 aufbewahren oder die Backups ersetzen, bevor der alte Schlüssel endgültig entfällt.
 

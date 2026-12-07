@@ -114,10 +114,9 @@ public class AuthController : ControllerBase
         _directoryAdapter = directoryAdapter;
     }
 
-    // H-4: account-lockout thresholds. Ten consecutive failures in 15 minutes locks the
-    // account for 15 minutes. The fixed window is short enough that legit fat-fingered users
-    // recover quickly and long enough that distributed-brute-force attackers burn too much
-    // wall-clock to be productive. Counts reset on a successful login.
+    // H-4: account-lockout thresholds. Ten consecutive failed passwords lock the account for
+    // 15 minutes. The count has no time window and resets only on a successful login, so after
+    // a lock expires the next failure locks again.
     internal const int LockoutFailureThreshold = 10;
     internal static readonly TimeSpan LockoutDuration = TimeSpan.FromMinutes(15);
 

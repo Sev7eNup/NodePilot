@@ -120,8 +120,11 @@ every orphan has been cleaned up within that period.
 **Boot validation:** with `Cluster:Enabled=true`, the service fails to start if `Jwt:Key`,
 `Jwt:Issuer` or `Jwt:Audience` are missing or empty — **and** if `Secrets:Provider` is `Dpapi` (or
 absent): DPAPI ciphertexts are host-bound, a standby could not decrypt them after a failover, so
-`SecretProtectorBootstrapFactory` enforces `Secrets:Provider=AesGcm` + `Secrets:MasterKey` here. A
-clear error message names the missing or incompatible key.
+`SecretProtectorBootstrapFactory` enforces `Secrets:Provider=AesGcm` with `Secrets:MasterKeyFile` or
+`Secrets:MasterKey` here. With OIDC sign-in enabled, a cluster also needs a shared data-protection
+key ring: `DataProtection:KeyRingPath` (the same path for every node), `DataProtection:CertificateThumbprint`
+and `DataProtection:SharedKeyRing=true`, otherwise a callback that lands on the other node cannot read
+the correlation and nonce cookies. A clear error message names the missing or incompatible key.
 
 ## Configuration options in detail
 
@@ -146,9 +149,9 @@ That is why **the code enforces AES-GCM in a cluster**: `SecretProtectorBootstra
 `Cluster:Enabled=true` + `Secrets:Provider=Dpapi` (or a missing `Secrets:Provider`, which defaults to
 `Dpapi`) at boot. There is only one supported route in a cluster:
 
-- **AES-GCM with a shared master key** (`Secrets:Provider=AesGcm`, `Secrets:MasterKey` = 32
-  base64-encoded bytes, **identical on both nodes**, delivered through the `Secrets__MasterKey`
-  environment variable). Both stores (credentials + secret globals) are then readable and writable on
+- **AES-GCM with a shared master key** (`Secrets:Provider=AesGcm`, 32 base64-encoded bytes,
+  **identical on both nodes**, delivered through `Secrets:MasterKeyFile` (a file only the service
+  account can read, checked first) or the `Secrets__MasterKey` environment variable). Both stores (credentials + secret globals) are then readable and writable on
   every node; no manual re-entry is needed. Key generation and the operator runbook:
   `docs/secrets-providers.md`.
 

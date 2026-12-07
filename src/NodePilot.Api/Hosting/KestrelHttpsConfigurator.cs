@@ -118,7 +118,8 @@ public static class KestrelHttpsConfigurator
                     throw new InvalidOperationException(
                         $"Certificate with thumbprint {thumbprint} was found in {location}\\{storeName} " +
                         "but has no accessible private key. The service account needs read access to the " +
-                        "key material — see deploy/README.md for the MachineKeys ACL grant.");
+                        "key material — see 'Replacing the HTTPS certificate' in the production deployment " +
+                        "documentation for the MachineKeys ACL grant.");
                 }
                 return cert;
             }

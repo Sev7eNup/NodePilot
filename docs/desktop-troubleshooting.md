@@ -27,6 +27,16 @@ Two notes that cost people time:
 - **`%TEMP%` is the temp folder of whoever the installer ran as.** If you elevated with a different
   administrator account, the log is in *that* account's temp directory, not yours.
 
+## The first-run window stays dark after a fresh install (1.5.1 to 1.5.5)
+
+The desktop setups 1.5.1 to 1.5.5 cannot show the first-time setup page: after a fresh installation
+the window stays dark and shows `chrome-error://chromewebdata/`, so the first administrator cannot
+be created there. Updating an installation that already has an administrator is not affected. Fixed
+in 1.5.6.
+
+Install the desktop setup 1.5.6 or later over the affected installation. The data is kept, and
+because no administrator exists yet, the setup page appears on the next start (Option A below).
+
 ## The app opens a login form instead of "create administrator"
 
 **First check whether this is a reinstall.** NodePilot has no default account and no default

@@ -114,7 +114,7 @@ NodePilot startet für jedes lokale Skript einen PowerShell-Prozess: für einen 
 
 Die Automatik liefert einen **sicheren, monoton skalierenden Default mit begrenztem Ressourcenrisiko** — kein universelles Optimum. Das Optimum hängt zusätzlich an Workflow-Anzahl, Activity-Mix, Step-Laufzeit, Remote-Latenz und DB-Provider; nichts davon ist beim Boot bekannt. Die Automatik zielt deshalb auf leichte bis mittlere Last.
 
-Das gemessene Hochlast-Profil — 768 Runspaces für 500 parallele Workflows auf 20 Cores — bleibt bewusst dem manuellen Modus vorbehalten, damit die Automatik es nie stillschweigend herunterstuft. Wer dieses Profil fährt, setzt `Performance:ManualTuning: true` und übernimmt die Werte aus der Lastprofil-Tabelle in [`docs/performance-improvements.md`](https://github.com/Sev7eNup/NodePilot/blob/main/docs/performance-improvements.md).
+Das gemessene Hochlast-Profil — 768 Runspaces für 500 parallele Workflows auf 20 Cores — bleibt bewusst dem manuellen Modus vorbehalten, damit die Automatik es nie stillschweigend herunterstuft. Wer dieses Profil fährt, setzt `Performance:ManualTuning: true` und übernimmt die Werte aus dem Hochlast-Preset unter Manual Tuning in [`docs/performance-improvements.md`](https://github.com/Sev7eNup/NodePilot/blob/main/docs/performance-improvements.md#manual-tuning).
 
 ## Grenzen von Hand anheben
 
