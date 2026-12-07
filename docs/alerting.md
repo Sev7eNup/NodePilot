@@ -172,7 +172,7 @@ break a dispatch pass.
 |---|---|---|
 | `GET /rules`, `GET /rules/{id}` | Admin/Op | Routes redacted. |
 | `GET /deliveries` | Admin/Op | Delivery ledger (newest first); optional `?ruleId=`/`?status=`/`?limit=` (max 500). No secrets — only channel + target. |
-| `POST /rules`, `PUT /rules/{id}`, `DELETE /rules/{id}` | Admin | New rules default to **disabled** (opt-in). |
+| `POST /rules`, `PUT /rules/{id}`, `DELETE /rules/{id}` | Admin | `isEnabled` is required in the body; the UI, `np` and the MCP server create new rules **disabled** (opt-in). |
 | `POST /rules/{id}/enable`, `POST /rules/{id}/disable` | Admin | Per-row toggle in the UI actions — flips `IsEnabled` without re-submitting the full draft; kind-scoped (a system-policy id 404s). |
 | `POST /rules/{id}/test-fire` | Admin | Sends a synthetic notification through every route now; returns per-route success; records `IsTest` attempts. |
 | `POST /preview-filter` | Admin/Op | Stateless dry-run: does a filter expression match a sample event-field map? |
@@ -195,7 +195,9 @@ np alerting list
 np alerting get <rule-id>
 np alerting create --name "Prod failures" --event-types ExecutionFailed,ExecutionCancelled \
                    --email ops@example.com --webhook https://hooks.example.com/np --cooldown-minutes 30
+                                                        # created disabled; add --enabled to switch it on
 np alerting update <rule-id> --name "Renamed"          # read-modify-write; unset fields preserved
+np alerting update <rule-id> --enabled                 # switch on after a test-fire
 np alerting delete <rule-id>
 np alerting test-fire <rule-id>                         # prints per-route results; non-zero exit if any failed
 np alerting deliveries --status Failed                 # delivery ledger; filter by --rule / --status / --limit
@@ -209,7 +211,8 @@ Routes are given with `--email` / `--webhook` (repeatable); scope targets with `
 `get_alerting_catalog`, `list_alerting_rules`, `get_alerting_rule`, `list_alerting_deliveries`, `create_alerting_rule`,
 `update_alerting_rule`, `test_fire_alerting_rule` (read + write); `delete_alerting_rule` lives in the
 gated `DestructiveTools` (only registered when `NODEPILOT_MCP_ALLOW_DESTRUCTIVE=true`; listed in
-`get_safety_status`). Route secrets are never surfaced in tool output.
+`get_safety_status`). Route secrets are never surfaced in tool output. Like the UI and the CLI,
+`create_alerting_rule` creates the rule disabled unless `enabled=true` is passed.
 
 ## System alerts — modular sources (ADR 0008)
 

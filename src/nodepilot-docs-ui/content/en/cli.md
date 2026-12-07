@@ -377,7 +377,8 @@ np alerting catalog                           # event types, filter fields, chan
 np alerting list
 np alerting get 9a2f...
 np alerting create --name "Prod failures" --event-types ExecutionFailed \
-  --scope Workflows --workflow 21f1c0d4-... --email ops@internal   # the whole rule via flags
+  --scope Workflows --workflow 21f1c0d4-... --email ops@internal   # the whole rule via flags, created disabled
+np alerting update 9a2f... --enabled                                        # switch it on after a test-fire
 np alerting update 9a2f... --cooldown-minutes 15 --disabled                 # changes only the flags passed
 np alerting test-fire 9a2f...
 np alerting deliveries --rule 9a2f...         # the rule's delivery ledger (--status Pending|Sent|Failed)

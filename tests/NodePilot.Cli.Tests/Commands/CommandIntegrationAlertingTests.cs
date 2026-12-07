@@ -83,6 +83,21 @@ public class CommandIntegrationAlertingTests
         body.Should().Contain("ExecutionFailed").And.Contain("ExecutionCancelled");
         body.Should().Contain("GenericWebhook").And.Contain("https://hook");
         body.Should().Contain("\"cooldownMinutes\":30");
+        body.Should().Contain("\"isEnabled\":false", "a new rule starts disabled, as in the UI");
+    }
+
+    [Fact]
+    public void AlertingCreate_WithEnabled_PostsAnEnabledRule()
+    {
+        using var h = new CommandTestHarness();
+        h.Server.Given(Request.Create().WithPath("/api/alerting/rules").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(201).WithBodyAsJson(RuleJson(Guid.NewGuid(), "Prod-Fail")));
+
+        var result = h.Run("alerting", "create",
+            "--name", "Prod-Fail", "--event-types", "ExecutionFailed", "--email", "ops@x", "--enabled");
+
+        result.ExitCode.Should().Be(ExitCodes.Success);
+        h.Server.LogEntries.Last().RequestMessage!.Body!.Should().Contain("\"isEnabled\":true");
     }
 
     [Fact]
