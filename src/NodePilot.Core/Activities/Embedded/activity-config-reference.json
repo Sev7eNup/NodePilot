@@ -195,7 +195,7 @@
     "serviceManagement": {
       "description": "Manage a Windows service (remote).",
       "configKeys": [
-        { "key": "serviceName", "type": "string", "required": true, "description": "Service name." },
+        { "key": "serviceName", "type": "string", "required": true, "description": "Service name. Wildcards (* ? [ ]) are allowed only for status." },
         { "key": "action", "type": "string", "required": true, "description": "status | start | stop | restart | create | delete | setStartType." },
         { "key": "binaryPath", "type": "string", "required": false, "description": "Required for create." },
         { "key": "displayName", "type": "string", "required": false, "description": "Display name (create)." },

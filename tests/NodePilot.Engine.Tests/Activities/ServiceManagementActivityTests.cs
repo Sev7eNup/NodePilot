@@ -174,6 +174,37 @@ public sealed class ServiceManagementActivityTests : IDisposable
         _capturedScript.Should().BeNull("nothing may reach the target when the name is rejected");
     }
 
+    [Theory]
+    [InlineData("start", "Spool*")]
+    [InlineData("stop", "*")]
+    [InlineData("restart", "Spoole?")]
+    [InlineData("delete", "Spool[e]r")]
+    [InlineData("setStartType", "SQL*")]
+    [InlineData("create", "New]Service")]
+    public async Task WildcardInServiceName_ForAStateChange_IsRejectedBeforeAnyScriptRuns(string action, string serviceName)
+    {
+        var config = JsonSerializer.SerializeToElement(new
+        {
+            action, serviceName, startupType = "Manual", binaryPath = "C:\\svc.exe",
+        });
+        _capturedScript = null;
+
+        Func<Task> act = () => CreateActivity().ExecuteAsync(Ctx(), config, CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*exactly one service*");
+        _capturedScript.Should().BeNull("a wildcard would let the cmdlet act on every matching service");
+    }
+
+    [Fact]
+    public async Task WildcardInServiceName_ForStatus_IsStillAllowed()
+    {
+        var config = JsonSerializer.SerializeToElement(new { action = "status", serviceName = "SQL*" });
+
+        await CreateActivity().ExecuteAsync(Ctx(), config, CancellationToken.None);
+
+        _capturedScript.Should().Contain("Get-Service -Name 'SQL*'");
+    }
+
     [Fact]
     public async Task ServiceNameLongerThan256Characters_IsRejected()
     {

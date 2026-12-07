@@ -48,6 +48,8 @@ public class ServiceManagementActivity : BaseRemoteActivity
         "Automatic", "Manual", "Disabled", "AutomaticDelayedStart",
     };
 
+    private static readonly char[] WildcardCharacters = ['*', '?', '[', ']'];
+
     public override string ActivityType => "serviceManagement";
 
     public ServiceManagementActivity(
@@ -69,6 +71,15 @@ public class ServiceManagementActivity : BaseRemoteActivity
             throw new InvalidOperationException($"Unknown service action: {action}");
 
         ValidateServiceName(serviceName);
+
+        // The service cmdlets expand * ? [ ] in -Name, so a name that contains them can change
+        // several services at once. Only the read-only status may list several.
+        if (action != "status" && serviceName.IndexOfAny(WildcardCharacters) >= 0)
+        {
+            throw new InvalidOperationException(
+                $"Service Management: '{action}' needs the name of exactly one service; " +
+                "'serviceName' must not contain the wildcard characters * ? [ ].");
+        }
 
         // Always route through PowerShellQuoter — serviceName may originate from an upstream
         // step's output (via {{step.param.X}} resolution), i.e. data from another machine that
