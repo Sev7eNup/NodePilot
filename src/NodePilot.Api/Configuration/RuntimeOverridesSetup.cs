@@ -106,7 +106,7 @@ public static class RuntimeOverridesSetup
             {
                 var raw = File.ReadAllText(path);
                 if (string.IsNullOrWhiteSpace(raw)) continue;
-                root = JsonNode.Parse(raw) as JsonObject
+                root = JsonNode.Parse(raw, documentOptions: RuntimeOverridesWriter.DocumentOptions) as JsonObject
                     ?? throw new InvalidOperationException("the JSON root is not an object");
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException

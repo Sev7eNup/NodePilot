@@ -53,6 +53,24 @@ public sealed class RuntimeOverridesSecretRotationTests : IDisposable
     }
 
     [Fact]
+    public void Rotation_CommentsAndTrailingCommas_AreResealedNotSkipped()
+    {
+        File.WriteAllText(_writer.OverridesPath, $$"""
+            {
+              // Edited by hand.
+              "Smtp": { "Password": "{{Encrypt("password")}}", },
+            }
+            """);
+
+        var result = _writer.ReencryptSecrets(new MigratingSecretProtector(_current, _old), CancellationToken.None);
+
+        result.Rewritten.Should().Be(1);
+        result.Skipped.Should().Be(0);
+        var root = JsonNode.Parse(File.ReadAllText(_writer.OverridesPath))!;
+        Decrypt(root["Smtp"]!["Password"]!.GetValue<string>()).Should().Be("password");
+    }
+
+    [Fact]
     public void Rotation_BadBackupReportsSafeSkip_AndPreservesThatWholeFile()
     {
         File.WriteAllText(_writer.OverridesPath, new JsonObject { ["secret"] = Encrypt("good") }.ToJsonString());
