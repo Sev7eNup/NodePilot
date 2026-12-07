@@ -622,21 +622,41 @@ public class WorkflowsController : WorkflowsControllerBase
         // load to EnsureWriteLockAsync to SaveChanges TOCTOU window where a foreign lock could be
         // acquired between the in-memory check and the write. Child rows (executions, versions,
         // stats) cascade at the DB level, exactly as the previous Remove()+SaveChanges did.
+        // A workflow with active executions is kept: the cascade would delete their rows while
+        // the work runs on, and nothing could cancel it afterwards.
         var meId = this.GetCurrentUserId();
         var deleted = await _db.Workflows
             .Where(w => w.Id == id
                         && w.FolderId == workflow.FolderId
                         && w.CheckedOutByUserId == workflow.CheckedOutByUserId
                         && w.CheckedOutAt == workflow.CheckedOutAt
-                        && (w.CheckedOutByUserId == null || w.CheckedOutByUserId == meId))
+                        && (w.CheckedOutByUserId == null || w.CheckedOutByUserId == meId)
+                        && !_db.WorkflowExecutions.Any(e => e.WorkflowId == w.Id
+                            && (e.Status == ExecutionStatus.Pending
+                                || e.Status == ExecutionStatus.Running
+                                || e.Status == ExecutionStatus.Paused)))
             .ExecuteDeleteAsync(ct);
 
         if (deleted == 0)
         {
-            // Either it vanished, or a foreign lock was taken between the read and the delete.
+            // It vanished, a foreign lock was taken between the read and the delete, or it has
+            // active executions.
             var current = await _db.Workflows.AsNoTracking().FirstOrDefaultAsync(w => w.Id == id, ct);
             if (current is null) return NotFound();
             if (await RequireWorkflowAccessAsync(current, ResourceOp.Edit, ct) is { } deniedNow) return deniedNow;
+            var active = await _db.WorkflowExecutions.CountAsync(e => e.WorkflowId == id
+                && (e.Status == ExecutionStatus.Pending
+                    || e.Status == ExecutionStatus.Running
+                    || e.Status == ExecutionStatus.Paused), ct);
+            if (active > 0)
+            {
+                return Conflict(new
+                {
+                    code = "workflow_has_active_executions",
+                    message = $"The workflow has {active} active execution(s). Disable it, cancel them and delete it once they have ended.",
+                    activeExecutions = active,
+                });
+            }
             if (await EnsureWriteLockAsync(current, ct) is { } locked) return locked;
             return NotFound();
         }

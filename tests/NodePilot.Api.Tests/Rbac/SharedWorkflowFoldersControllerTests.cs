@@ -271,12 +271,13 @@ public sealed class SharedWorkflowFoldersControllerTests : IDisposable
     }
 
     /// <summary>
-    /// Reproduces the interleaving the guard exists for: a workflow lands in the subtree after the
-    /// controller has taken its snapshot. The interceptor writes on the same connection and inside
+    /// Reproduces the interleavings the guards exist for: a workflow or an execution lands after
+    /// the controller has taken its snapshot. The interceptor writes on the same connection and inside
     /// the controller's own transaction, which puts the database in exactly the state a concurrent
     /// writer would have produced by the time the delete runs.
     /// </summary>
-    private sealed class InsertWorkflowOnFirstRead(Microsoft.Data.Sqlite.SqliteConnection conn, Guid folderId)
+    private sealed class InsertBeforeFirstDelete(
+        Microsoft.Data.Sqlite.SqliteConnection conn, Action<Data.NodePilotDbContext> insert)
         : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
     {
         private bool _fired;
@@ -304,11 +305,7 @@ public sealed class SharedWorkflowFoldersControllerTests : IDisposable
                     .UseSqlite(conn).Options;
                 await using var writer = new Data.NodePilotDbContext(options);
                 await writer.Database.UseTransactionAsync(command.Transaction, cancellationToken);
-                writer.Workflows.Add(new Workflow
-                {
-                    Id = Guid.NewGuid(), Name = "latecomer", DefinitionJson = "{}",
-                    FolderId = folderId, Version = 1,
-                });
+                insert(writer);
                 await writer.SaveChangesAsync(cancellationToken);
             }
             return result;
@@ -322,22 +319,13 @@ public sealed class SharedWorkflowFoldersControllerTests : IDisposable
         // gone, with no audit row, and the reported count short by one.
         var (reportsId, financeWf, reportsWf) = await SeedSubtreeAsync();
 
-        var interceptor = new InsertWorkflowOnFirstRead(_conn, reportsId);
-        var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Data.NodePilotDbContext>()
-            .UseSqlite(_conn)
-            .AddInterceptors(interceptor)
-            .Options;
-        await using var db = new Data.NodePilotDbContext(options);
-        var principal = new ClaimsPrincipal(new ClaimsIdentity([
-            new Claim(ClaimTypes.NameIdentifier, _adminId.ToString()),
-            new Claim(ClaimTypes.Role, "Admin"),
-        ], "test"));
-        var ctrl = new SharedWorkflowFoldersController(
-            db, NoopAuditWriter.Instance, new ResourceAuthorizationService(db),
-            new RecordingHubContext(), new RecordingFolderProjection());
-        ctrl.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = principal } };
+        var interceptor = new InsertBeforeFirstDelete(_conn, writer => writer.Workflows.Add(new Workflow
+        {
+            Id = Guid.NewGuid(), Name = "latecomer", DefinitionJson = "{}", FolderId = reportsId, Version = 1,
+        }));
+        await using var db = NewInterceptedDb(interceptor);
 
-        var result = await ctrl.Delete(_financeId, CancellationToken.None, recursive: true);
+        var result = await NewAdminCtrl(db).Delete(_financeId, CancellationToken.None, recursive: true);
 
         interceptor.Fired.Should().BeTrue("the interceptor must fire inside the transaction, otherwise the test proves nothing");
         result.Should().BeOfType<ConflictObjectResult>("a row that appeared mid-run is a race, not a lock");
@@ -349,6 +337,62 @@ public sealed class SharedWorkflowFoldersControllerTests : IDisposable
         _db.Workflows.Any(w => w.Id == financeWf).Should().BeTrue();
         _db.Workflows.Any(w => w.Id == reportsWf).Should().BeTrue();
         _db.SharedWorkflowFolders.Any(f => f.Id == _financeId || f.Id == reportsId).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DeleteRecursive_WorkflowWithActiveExecution_Returns409_AndDeletesNothing()
+    {
+        var (reportsId, financeWf, reportsWf) = await SeedSubtreeAsync();
+        var execution = new WorkflowExecution { Id = Guid.NewGuid(), WorkflowId = reportsWf, Status = ExecutionStatus.Running };
+        _db.WorkflowExecutions.Add(execution);
+        await _db.SaveChangesAsync();
+
+        var result = await NewCtrl(_adminId, "Admin").Delete(_financeId, CancellationToken.None, recursive: true);
+
+        result.Should().BeOfType<ConflictObjectResult>()
+            .Which.Value.Should().BeEquivalentTo(new { code = "workflow_has_active_executions" });
+        _db.ChangeTracker.Clear();
+        _db.Workflows.Select(w => w.Id).Should().BeEquivalentTo([financeWf, reportsWf]);
+        _db.WorkflowExecutions.Any(e => e.Id == execution.Id).Should().BeTrue();
+        _db.SharedWorkflowFolders.Any(f => f.Id == _financeId || f.Id == reportsId).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DeleteRecursive_ExecutionStartsBetweenCheckAndDelete_Returns409_AndDeletesNothing()
+    {
+        var (reportsId, financeWf, reportsWf) = await SeedSubtreeAsync();
+        var interceptor = new InsertBeforeFirstDelete(_conn, writer => writer.WorkflowExecutions.Add(
+            new WorkflowExecution { Id = Guid.NewGuid(), WorkflowId = financeWf, Status = ExecutionStatus.Pending }));
+        await using var db = NewInterceptedDb(interceptor);
+
+        var result = await NewAdminCtrl(db).Delete(_financeId, CancellationToken.None, recursive: true);
+
+        interceptor.Fired.Should().BeTrue("the interceptor must fire inside the transaction, otherwise the test proves nothing");
+        result.Should().BeOfType<ConflictObjectResult>()
+            .Which.Value.Should().BeEquivalentTo(new { code = "workflow_has_active_executions" });
+        _db.ChangeTracker.Clear();
+        _db.Workflows.Select(w => w.Id).Should().BeEquivalentTo([financeWf, reportsWf]);
+        _db.SharedWorkflowFolders.Any(f => f.Id == _financeId || f.Id == reportsId).Should().BeTrue();
+    }
+
+    private Data.NodePilotDbContext NewInterceptedDb(InsertBeforeFirstDelete interceptor) => new(
+        new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<Data.NodePilotDbContext>()
+            .UseSqlite(_conn)
+            .AddInterceptors(interceptor)
+            .Options);
+
+    private SharedWorkflowFoldersController NewAdminCtrl(Data.NodePilotDbContext db)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([
+            new Claim(ClaimTypes.NameIdentifier, _adminId.ToString()),
+            new Claim(ClaimTypes.Role, "Admin"),
+        ], "test"));
+        return new SharedWorkflowFoldersController(
+            db, NoopAuditWriter.Instance, new ResourceAuthorizationService(db),
+            new RecordingHubContext(), new RecordingFolderProjection())
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = principal } },
+        };
     }
 
     [Fact]

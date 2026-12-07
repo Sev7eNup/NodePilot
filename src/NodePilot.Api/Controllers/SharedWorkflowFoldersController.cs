@@ -322,6 +322,13 @@ public class SharedWorkflowFoldersController : ControllerBase
             .Where(w => subtreeIds.Contains(w.FolderId))
             .Select(w => w.Id)
             .ToListAsync(ct);
+        if (await _db.WorkflowExecutions.AnyAsync(e => watchedWorkflowIds.Contains(e.WorkflowId)
+                && (e.Status == ExecutionStatus.Pending
+                    || e.Status == ExecutionStatus.Running
+                    || e.Status == ExecutionStatus.Paused), ct))
+        {
+            return ActiveExecutionsConflict();
+        }
         await RevokeLiveSubscriptionsAsync(await CaptureLiveSubscriptionsAsync(watchedWorkflowIds, ct));
 
         var strategy = _db.Database.CreateExecutionStrategy();
@@ -339,26 +346,36 @@ public class SharedWorkflowFoldersController : ControllerBase
             var snapshotIds = snapshot.Select(w => w.Id).ToList();
 
             // `subtreeIds.Contains` stays as a second condition: the row must still be where we
-            // saw it, so one moved out from under us is not deleted by its stale id.
+            // saw it, so one moved out from under us is not deleted by its stale id. A workflow
+            // that started an execution since the check above is kept as well.
             var deleted = await _db.Workflows
                 .Where(w => snapshotIds.Contains(w.Id)
                             && subtreeIds.Contains(w.FolderId)
-                            && (w.CheckedOutByUserId == null || w.CheckedOutByUserId == callerId))
+                            && (w.CheckedOutByUserId == null || w.CheckedOutByUserId == callerId)
+                            && !_db.WorkflowExecutions.Any(e => e.WorkflowId == w.Id
+                                && (e.Status == ExecutionStatus.Pending
+                                    || e.Status == ExecutionStatus.Running
+                                    || e.Status == ExecutionStatus.Paused)))
                 .ExecuteDeleteAsync(ct);
 
             if (deleted != snapshotIds.Count)
             {
-                // Two very different causes, and reporting the wrong one is misleading: a foreign
-                // lock is "wait for that person", a concurrent move is "try again". Ask which it
-                // was — this query only runs on the failure path.
+                // Different causes, and reporting the wrong one is misleading: a foreign lock is
+                // "wait for that person", active executions are "cancel them first", a concurrent
+                // move is "try again". Ask which it was — these queries only run on the failure path.
                 var survivors = await _db.Workflows.AsNoTracking()
                     .Where(w => snapshotIds.Contains(w.Id))
                     .Select(w => new { w.CheckedOutByUserId })
                     .ToListAsync(ct);
+                var active = await _db.WorkflowExecutions.AnyAsync(e => snapshotIds.Contains(e.WorkflowId)
+                    && (e.Status == ExecutionStatus.Pending
+                        || e.Status == ExecutionStatus.Running
+                        || e.Status == ExecutionStatus.Paused), ct);
                 await tx.RollbackAsync(ct);
-                return survivors.Any(s => s.CheckedOutByUserId != null && s.CheckedOutByUserId != callerId)
-                    ? new RecursiveDeleteOutcome(RecursiveDeleteStatus.Locked, [])
-                    : new RecursiveDeleteOutcome(RecursiveDeleteStatus.Changed, []);
+                if (survivors.Any(s => s.CheckedOutByUserId != null && s.CheckedOutByUserId != callerId))
+                    return new RecursiveDeleteOutcome(RecursiveDeleteStatus.Locked, []);
+                return new RecursiveDeleteOutcome(
+                    active ? RecursiveDeleteStatus.ActiveExecutions : RecursiveDeleteStatus.Changed, []);
             }
 
             // Anything that entered the subtree after the snapshot is still there because the
@@ -409,6 +426,8 @@ public class SharedWorkflowFoldersController : ControllerBase
             { StatusCode = StatusCodes.Status423Locked };
         }
 
+        if (outcome.Status == RecursiveDeleteStatus.ActiveExecutions) return ActiveExecutionsConflict();
+
         if (outcome.Status == RecursiveDeleteStatus.Changed)
         {
             return Conflict(new
@@ -437,7 +456,14 @@ public class SharedWorkflowFoldersController : ControllerBase
 
     private sealed record DeletedWorkflowRow(Guid Id, string Name);
 
-    private enum RecursiveDeleteStatus { Deleted, Locked, Changed }
+    private enum RecursiveDeleteStatus { Deleted, Locked, ActiveExecutions, Changed }
+
+    // Deleting would cascade to the execution rows while the work runs on, out of reach of cancel.
+    private ConflictObjectResult ActiveExecutionsConflict() => Conflict(new
+    {
+        code = "workflow_has_active_executions",
+        message = "Folder subtree contains workflows with active executions. Disable them, cancel the executions and delete the folder once they have ended.",
+    });
 
     private sealed record RecursiveDeleteOutcome(
         RecursiveDeleteStatus Status,
