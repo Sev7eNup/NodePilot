@@ -300,7 +300,9 @@
         { "key": "headers", "type": "object", "required": false, "description": "Request headers map. On a request that carries a body, a Content-Type set here is applied to the request entity; an unparsable value is ignored and the body still goes out as application/json. A bodyless request and every GET/HEAD has no entity, so a Content-Type set there is dropped." },
         { "key": "body", "type": "string", "required": false, "description": "Request body." },
         { "key": "timeoutSeconds", "type": "number", "required": false, "description": "Per-request timeout." },
-        { "key": "proxyMode", "type": "string", "required": false, "description": "Per-step proxy override." }
+        { "key": "proxyMode", "type": "string", "required": false, "description": "Per-step proxy override." },
+        { "key": "proxyAddress", "type": "string", "required": false, "description": "Proxy URL; required when proxyMode is custom." },
+        { "key": "noProxy", "type": "string", "required": false, "description": "With proxyMode custom: hosts that bypass the proxy, comma-separated or as an array." }
       ]
     },
     "sql": {
@@ -351,7 +353,8 @@
         { "key": "lineEnding", "type": "string", "required": false, "description": "preserve (default) | crlf | lf." },
         { "key": "createIfMissing", "type": "boolean", "required": false, "description": "append/prepend only: create the file when absent." },
         { "key": "backupSuffix", "type": "string", "required": false, "description": "Write a backup first, e.g. \".bak\"." },
-        { "key": "dryRun", "type": "boolean", "required": false, "description": "Report what would change without writing." }
+        { "key": "dryRun", "type": "boolean", "required": false, "description": "Report what would change without writing." },
+        { "key": "maxFileSizeMB", "type": "number", "required": false, "description": "Largest file the step reads into memory (default 50, FileSystemOperation:TextEdit:MaxFileSizeMB)." }
       ]
     },
     "emailNotification": {
@@ -511,6 +514,8 @@
         { "key": "method", "type": "string", "required": false, "description": "HTTP verb to match (POST default)." },
         { "key": "secret", "type": "string", "required": false, "description": "Shared secret (secret value). May be mandatory via Webhook:RequireSecret." },
         { "key": "signatureMode", "type": "string", "required": false, "description": "header (default) | nodepilot-hmac-v2." },
+        { "key": "signatureHeader", "type": "string", "required": false, "description": "nodepilot-hmac-v2 only: header that carries the signature (default X-NodePilot-Signature)." },
+        { "key": "signaturePrefix", "type": "string", "required": false, "description": "nodepilot-hmac-v2 only: prefix in front of the hex signature (default sha256=; empty for none)." },
         { "key": "fieldMappings", "type": "array", "required": false, "description": "JSONPath extractions from the body into extra manual.* params." }
       ]
     },

@@ -76,7 +76,7 @@ Zwei Verfahren stehen zur Verfügung:
 | **Shared Secret** | Das konfigurierte Secret wird im Header `X-Webhook-Secret` gesendet. |
 | **NodePilot HMAC v2** | Signierte Anfragen mit Zeitstempel und eindeutiger Delivery-ID; geeignet für Integrationen mit Replay-Schutz. |
 
-HMAC v2 benötigt ein sicher erzeugtes Secret mit mindestens 32 UTF-8-Bytes. Der Sender muss außerdem `X-NodePilot-Timestamp`, `X-NodePilot-Delivery-Id` und die konfigurierte Signatur mitsenden.
+HMAC v2 benötigt ein sicher erzeugtes Secret mit mindestens 32 UTF-8-Bytes. Der Sender muss außerdem `X-NodePilot-Timestamp`, `X-NodePilot-Delivery-Id` und die konfigurierte Signatur mitsenden. Die Signatur steht im Header `X-NodePilot-Signature` als `sha256=<hex>`; `signatureHeader` und `signaturePrefix` ändern Headername und Präfix (ein leeres Präfix sendet nur den Hex-Wert).
 
 Native HMAC-Signaturen von GitHub, GitLab oder Alertmanager sind nicht direkt mit NodePilot HMAC v2 kompatibel. Dafür ist ein Adapter erforderlich, der die Anbieter-Signatur prüft und anschließend eine NodePilot-Anfrage erzeugt.
 

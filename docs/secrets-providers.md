@@ -123,8 +123,11 @@ loading encrypted runtime settings, before DI starts.
 
 Use a maintenance window: start every node with the new active provider and the legacy
 fallback before sweeping. Pause configuration/secret changes and restore/import operations
-until cutover. In HA, the database sweep is shared, but run the endpoint on **each node**
-with its own runtime settings file. A clean result covers the responding node's files.
+until cutover. In HA, the database sweep is shared, but every node keeps its own runtime settings
+file, and only the leader accepts the call: a follower answers `503 follower_node`. Run the
+endpoint on the leader, then make each other node leader in turn by stopping the service on the
+current leader (start it again afterwards), and run it again there. A clean result covers the responding node's files; the
+database part of a repeated run finds nothing left to convert.
 
 ### Step 2 — bulk re-encrypt
 
@@ -212,7 +215,8 @@ manual follow-up needed for the named rows.
 
 ### Step 3 — drop the legacy config
 
-Pre-conditions: Step 2 returned `200 OK` with `partialSuccess=false` on every node; all seven
+Pre-conditions: Step 2 returned `200 OK` with `partialSuccess=false` on every node, each run
+while that node was leader; all seven
 skip counters are zero; and the
 `nodepilot.credential.crypto.legacy_reads` counter remains zero during post-sweep checks
 (every read now hits the active provider directly). A `207` or any workflow-version skip blocks

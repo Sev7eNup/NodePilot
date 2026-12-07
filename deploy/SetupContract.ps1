@@ -52,15 +52,6 @@ $script:NodePilotAnswerFileKeys = @{
     }
 }
 
-function Get-NodePilotAnswerFileKeys {
-    # Exposed so the tests and the documentation generator read the same table the parser uses.
-    param([Parameter(Mandatory)][string]$AnswerMode)
-    if (-not $script:NodePilotAnswerFileKeys.ContainsKey($AnswerMode)) {
-        throw "Unknown answer file mode '$AnswerMode'."
-    }
-    return $script:NodePilotAnswerFileKeys[$AnswerMode]
-}
-
 function ConvertTo-NodePilotFlatMap {
     <#
       Flattens the parsed answer file to dotted paths. Arrays stay leaf values: knownProxyIps is a

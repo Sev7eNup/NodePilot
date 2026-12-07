@@ -35,8 +35,8 @@ Notes:
   and adjust the disk.
 - **Above the recommended size.** The high-load profile (about 500 workflows at the same time) was
   measured on 20 cores. It needs manual tuning, a dedicated database host and a server with at least
-  32 GB of RAM. Take the values from the load-profile table in
-  [Performance and Sizing](https://github.com/Sev7eNup/NodePilot/blob/main/docs/performance-improvements.md).
+  32 GB of RAM. Take the values from the high-load preset under Manual Tuning in
+  [Performance and Sizing](https://github.com/Sev7eNup/NodePilot/blob/main/docs/performance-improvements.md#manual-tuning).
   With PostgreSQL, raise `max_connections` together with the application's DB pool.
 - Check what is actually in force with `np settings effective-sizing`.
 
@@ -48,7 +48,7 @@ Notes:
 |---|---|
 | Idle footprint about 0.4 GB | `docs/archived/performance-measurements.md`: measured 383–444 MB, rounded to a 512 MB base. Desktop install flat at 216 MB after 24 h |
 | Runspace cost 1.2–1.4 MB empty, about 8 MB under full load | same file, "Memory-Daumenregel RunspacePool" |
-| Auto sizing at 4 / 8 / 16 cores | `PerformanceSizing` formulas: 4 cores → 16 runspaces, 128 steps, 20 workers; 8 cores → 32 / 256 / 24; 16 cores → 64 / 512 / 48. The 8-core and 16-core rows match the load-profile table (8-core / 20 workflows, 16-core / 50 workflows) |
+| Auto sizing at 4 / 8 / 16 cores | `PerformanceSizing` formulas: 4 cores → 16 runspaces, 128 steps, 20 workers; 8 cores → 32 / 256 / 24; 16 cores → 64 / 512 / 48. Runspaces and steps of the 8-core and 16-core rows match the archived load profiles (8 cores / 20 workflows, 16 cores / 50 workflows, `docs/archived/performance-measurements.md`); the dispatch workers measured there were 20 and 50 |
 | Minimum 4 vCPU / 8 GB | At 4 cores the plan needs roughly 0.4 GB base plus 16 × 8 MB runspaces plus steps, far below the 60 % memory budget of 8 GB. The rest covers the OS and PostgreSQL on the same host. The sizing floors target a 2-core / 4 GB machine (performance.md, "Limits") |
 | Recommended 8 vCPU / 16 GB, database separate | 8 cores is the 20-workflow profile; the 16-core / 50-workflow profile still fits the 64-runspace auto ceiling. A shared host gets tight early: PostgreSQL with `max_connections=600` and `shared_buffers=512MB` can reach about 6.5 GB (capacity, not measured steady state), the application peaked at 5.4–6 GB working set at 200–500 workflows with the manual 768-runspace profile |
 | 32 GB for the 500-workflow profile | Measured working set 5.4 GB (200 workflows) to about 6 GB (500 workflows) plus up to 6.5 GB PostgreSQL capacity plus OS headroom |

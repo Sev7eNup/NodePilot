@@ -61,7 +61,7 @@ OIDC benötigt zusätzlich einen gemeinsamen persistenten ASP.NET-Core-Data-Prot
 }
 ```
 
-Das Zertifikat mit Private Key muss auf jedem Node in `LocalMachine\My` vorhanden sein. Es darf vom Kestrel-TLS-Zertifikat getrennt sein. `SharedKeyRing=true` ist die explizite Operator-Attestation, dass `KeyRingPath` auf allen Nodes denselben persistenten Storage bezeichnet.
+Das Zertifikat mit Private Key muss auf jedem Node in `LocalMachine\My` vorhanden sein. Es darf vom Kestrel-TLS-Zertifikat getrennt sein. `SharedKeyRing=true` ist die explizite Operator-Attestation, dass `KeyRingPath` auf allen Nodes denselben persistenten Storage bezeichnet. Mit `Cluster:Enabled=true` und aktivem OIDC startet der Dienst nicht, solange einer der drei Keys fehlt oder `SharedKeyRing` nicht `true` ist.
 
 ## Implementierung
 
@@ -154,4 +154,4 @@ Start-Service NodePilot       # A wird Follower, B bleibt Leader
 
 ## Rollout-Empfehlung
 
-Merge mit `Cluster:Enabled=false`, dann pro Site einzeln enablen. Ein Single-Node läuft mit dem Code identisch zu vorher. In Kombination mit `Secrets:Provider=Dpapi` (machine-bound) **failt der Boot** — im Cluster muss AES-GCM verwendet werden (siehe [Secret-Provider](./secrets-providers)).
+Merge mit `Cluster:Enabled=false`, dann pro Site einzeln enablen. Ein Single-Node läuft mit dem Code identisch zu vorher. In Kombination mit `Secrets:Provider=Dpapi` (machine-bound) **failt der Boot** — im Cluster muss AES-GCM mit demselben Master Key auf jedem Node verwendet werden, aus `Secrets:MasterKeyFile` oder `Secrets:MasterKey` (siehe [Secret-Provider](./secrets-providers)).
