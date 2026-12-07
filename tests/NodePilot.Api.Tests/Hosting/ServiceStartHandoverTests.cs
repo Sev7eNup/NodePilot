@@ -10,6 +10,10 @@ public sealed class ServiceStartHandoverTests
     private static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan HoldInterval = TimeSpan.FromMilliseconds(20);
 
+    // Far longer than any wait in these tests, so a stop ends because the host stopped and never
+    // through its own shutdown timeout on a slow runner.
+    private static readonly TimeSpan HostShutdownTimeout = TimeSpan.FromMinutes(5);
+
     private sealed class FakeLifetime : IHostApplicationLifetime
     {
         private readonly CancellationTokenSource _stopped = new();
@@ -31,7 +35,7 @@ public sealed class ServiceStartHandoverTests
     {
         var lifetime = new FakeLifetime();
         var sut = new ServiceStartHandover();
-        sut.AttachHost(lifetime, TestTimeout);
+        sut.AttachHost(lifetime, HostShutdownTimeout);
 
         var stop = Task.Run(() => sut.Stop(() => { }, HoldInterval));
         await lifetime.StopRequested.WaitAsync(TestTimeout);
@@ -55,7 +59,7 @@ public sealed class ServiceStartHandoverTests
         stop.IsCompleted.Should().BeFalse("a stop during bootstrap stays pending");
         lifetime.StopRequested.IsCompleted.Should().BeFalse();
 
-        sut.AttachHost(lifetime, TestTimeout);
+        sut.AttachHost(lifetime, HostShutdownTimeout);
         await lifetime.StopRequested.WaitAsync(TestTimeout);
         lifetime.RaiseStopped();
         await stop.WaitAsync(TestTimeout);
@@ -91,7 +95,7 @@ public sealed class ServiceStartHandoverTests
     {
         var lifetime = new FakeLifetime();
         var sut = new ServiceStartHandover();
-        sut.AttachHost(lifetime, TestTimeout);
+        sut.AttachHost(lifetime, HostShutdownTimeout);
         lifetime.RaiseStopped();
 
         await Task.Run(sut.StopIfAttached).WaitAsync(TestTimeout);
