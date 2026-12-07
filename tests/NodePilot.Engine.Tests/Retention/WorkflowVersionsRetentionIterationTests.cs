@@ -1,8 +1,10 @@
 using FluentAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using NodePilot.Core.Models;
 using NodePilot.Data;
 using NodePilot.Engine.Cluster;
@@ -27,6 +29,7 @@ public sealed class WorkflowVersionsRetentionIterationTests : IAsyncDisposable
     private readonly SqliteConnection _connection;
     private readonly NodePilotDbContext _db;
     private readonly ServiceProvider _services;
+    private readonly List<ServiceProvider> _optionProviders = [];
 
     public WorkflowVersionsRetentionIterationTests()
     {
@@ -45,6 +48,7 @@ public sealed class WorkflowVersionsRetentionIterationTests : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _db.Dispose();
+        foreach (var provider in _optionProviders) await provider.DisposeAsync();
         await _services.DisposeAsync();
         _connection.Dispose();
     }
@@ -135,7 +139,61 @@ public sealed class WorkflowVersionsRetentionIterationTests : IAsyncDisposable
             "a failing sweep must be logged and retried, never crash the hosted service");
     }
 
+    [Fact]
+    public async Task RunIterationAsync_ReloadWithAnUnreadableValue_KeepsTheLastValidSettings()
+    {
+        var (config, monitor) = BoundOptions(new Dictionary<string, string?>
+        {
+            ["Retention:WorkflowVersions:Enabled"] = "true",
+            ["Retention:WorkflowVersions:MaxVersionsPerWorkflow"] = "3",
+            ["Retention:WorkflowVersions:BatchSize"] = "100",
+        });
+        var service = Service(monitor);
+        SeedVersions(count: 5);
+        await service.RunIterationAsync(TestContext.Current.CancellationToken);
+
+        config["Retention:WorkflowVersions:IntervalMinutes"] = "once a day";
+        // The monitor rebinds inside the change callback, so the reload itself reports the bad value.
+        FluentActions.Invoking(config.Reload).Should().Throw<AggregateException>()
+            .WithInnerException<InvalidOperationException>();
+        FluentActions.Invoking(() => monitor.CurrentValue).Should().Throw<InvalidOperationException>(
+            "the reloaded section must really fail to bind for this test to mean anything");
+
+        var workflowId = SeedVersions(count: 10);
+        var act = () => service.RunIterationAsync(TestContext.Current.CancellationToken);
+
+        await act.Should().NotThrowAsync("an unreadable setting must not stop the host");
+        (await VersionCountAsync(workflowId)).Should().Be(3, "the last valid settings stay in effect");
+    }
+
+    [Fact]
+    public async Task RunIterationAsync_UnreadableSettingsFromTheStart_PausesTheSweep()
+    {
+        var (_, monitor) = BoundOptions(new Dictionary<string, string?>
+        {
+            ["Retention:WorkflowVersions:Enabled"] = "true",
+            ["Retention:WorkflowVersions:MaxVersionsPerWorkflow"] = "three",
+        });
+        var workflowId = SeedVersions(count: 10);
+
+        var act = () => Service(monitor).RunIterationAsync(TestContext.Current.CancellationToken);
+
+        await act.Should().NotThrowAsync("an unreadable setting must not stop the host");
+        (await VersionCountAsync(workflowId)).Should().Be(10,
+            "without any valid settings nothing is deleted under defaults the operator did not choose");
+    }
+
     // ---------------------------------------------------------------- helpers
+
+    private (IConfigurationRoot Config, IOptionsMonitor<RetentionOptions> Monitor) BoundOptions(
+        Dictionary<string, string?> values)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var services = new ServiceCollection();
+        services.Configure<RetentionOptions>(config.GetSection(RetentionOptions.SectionName));
+        _optionProviders.Add(services.BuildServiceProvider());
+        return (config, _optionProviders[^1].GetRequiredService<IOptionsMonitor<RetentionOptions>>());
+    }
 
     private Guid SeedVersions(int count)
     {
@@ -169,9 +227,12 @@ public sealed class WorkflowVersionsRetentionIterationTests : IAsyncDisposable
             .CountAsync(v => v.WorkflowId == workflowId, TestContext.Current.CancellationToken);
     }
 
-    private WorkflowVersionsRetentionService Service(WorkflowVersionsRetentionOptions options) => new(
+    private WorkflowVersionsRetentionService Service(WorkflowVersionsRetentionOptions options) =>
+        Service(new StaticOptionsMonitor<RetentionOptions>(new RetentionOptions { WorkflowVersions = options }));
+
+    private WorkflowVersionsRetentionService Service(IOptionsMonitor<RetentionOptions> options) => new(
         _services.GetRequiredService<IServiceScopeFactory>(),
-        new StaticOptionsMonitor<RetentionOptions>(new RetentionOptions { WorkflowVersions = options }),
+        options,
         new SingleNodeClusterStateProvider(),
         NullLogger<WorkflowVersionsRetentionService>.Instance, NodePilot.TestCommons.TestDatabaseAvailability.Available);
 }

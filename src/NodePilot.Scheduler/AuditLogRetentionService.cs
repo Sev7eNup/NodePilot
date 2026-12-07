@@ -47,7 +47,7 @@ namespace NodePilot.Scheduler;
 public class AuditLogRetentionService : LeaderGatedRetentionService
 {
     // Resolved per pass from the live monitor — never cached across passes.
-    private AuditLogRetentionOptions Opts => _opts.CurrentValue.AuditLog;
+    private AuditLogRetentionOptions Opts => CurrentOptions.AuditLog;
 
     private DateTime _lastVerifyUtc = DateTime.MinValue;
     private string? _verifyArchivePath;

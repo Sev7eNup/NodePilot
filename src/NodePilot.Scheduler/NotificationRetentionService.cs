@@ -33,7 +33,7 @@ namespace NodePilot.Scheduler;
 public class NotificationRetentionService : LeaderGatedRetentionService
 {
     // Resolved per pass from the live monitor — never cached across passes.
-    private NotificationsRetentionOptions Opts => _opts.CurrentValue.Notifications;
+    private NotificationsRetentionOptions Opts => CurrentOptions.Notifications;
 
     public NotificationRetentionService(
         IServiceScopeFactory scopeFactory,
