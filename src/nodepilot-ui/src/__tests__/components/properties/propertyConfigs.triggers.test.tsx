@@ -65,6 +65,16 @@ describe('ManualTriggerConfig', () => {
     });
   });
 
+  it('parameterType_offersOnlyTypesTheRunDialogCanRender', () => {
+    // A choice type needs an option list the run dialog never had, so it is not offered.
+    const cfg = { parameters: [{ name: 'count', type: 'string', required: false, default: '' }] };
+    wrap(<ManualTriggerConfig config={cfg} onUpdate={vi.fn()} upstreamVars={[]} />);
+
+    const typeSelect = screen.getByDisplayValue('String') as HTMLSelectElement;
+
+    expect(Array.from(typeSelect.options).map((o) => o.value)).toEqual(['string', 'number', 'boolean']);
+  });
+
   it('removeParameter_emitsPatchWithoutThatRow', () => {
     const onUpdate = vi.fn();
     const cfg = {

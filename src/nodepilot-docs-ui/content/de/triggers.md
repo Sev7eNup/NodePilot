@@ -29,7 +29,7 @@ Der manuelle Trigger eignet sich für Workflows, die gezielt gestartet werden.
 Konfigurierbar sind:
 
 - Titel und Beschreibung des Startdialogs
-- Eingabeparameter vom Typ Text, Zahl, Ja/Nein oder Auswahl
+- Eingabeparameter vom Typ Text, Zahl oder Ja/Nein
 - Pflichtangabe und Standardwert je Parameter
 
 Beim Start zeigt NodePilot die definierten Eingabefelder an. Ein Parameter namens `customerId` steht im Workflow als `{{manual.customerId}}` zur Verfügung.
