@@ -447,6 +447,8 @@ np backup export --out ./partial.npbackup --sections workflows,credentials --pas
 np backup preview ./np-2026-06-25.npbackup --passphrase-env BACKUP_PW
 np backup restore ./np-2026-06-25.npbackup --passphrase-env BACKUP_PW \
   --policy skip,users=overwrite --yes                 # skip|rename|overwrite, per-section überschreibbar
+np backup restore ./np-2026-06-25.npbackup --passphrase-env BACKUP_PW \
+  --policy settings=overwrite --settings-etag <ETAG> --yes   # Laufzeit-Einstellungen nur mit overwrite; ETag aus 'np backup preview'
 
 # db — Read-Default, --write opt-in (DbAdmin:AllowWriteQueries=true serverseitig)
 np db info
