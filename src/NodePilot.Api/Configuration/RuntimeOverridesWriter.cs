@@ -61,6 +61,16 @@ public sealed class RuntimeOverridesWriter
     public string OverridesPath => _path;
 
     /// <summary>
+    /// What the configuration provider accepts in the runtime file: comments and trailing commas.
+    /// Every other reader of the file and its rollback copies parses with the same rules.
+    /// </summary>
+    internal static readonly JsonDocumentOptions DocumentOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    /// <summary>
     /// Reseals active settings and every writer-created rollback file under the same
     /// mutex as settings saves. Each file commits atomically and independently; a bad
     /// value leaves that file intact and is reported as a skip. No old-key backup is created.
@@ -82,7 +92,7 @@ public sealed class RuntimeOverridesWriter
                 ct.ThrowIfCancellationRequested();
                 try
                 {
-                    var root = JsonNode.Parse(File.ReadAllText(file)) as JsonObject
+                    var root = JsonNode.Parse(File.ReadAllText(file), documentOptions: DocumentOptions) as JsonObject
                         ?? throw new JsonException("Settings root must be an object.");
                     if (!ReencryptValues(root, protector, ct)) continue;
                     ct.ThrowIfCancellationRequested();
@@ -152,8 +162,7 @@ public sealed class RuntimeOverridesWriter
         if (!File.Exists(_path)) return new JsonObject(nodeOptions);
         var raw = File.ReadAllText(_path);
         if (string.IsNullOrWhiteSpace(raw)) return new JsonObject(nodeOptions);
-        var parsed = JsonNode.Parse(raw, documentOptions:
-            new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject
+        var parsed = JsonNode.Parse(raw, documentOptions: DocumentOptions) as JsonObject
             ?? throw new InvalidOperationException(
                 $"Runtime overrides file '{_path}' must contain a JSON object at the root.");
         return NormalizeConfigurationKeys(parsed).AsObject();

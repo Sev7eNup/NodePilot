@@ -205,6 +205,60 @@ public class RuntimeOverridesSetupTests
         }
     }
 
+    [Fact]
+    public void MigrateLegacyPlaintextSecrets_CommentsAndTrailingCommas_AreReadLikeTheConfigurationProvider()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nodepilot-runtime-migration-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            const string legacySecret = "X-Collector-Key=commented-legacy-value";
+            var path = Path.Combine(root, RuntimeOverridesSetup.DefaultFilename);
+            var json = $$"""
+            {
+              // Edited by hand.
+              "OpenTelemetry": {
+                "Otlp": { "Headers": "{{legacySecret}}", },
+              },
+            }
+            """;
+            File.WriteAllText(path, json);
+            File.WriteAllText(path + ".bak.legacy", json);
+            new ConfigurationBuilder().AddJsonFile(path).Build()["OpenTelemetry:Otlp:Headers"]
+                .Should().Be(legacySecret, "the configuration provider itself accepts this file");
+
+            RuntimeOverridesSetup.MigrateLegacyPlaintextSecrets(path, new ReversibleProtector());
+
+            foreach (var candidate in new[] { path, path + ".bak.legacy" })
+                File.ReadAllText(candidate).Should().NotContain(legacySecret);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void MigrateLegacyPlaintextSecrets_InvalidJson_NamesTheFileAndTheLine()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nodepilot-runtime-migration-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var path = Path.Combine(root, RuntimeOverridesSetup.DefaultFilename);
+            File.WriteAllText(path + ".bak.broken", "{\n  \"OpenTelemetry\": {\n    \"Otlp\": ?\n  }\n}");
+
+            var act = () => RuntimeOverridesSetup.MigrateLegacyPlaintextSecrets(path, new ReversibleProtector());
+
+            act.Should().Throw<InvalidOperationException>()
+                .WithMessage($"*'{path}.bak.broken'*LineNumber: 2*");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     private static string RuntimeJson(string headers) => new JsonObject
     {
         ["OpenTelemetry"] = new JsonObject
