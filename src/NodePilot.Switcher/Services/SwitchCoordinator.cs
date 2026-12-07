@@ -109,16 +109,13 @@ internal sealed class SwitchCoordinator
             foreach (var service in OrderByDependencies(targetServices, dependenciesFirst: true))
             {
                 progress?.Report(new SwitchProgress(SwitchProgressKind.SettingAutomatic, service.Name));
+                // Plain automatic, as the installer sets it: NodePilot waits for its database itself.
                 await _gateway.SetStartModeAsync(
                     service.Name,
                     ServiceStartMode.Automatic,
-                    delayedAutoStart: target == SwitchTarget.NodePilot,
+                    delayedAutoStart: false,
                     cancellationToken).ConfigureAwait(false);
-                _logger.Info(
-                    target == SwitchTarget.NodePilot
-                        ? "Start mode set to Automatic (Delayed)."
-                        : "Start mode set to Automatic.",
-                    service.Name);
+                _logger.Info("Start mode set to Automatic.", service.Name);
 
                 progress?.Report(new SwitchProgress(SwitchProgressKind.Starting, service.Name));
                 _logger.Info("Starting service.", service.Name);
@@ -172,8 +169,8 @@ internal sealed class SwitchCoordinator
                 throw new InvalidOperationException($"Target service '{expected.Name}' is {current.State} during final verification.");
             if (current.StartMode != ServiceStartMode.Automatic)
                 throw new InvalidOperationException($"Target service '{expected.Name}' is not configured for automatic start.");
-            if (target == SwitchTarget.NodePilot && !current.DelayedAutoStart)
-                throw new InvalidOperationException("NodePilot is not configured for delayed automatic start.");
+            if (target == SwitchTarget.NodePilot && current.DelayedAutoStart)
+                throw new InvalidOperationException("NodePilot is still configured for delayed automatic start.");
         }
 
         foreach (var expected in sourceServices)

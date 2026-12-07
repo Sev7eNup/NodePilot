@@ -37,7 +37,9 @@ For an older module-staging failure, the original repair copied
 `<InstallPath>\runtimes\win\lib\net10.0\Modules` into `<InstallPath>\Modules` and
 restarted the service. Verify those paths against the installed artifact first.
 Artifacts built before 2026-08-03 used delayed automatic start, which could add about
-120 seconds after boot. Current builds start immediately and wait for the database.
+120 seconds after boot, and so did a switch back from SCOrch with the Engine Switcher before
+this release. Current builds start immediately and wait for the database
+(`Database:StartupWaitSeconds`, 300 seconds by default, at most 10 minutes).
 
 ## Database
 
