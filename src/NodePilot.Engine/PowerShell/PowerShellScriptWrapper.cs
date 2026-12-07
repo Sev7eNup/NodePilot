@@ -38,6 +38,14 @@ internal static class PowerShellScriptWrapper
     public const string StartMarker = "###NODEPILOT_START###";
 
     /// <summary>
+    /// Emitted first in the wrapper's finally, so it follows every ending PowerShell controls:
+    /// normal end, <c>return</c>, <c>exit N</c> and a throw. Missing when the process was killed
+    /// or ended itself while the script ran. Stripped from Output by
+    /// <c>PowerShellActivitySupport.ExtractMarkers</c>.
+    /// </summary>
+    public const string EndMarker = "###NODEPILOT_END###";
+
+    /// <summary>
     /// Namespaces whose keys still earn a short alias. Names are unique inside each of them —
     /// two globals cannot share a name, nor can two trigger inputs — so flattening them cannot
     /// produce an owner-less variable.
@@ -201,6 +209,7 @@ internal static class PowerShellScriptWrapper
         scriptContent.AppendLine();
         scriptContent.AppendLine("}");
         scriptContent.AppendLine("finally {");
+        scriptContent.AppendLine($"Write-Output '{EndMarker}'");
 
         // Use the IDictionary base-count via psbase to avoid collisions with user variables
         // like $count that create a hashtable entry named "count".
