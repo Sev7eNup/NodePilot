@@ -33,10 +33,15 @@ public sealed class SwitchCoordinatorTests
     }
 
     [Fact]
-    public async Task SwitchToNodePilot_StopsSystemCenterInReverseDependencyOrderAndUsesDelayedStart()
+    public async Task SwitchToNodePilot_StopsSystemCenterInReverseDependencyOrderAndUsesPlainAutomaticStart()
     {
         var gateway = StandardGateway();
-        gateway.Services["NodePilot"] = gateway.Services["NodePilot"] with { State = ServiceRuntimeState.Stopped };
+        // A NodePilot that an older switcher left on delayed start comes back on plain automatic.
+        gateway.Services["NodePilot"] = gateway.Services["NodePilot"] with
+        {
+            State = ServiceRuntimeState.Stopped,
+            DelayedAutoStart = true,
+        };
         gateway.Services["omanagement"] = gateway.Services["omanagement"] with { State = ServiceRuntimeState.Running };
         gateway.Services["orunbook"] = gateway.Services["orunbook"] with { State = ServiceRuntimeState.Running };
 
@@ -54,7 +59,8 @@ public sealed class SwitchCoordinatorTests
             .Should().BeLessThan(gateway.Operations.IndexOf("stop:omanagement"));
         gateway.Services["NodePilot"].State.Should().Be(ServiceRuntimeState.Running);
         gateway.Services["NodePilot"].StartMode.Should().Be(ServiceStartMode.Automatic);
-        gateway.Services["NodePilot"].DelayedAutoStart.Should().BeTrue();
+        gateway.Services["NodePilot"].DelayedAutoStart.Should().BeFalse(
+            "the installer sets plain automatic start and the service waits for its database itself");
     }
 
     [Fact]

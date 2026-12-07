@@ -18,8 +18,9 @@ requires elevation and does not expose a network API.
 
 Before a switch, the app asks for confirmation because running workflows can be interrupted. It
 sets all managed services to manual start, stops the old side, and only then configures and starts
-the target side. NodePilot is restored as delayed automatic; installed System Center services are
-restored as automatic.
+the target side. NodePilot and the installed System Center services are restored as automatic,
+the same start mode the NodePilot installer sets. NodePilot waits for its database at startup
+itself (`Database:StartupWaitSeconds`, 300 seconds by default), so a delayed start is not needed.
 
 Each service gets 30 seconds for a graceful stop, except `oremoting` and `omonitor`: Microsoft
 documents that these SCOrch services do not exit cleanly, so the switcher force-stops them
