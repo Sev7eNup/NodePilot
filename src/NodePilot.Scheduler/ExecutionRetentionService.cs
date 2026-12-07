@@ -39,7 +39,7 @@ namespace NodePilot.Scheduler;
 public class ExecutionRetentionService : LeaderGatedRetentionService
 {
     // Resolved per pass from the live monitor — never cached across passes.
-    private ExecutionsRetentionOptions Opts => _opts.CurrentValue.Executions;
+    private ExecutionsRetentionOptions Opts => CurrentOptions.Executions;
 
     public ExecutionRetentionService(
         IServiceScopeFactory scopeFactory,

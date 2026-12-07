@@ -21,7 +21,7 @@ namespace NodePilot.Scheduler;
 public class SupportEventRetentionService : LeaderGatedRetentionService
 {
     // Resolved per pass from the live monitor — never cached across passes.
-    private SupportEventsRetentionOptions Opts => _opts.CurrentValue.SupportEvents;
+    private SupportEventsRetentionOptions Opts => CurrentOptions.SupportEvents;
 
     public SupportEventRetentionService(
         IServiceScopeFactory scopeFactory,

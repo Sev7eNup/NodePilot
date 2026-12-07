@@ -30,7 +30,7 @@ namespace NodePilot.Scheduler;
 public class TriggerReceiptRetentionService : LeaderGatedRetentionService
 {
     // Resolved per pass from the live monitor — never cached across passes.
-    private TriggerReceiptsRetentionOptions Opts => _opts.CurrentValue.TriggerReceipts;
+    private TriggerReceiptsRetentionOptions Opts => CurrentOptions.TriggerReceipts;
 
     public TriggerReceiptRetentionService(
         IServiceScopeFactory scopeFactory,

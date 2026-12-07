@@ -20,8 +20,9 @@ namespace NodePilot.Scheduler;
 /// The sweep itself stays in the derived <see cref="RunIterationAsync"/>, deliberately: its broad
 /// <c>catch (Exception)</c> must remain one level BELOW the host-fatal boundary, because
 /// <c>HostOptions.BackgroundServiceExceptionBehavior</c> is left at <c>StopHost</c> and anything
-/// escaping this loop takes the host with it. The only catch this class owns is the
-/// <see cref="OperationCanceledException"/> that turns a shutdown into a clean loop exit.
+/// escaping this loop takes the host with it. The only catches this class owns are the
+/// <see cref="OperationCanceledException"/> that turns a shutdown into a clean loop exit and the
+/// binding failure in <see cref="CurrentOptions"/>.
 /// </para>
 /// </summary>
 public abstract class LeaderGatedRetentionService : BackgroundService
@@ -36,6 +37,11 @@ public abstract class LeaderGatedRetentionService : BackgroundService
 
     private readonly IClusterStateProvider _cluster;
     private readonly IDatabaseAvailability _availability;
+
+    // Last options that bound. A reloaded value that cannot be bound must not throw out of the
+    // loop, because that stops the host.
+    private RetentionOptions? _lastValidOptions;
+    private bool _bindErrorReported;
 
     protected LeaderGatedRetentionService(
         IServiceScopeFactory scopeFactory,
@@ -70,6 +76,44 @@ public abstract class LeaderGatedRetentionService : BackgroundService
     /// <summary>Value of the <c>nodepilot.retention.service</c> metric tag.</summary>
     protected abstract string MetricServiceTag { get; }
 
+    /// <summary>
+    /// The live <c>Retention:*</c> options. If the current configuration cannot be bound, the last
+    /// options that did stay in effect; if none ever did, every sweep is paused so nothing is
+    /// deleted under settings the operator did not choose.
+    /// </summary>
+    protected RetentionOptions CurrentOptions
+    {
+        get
+        {
+            try
+            {
+                return _lastValidOptions = _opts.CurrentValue;
+            }
+            catch (InvalidOperationException ex)
+            {
+                if (!_bindErrorReported)
+                {
+                    _bindErrorReported = true;
+                    _logger.LogError(ex,
+                        "{Service}: the Retention settings cannot be read; {Fallback} until they are corrected.",
+                        ServiceName,
+                        _lastValidOptions is null ? "the sweep stays paused" : "the last valid settings stay in effect");
+                }
+                return _lastValidOptions ?? PausedOptions();
+            }
+        }
+    }
+
+    private static RetentionOptions PausedOptions() => new()
+    {
+        Executions = new ExecutionsRetentionOptions { Enabled = false },
+        AuditLog = new AuditLogRetentionOptions { Enabled = false },
+        WorkflowVersions = new WorkflowVersionsRetentionOptions { Enabled = false },
+        Notifications = new NotificationsRetentionOptions { Enabled = false },
+        SupportEvents = new SupportEventsRetentionOptions { Enabled = false },
+        TriggerReceipts = new TriggerReceiptsRetentionOptions { Enabled = false },
+    };
+
     protected sealed override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try { await Task.Delay(WarmUpDelay, stoppingToken); }
@@ -99,6 +143,8 @@ public abstract class LeaderGatedRetentionService : BackgroundService
                 continue;
             }
 
+            // One error log per pass while the settings cannot be bound.
+            _bindErrorReported = false;
             try
             {
                 await RunIterationAsync(stoppingToken);

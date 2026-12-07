@@ -41,7 +41,7 @@ namespace NodePilot.Scheduler;
 public class WorkflowVersionsRetentionService : LeaderGatedRetentionService
 {
     // Resolved per pass from the live monitor — never cached across passes.
-    private WorkflowVersionsRetentionOptions Opts => _opts.CurrentValue.WorkflowVersions;
+    private WorkflowVersionsRetentionOptions Opts => CurrentOptions.WorkflowVersions;
 
     public WorkflowVersionsRetentionService(
         IServiceScopeFactory scopeFactory,
