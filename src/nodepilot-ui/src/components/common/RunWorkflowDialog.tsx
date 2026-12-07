@@ -117,14 +117,6 @@ export function RunWorkflowDialog({ workflowName, triggerTitle, triggerDescripti
                         {values[param.name] === 'true' ? t('common:yes') : t('common:no')}
                       </span>
                     </label>
-                  ) : param.type === 'select' ? (
-                    <input
-                      type="text"
-                      value={values[param.name] || ''}
-                      onChange={(e) => setValue(param.name, e.target.value)}
-                      className="input-field"
-                      placeholder={param.default || t('triggers:runDialog.enterValue', { name: param.name })}
-                    />
                   ) : param.type === 'number' ? (
                     <input
                       type="number"

@@ -29,7 +29,7 @@ The manual trigger suits workflows that are started deliberately.
 Configurable:
 
 - The title and description of the start dialog
-- Input parameters of type text, number, yes/no or choice
+- Input parameters of type text, number or yes/no
 - Whether each parameter is required, and its default value
 
 When starting, NodePilot shows the defined input fields. A parameter named `customerId` is available in the workflow as `{{manual.customerId}}`.

@@ -78,7 +78,6 @@ export function ManualTriggerConfig({ config, onUpdate }: Readonly<ConfigProps>)
                   <option value="string">{t('triggers:manualTrigger.typeString')}</option>
                   <option value="number">{t('triggers:manualTrigger.typeNumber')}</option>
                   <option value="boolean">{t('triggers:manualTrigger.typeBoolean')}</option>
-                  <option value="select">{t('triggers:manualTrigger.typeSelect')}</option>
                 </select>
               </div>
               <div className="flex-1">

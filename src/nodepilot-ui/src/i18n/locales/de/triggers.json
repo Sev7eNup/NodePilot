@@ -20,7 +20,6 @@
     "typeString": "String",
     "typeNumber": "Zahl",
     "typeBoolean": "Boolean",
-    "typeSelect": "Auswahl",
     "default": "Standard",
     "defaultPlaceholder": "(optional)",
     "accessVia": "Zugriff über:",
