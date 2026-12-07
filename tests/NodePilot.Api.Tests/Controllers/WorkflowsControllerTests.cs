@@ -602,6 +602,43 @@ public class WorkflowsControllerTests
         result.Should().BeOfType<NotFoundResult>();
     }
 
+    [Theory]
+    [InlineData(ExecutionStatus.Pending)]
+    [InlineData(ExecutionStatus.Running)]
+    [InlineData(ExecutionStatus.Paused)]
+    public async Task Delete_WithActiveExecution_Returns409AndKeepsTheExecutionReachable(ExecutionStatus status)
+    {
+        var db = CreateContext();
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "Busy", DefinitionJson = "{}" };
+        var execution = new WorkflowExecution { Id = Guid.NewGuid(), WorkflowId = workflow.Id, Status = status };
+        db.Workflows.Add(workflow);
+        db.WorkflowExecutions.Add(execution);
+        await db.SaveChangesAsync();
+
+        var result = await NewController(db).Workflows.Delete(workflow.Id, CancellationToken.None);
+
+        result.Should().BeOfType<ConflictObjectResult>()
+            .Which.Value.Should().BeEquivalentTo(new { code = "workflow_has_active_executions", activeExecutions = 1 });
+        (await db.WorkflowExecutions.AnyAsync(e => e.Id == execution.Id)).Should().BeTrue(
+            "deleting the workflow would cascade to the execution and leave its work out of reach of cancel");
+    }
+
+    [Fact]
+    public async Task Delete_WithOnlyFinishedExecutions_Returns204()
+    {
+        var db = CreateContext();
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "Done", DefinitionJson = "{}" };
+        db.Workflows.Add(workflow);
+        foreach (var status in new[] { ExecutionStatus.Succeeded, ExecutionStatus.Failed, ExecutionStatus.Cancelled })
+            db.WorkflowExecutions.Add(new WorkflowExecution { Id = Guid.NewGuid(), WorkflowId = workflow.Id, Status = status });
+        await db.SaveChangesAsync();
+
+        var result = await NewController(db).Workflows.Delete(workflow.Id, CancellationToken.None);
+
+        result.Should().BeOfType<NoContentResult>();
+        (await db.WorkflowExecutions.AnyAsync(e => e.WorkflowId == workflow.Id)).Should().BeFalse();
+    }
+
     // --- Export / Import ---------------------------------------------------------------
 
     private static WorkflowControllerHarness CreateControllerWithHttpContext(NodePilotDbContext db)

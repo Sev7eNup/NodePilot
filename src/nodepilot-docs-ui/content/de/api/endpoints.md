@@ -43,7 +43,7 @@ csrf_token() {
 | `GET /api/workflows/names` | Nur Id und Name, nach Name sortiert, folder-RBAC-gefiltert. Für Flächen, die Workflow-Namen anbieten, ohne sonst etwas darzustellen — der Executions-Filter nutzt ihn statt der vollen Liste. Bewusst **ohne** `np`-Befehl und ohne MCP-Tool — `np workflow list` liefert dieselben Namen |
 | `POST /api/workflows` | Neu (Admin/Op) — 201 |
 | `PUT /api/workflows/{id}` | Update — 204 (423 ohne Lock, 409 bei Version-Konflikt) |
-| `DELETE /api/workflows/{id}` | Löschen (Admin) — 204 |
+| `DELETE /api/workflows/{id}` | Löschen (Admin) — 204; 409 `workflow_has_active_executions`, solange eine Ausführung wartet, läuft oder pausiert |
 | `POST /{id}/execute` | Startet Lauf — 202 + ExecutionId |
 | `POST /{id}/duplicate` | Duplizieren — 201 (Copy born disabled) |
 | `POST /{id}/enable` / `disable` | Kill-Switch — 204 |
