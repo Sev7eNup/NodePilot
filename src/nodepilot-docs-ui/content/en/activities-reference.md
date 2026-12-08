@@ -197,6 +197,8 @@ rejected; the target ACL remains the boundary against concurrent parent renames.
 - **Config:** `operation` (compress/extract, default `compress`), `source` (wildcards allowed for compress), `destination`, `compressionLevel` (Optimal/Fastest/NoCompression — compress only), `force`
 - **Outputs:** `param.destination`, `param.sizeBytes` (extract ⇒ 0)
 
+With `force`, both operations write to a temporary file next to the target and replace an existing archive or file only once the new one is complete. A corrupt entry or a full volume leaves the previous file as it was.
+
 ## `restApi`
 
 **Engine-local.**

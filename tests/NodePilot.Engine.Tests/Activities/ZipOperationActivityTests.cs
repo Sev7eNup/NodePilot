@@ -161,6 +161,98 @@ public sealed class ZipOperationActivityTests : IDisposable
         finally { Directory.Delete(stage, true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Extract_UnreadableEntryWithForce_PreservesExistingFile(bool windowsPowerShell)
+    {
+        var stage = Path.Combine(Path.GetTempPath(), "np-zip-extract-preserve-" + Guid.NewGuid().ToString("N"));
+        var destination = Path.Combine(stage, "out");
+        var source = Path.Combine(stage, "input.zip");
+        var existing = Path.Combine(destination, "data.txt");
+        Directory.CreateDirectory(destination);
+        try
+        {
+            await File.WriteAllTextAsync(existing, "last good copy");
+            using (var archive = ZipFile.Open(source, ZipArchiveMode.Create))
+            using (var writer = new StreamWriter(archive.CreateEntry("data.txt").Open()))
+                await writer.WriteAsync("replacement that cannot be read");
+            MarkEntriesWithUnsupportedCompression(source);
+            await CreateActivity().ExecuteAsync(Ctx(), JsonSerializer.SerializeToElement(new
+            {
+                operation = "extract", source, destination, force = true,
+            }), CancellationToken.None);
+
+            if (windowsPowerShell)
+            {
+                var engine = ProcessExecutionEngine.CreateWindowsPowerShell(NullLogger.Instance);
+                var result = await engine.ExecuteAsync(new PowerShellExecutionRequest
+                {
+                    ScriptText = _capturedScript!, Isolated = true, Timeout = TimeSpan.FromSeconds(15),
+                }, TestContext.Current.CancellationToken);
+                result.Success.Should().BeFalse("the entry cannot be decompressed");
+            }
+            else
+            {
+                using var shell = System.Management.Automation.PowerShell.Create();
+                shell.AddScript("try { & { " + _capturedScript + " } } catch { Write-Output $_.Exception.Message }");
+                shell.Invoke();
+                shell.HadErrors.Should().BeTrue("the entry cannot be decompressed");
+            }
+            (await File.ReadAllTextAsync(existing)).Should().Be("last good copy",
+                "a failed extraction must preserve the previous contents");
+            Directory.GetFiles(destination).Should().ContainSingle("the temporary file must be removed");
+        }
+        finally { Directory.Delete(stage, true); }
+    }
+
+    [WindowsFact]
+    public async Task Extract_WithForce_ReplacesExistingFileWithTheCompleteEntry()
+    {
+        var stage = Path.Combine(Path.GetTempPath(), "np-zip-extract-replace-" + Guid.NewGuid().ToString("N"));
+        var destination = Path.Combine(stage, "out");
+        var source = Path.Combine(stage, "input.zip");
+        Directory.CreateDirectory(destination);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(destination, "data.txt"), "old");
+            using (var archive = ZipFile.Open(source, ZipArchiveMode.Create))
+            using (var writer = new StreamWriter(archive.CreateEntry("data.txt").Open()))
+                await writer.WriteAsync("new contents");
+
+            var result = await CreateActivity().ExecuteAsync(
+                LocalCtx(),
+                Cfg(JsonSerializer.Serialize(new { operation = "extract", source, destination, force = true })),
+                CancellationToken.None);
+
+            result.Success.Should().BeTrue(result.ErrorOutput);
+            (await File.ReadAllTextAsync(Path.Combine(destination, "data.txt"))).Should().Be("new contents");
+            Directory.GetFiles(destination).Should().ContainSingle();
+        }
+        finally { Directory.Delete(stage, true); }
+    }
+
+    // Sets the compression method of every entry to BZip2 (12), which ZipArchive cannot read, so
+    // opening the entry fails after the extractor has prepared its output.
+    private static void MarkEntriesWithUnsupportedCompression(string zipPath)
+    {
+        var bytes = File.ReadAllBytes(zipPath);
+        for (var i = 0; i + 4 <= bytes.Length; i++)
+        {
+            if (bytes[i] != 0x50 || bytes[i + 1] != 0x4B) continue;
+            var methodOffset = (bytes[i + 2], bytes[i + 3]) switch
+            {
+                (0x03, 0x04) => 8,  // local file header
+                (0x01, 0x02) => 10, // central directory header
+                _ => -1,
+            };
+            if (methodOffset < 0) continue;
+            bytes[i + methodOffset] = 12;
+            bytes[i + methodOffset + 1] = 0;
+        }
+        File.WriteAllBytes(zipPath, bytes);
+    }
+
     private static string ZipOutput(string operation, string destination, string sizeBytes) => $$"""
         ###NODEPILOT_ZIP_RESULT_START###
         {"operation":"{{operation}}","destination":"{{destination.Replace("\\", "\\\\")}}","sizeBytes":{{sizeBytes}}}
