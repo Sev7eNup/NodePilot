@@ -12,7 +12,7 @@ Code-Tests (xUnit + vitest): `tests/NodePilot.Api.Tests/Services/WorkflowContrac
 
 ## Vorbereitung — Test-Workflows
 
-Lege diese drei Workflows einmal an, sie werden in mehreren Cases referenziert. Die Fixtures folgen der Designer-Ausgabe: jeder Knoten hat `type: "activity"` (Trigger sind Activity-Knoten mit `activityType: manualTrigger`), Parametertypen sind `string`/`number`/`boolean`/`select`.
+Lege diese drei Workflows einmal an, sie werden in mehreren Cases referenziert. Die Fixtures folgen der Designer-Ausgabe: jeder Knoten hat `type: "activity"` (Trigger sind Activity-Knoten mit `activityType: manualTrigger`), Parametertypen sind `string`/`number`/`boolean`.
 
 ### "Patch-Server" (Child mit komplettem Contract)
 
