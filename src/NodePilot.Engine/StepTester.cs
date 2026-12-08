@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
@@ -152,14 +153,17 @@ public class StepTester : IStepTester
                 return Fail($"Target machine '{machineId}' was not found — select an existing machine before testing", sw);
         }
         else if (!string.IsNullOrWhiteSpace(node.Data.TargetMachineRaw))
-            machine = new ManagedMachine
+        {
+            // Same lookup as a production run, so a registered machine keeps its port and TLS settings.
+            try
             {
-                Id = Guid.Empty,
-                Name = node.Data.TargetMachineRaw,
-                Hostname = node.Data.TargetMachineRaw,
-                WinRmPort = 5985,
-                UseSsl = false,
-            };
+                machine = await MachineResolver.ResolveAsync(_db, node.Data.TargetMachineRaw, NullLogger.Instance, ct);
+            }
+            catch (AmbiguousMachineTargetException ex)
+            {
+                return Fail(ex.Message, sw);
+            }
+        }
 
         var globalVars = await _globals.GetAllResolvedAsync(ct);
 
