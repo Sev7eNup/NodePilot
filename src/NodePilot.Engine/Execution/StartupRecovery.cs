@@ -14,9 +14,10 @@ public static class StartupRecovery
     /// Finds DB rows still marked <see cref="ExecutionStatus.Running"/>,
     /// <see cref="ExecutionStatus.Pending"/>, or <see cref="ExecutionStatus.Paused"/> at
     /// startup. Single-node call: ownerNodeId is null and we recover everything that's
-    /// non-terminal. Cluster call: ownerNodeId is the new leader's id and we recover only
-    /// rows whose <c>OwnerNodeId</c> doesn't match — this prevents a freshly-promoted
-    /// leader from clobbering its own runs.
+    /// non-terminal. Cluster call: ownerNodeId is the new leader's id and we recover rows whose
+    /// <c>OwnerNodeId</c> doesn't match, plus our own Running/Paused rows that no run in this
+    /// process executes (<paramref name="liveExecutionIds"/>, default: the engine's running set).
+    /// A freshly-promoted leader therefore never clobbers its own live runs.
     /// <para>
     /// In cluster mode this method MUST NOT be called from the API boot path. Boot-time
     /// recovery there would let a starting follower (no leadership yet) abort the active
@@ -27,14 +28,15 @@ public static class StartupRecovery
     public static async Task<int> RecoverOrphanedExecutionsAsync(
         NodePilotDbContext db, ILogger logger, CancellationToken ct = default,
         string? ourNodeId = null, long? leaseEpoch = null, TimeSpan? clusterBatchTimeout = null,
-        IDatabaseAvailability? availability = null)
+        IDatabaseAvailability? availability = null, IReadOnlyCollection<Guid>? liveExecutionIds = null)
     {
         var now = DateTime.UtcNow;
 
         if (ourNodeId is not null && leaseEpoch is { } expectedEpoch)
         {
             return await RecoverClusterOrphansAsync(
-                db, logger, ourNodeId, expectedEpoch, clusterBatchTimeout ?? TimeSpan.FromSeconds(2), availability, ct);
+                db, logger, ourNodeId, expectedEpoch, clusterBatchTimeout ?? TimeSpan.FromSeconds(2), availability,
+                liveExecutionIds, ct);
         }
 
         // Cluster mode recovers rows whose owner is not us (NULL counts as not-us, so rows
@@ -153,6 +155,7 @@ public static class StartupRecovery
         long leaseEpoch,
         TimeSpan batchTimeout,
         IDatabaseAvailability? availability,
+        IReadOnlyCollection<Guid>? liveExecutionIds,
         CancellationToken ct)
     {
         if (batchTimeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(batchTimeout));
@@ -163,10 +166,16 @@ public static class StartupRecovery
             ct.ThrowIfCancellationRequested();
             db.ChangeTracker.Clear();
             // Select a bounded page before locking the lease. Processed rows leave this predicate.
+            // A row this node owns counts as orphaned too when no run in this process executes it:
+            // a restarted process keeps the node id but lost its in-flight runs.
+            var liveIds = LiveIds(liveExecutionIds);
             var ids = await db.WorkflowExecutions.AsNoTracking()
-                .Where(e => e.OwnerNodeId != ourNodeId
-                         && (e.Status == ExecutionStatus.Pending || e.Status == ExecutionStatus.Running
-                             || e.Status == ExecutionStatus.Paused))
+                .Where(e => (e.OwnerNodeId != ourNodeId
+                             && (e.Status == ExecutionStatus.Pending || e.Status == ExecutionStatus.Running
+                                 || e.Status == ExecutionStatus.Paused))
+                         || (e.OwnerNodeId == ourNodeId
+                             && (e.Status == ExecutionStatus.Running || e.Status == ExecutionStatus.Paused)
+                             && !liveIds.Contains(e.Id)))
                 .OrderBy(e => e.Id)
                 .Select(e => e.Id)
                 .Take(batchSize)
@@ -177,7 +186,8 @@ public static class StartupRecovery
             RecoveryBatchResult result;
             try
             {
-                result = await RecoverClusterBatchAsync(db, logger, batch, ourNodeId, leaseEpoch, batchTimeout, availability, ct);
+                result = await RecoverClusterBatchAsync(
+                    db, logger, batch, ourNodeId, leaseEpoch, batchTimeout, availability, liveExecutionIds, ct);
             }
             catch (RecoveryBatchTimeoutException ex)
             {
@@ -208,6 +218,9 @@ public static class StartupRecovery
         }
     }
 
+    private static Guid[] LiveIds(IReadOnlyCollection<Guid>? liveExecutionIds)
+        => (liveExecutionIds ?? WorkflowEngine.LocalExecutionIds()).ToArray();
+
     private static async Task<RecoveryBatchResult> RecoverClusterBatchAsync(
         NodePilotDbContext db,
         ILogger logger,
@@ -216,6 +229,7 @@ public static class StartupRecovery
         long leaseEpoch,
         TimeSpan batchTimeout,
         IDatabaseAvailability? availability,
+        IReadOnlyCollection<Guid>? liveExecutionIds,
         CancellationToken ct)
     {
         var strategy = db.Database.CreateExecutionStrategy();
@@ -240,7 +254,7 @@ public static class StartupRecovery
                         .SetProperty(leader => leader.LastRenewedAt, leader => leader.LastRenewedAt), token);
                 if (leaseLocked != 1) return new RecoveryBatchResult(true, [], [], 0, 0);
 
-                result = await ApplyClusterBatchAsync(db, batch, ourNodeId, leaseEpoch, token);
+                result = await ApplyClusterBatchAsync(db, batch, ourNodeId, leaseEpoch, LiveIds(liveExecutionIds), token);
                 commitAttempted = true;
                 await transaction.CommitAsync(token);
                 return result;
@@ -291,12 +305,17 @@ public static class StartupRecovery
     }
 
     private static async Task<RecoveryBatchResult> ApplyClusterBatchAsync(
-        NodePilotDbContext db, RecoveryBatch batch, string ourNodeId, long leaseEpoch, CancellationToken ct)
+        NodePilotDbContext db, RecoveryBatch batch, string ourNodeId, long leaseEpoch,
+        Guid[] liveIds, CancellationToken ct)
     {
         var candidates = await db.WorkflowExecutions.AsNoTracking()
-            .Where(e => batch.Ids.Contains(e.Id) && e.OwnerNodeId != ourNodeId
-                     && (e.Status == ExecutionStatus.Pending || e.Status == ExecutionStatus.Running
-                         || e.Status == ExecutionStatus.Paused))
+            .Where(e => batch.Ids.Contains(e.Id)
+                     && ((e.OwnerNodeId != ourNodeId
+                          && (e.Status == ExecutionStatus.Pending || e.Status == ExecutionStatus.Running
+                              || e.Status == ExecutionStatus.Paused))
+                         || (e.OwnerNodeId == ourNodeId
+                             && (e.Status == ExecutionStatus.Running || e.Status == ExecutionStatus.Paused)
+                             && !liveIds.Contains(e.Id))))
             .Select(e => new { e.Id, e.OwnerNodeId })
             .ToListAsync(ct);
         var ids = candidates.Select(e => e.Id).ToArray();
@@ -311,10 +330,14 @@ public static class StartupRecovery
             .Select(e => e.Id).ToArrayAsync(ct);
 
         await db.WorkflowExecutions
-            .Where(e => ids.Contains(e.Id) && e.OwnerNodeId != ourNodeId
-                     && (e.Status == ExecutionStatus.Running || e.Status == ExecutionStatus.Paused
-                         || (e.Status == ExecutionStatus.Pending
-                             && !db.ExecutionDispatchOutbox.Any(item => item.ExecutionId == e.Id))))
+            .Where(e => ids.Contains(e.Id)
+                     && ((e.OwnerNodeId != ourNodeId
+                          && (e.Status == ExecutionStatus.Running || e.Status == ExecutionStatus.Paused
+                              || (e.Status == ExecutionStatus.Pending
+                                  && !db.ExecutionDispatchOutbox.Any(item => item.ExecutionId == e.Id))))
+                         || (e.OwnerNodeId == ourNodeId
+                             && (e.Status == ExecutionStatus.Running || e.Status == ExecutionStatus.Paused)
+                             && !liveIds.Contains(e.Id))))
             .ExecuteUpdateAsync(s => s
                 .SetProperty(e => e.Status, ExecutionStatus.Cancelled)
                 .SetProperty(e => e.CancelledBy, e => e.Status == ExecutionStatus.Pending ? "failover-pending" : "failover")

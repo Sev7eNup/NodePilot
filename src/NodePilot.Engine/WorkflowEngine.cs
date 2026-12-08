@@ -1475,6 +1475,9 @@ public class WorkflowEngine : IWorkflowEngine
         return Task.FromResult(count);
     }
 
+    /// <summary>Ids of the executions this process is currently running.</summary>
+    internal static Guid[] LocalExecutionIds() => _runningExecutions.Keys.ToArray();
+
     /// <summary>
     /// Resume command for an execution paused at a breakpoint. Delegates to the
     /// <see cref="DebugHandle"/>, which holds a per-step signal — in parallel branches,
