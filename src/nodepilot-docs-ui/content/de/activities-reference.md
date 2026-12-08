@@ -176,6 +176,8 @@ Das Timeout begrenzt das Warten auf den laufenden Prozess. Nach seinem Ende wird
 
 Bei Shutdown und Restart ist `force` standardmäßig `true`. Mit `force=false` muss `delaySeconds` auf `0` stehen; ein positiver Wert wird vor der Ausführung abgelehnt. [Windows erzwingt bei einem positiven Shutdown-Timer das Schließen von Apps](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/shutdown). Zum Warten ohne erzwungenes Schließen eine separate `delay`-Aktivität vor diesen Schritt setzen und `delaySeconds=0` beibehalten.
 
+`shutdown`, `restart` und `hibernate` gegen den NodePilot-Host selbst werden abgelehnt, solange `PowerManagement:AllowLocalSelfShutdown=true` nicht gesetzt ist. Das gilt ohne Ziel, mit `localhost` als Ziel und auch, wenn der Host als registrierte Maschine über seinen Computernamen, seinen DNS-Namen oder eine seiner IP-Adressen angesprochen wird.
+
 ## `scheduledTask`
 
 **Remote.** Erfordert meist Admin auf dem Ziel.

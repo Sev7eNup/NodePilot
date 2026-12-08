@@ -146,11 +146,7 @@ public abstract class BaseRemoteActivity : IActivityExecutor
     internal static bool IsLoopbackHostname(string? hostname)
     {
         if (string.IsNullOrWhiteSpace(hostname)) return false;
-        var trimmed = hostname.Trim().Trim('.');
-        // Normalize the bracketed + zone-id IPv6 literal forms — "[::1]", "::1%lo0".
-        if (trimmed.StartsWith('[') && trimmed.EndsWith(']')) trimmed = trimmed[1..^1];
-        var percent = trimmed.IndexOf('%');
-        if (percent >= 0) trimmed = trimmed[..percent];
+        var trimmed = NormalizeHostname(hostname);
         if (string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
         if (IPAddress.TryParse(trimmed, out var direct))
             return IPAddress.IsLoopback(direct);
@@ -168,6 +164,60 @@ public abstract class BaseRemoteActivity : IActivityExecutor
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// True when the hostname names the NodePilot host itself, however it is addressed: a loopback
+    /// form, the computer name or its DNS name, one of its own IP addresses, or a DNS name that
+    /// resolves to one of them. A name that does not resolve counts as another host.
+    /// </summary>
+    internal static bool IsThisHost(string? hostname)
+    {
+        if (string.IsNullOrWhiteSpace(hostname)) return false;
+        var name = NormalizeHostname(hostname);
+        if (string.Equals(name, "localhost", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var properties = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties();
+        var ownNames = new[]
+        {
+            Environment.MachineName,
+            properties.HostName,
+            string.IsNullOrEmpty(properties.DomainName) ? null : properties.HostName + "." + properties.DomainName,
+        };
+        if (ownNames.Any(own => string.Equals(own, name, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        var ownAddresses = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
+            .Select(unicast => WithoutScope(unicast.Address))
+            .ToHashSet();
+        bool IsOwn(IPAddress address) => IPAddress.IsLoopback(address) || ownAddresses.Contains(WithoutScope(address));
+        if (IPAddress.TryParse(name, out var literal))
+            return IsOwn(literal);
+
+        try
+        {
+            return Dns.GetHostAddresses(name).Any(IsOwn);
+        }
+        catch (Exception ex) when (ex is System.Net.Sockets.SocketException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    // The zone id is stripped from a host name, so own addresses are compared without it too.
+    private static IPAddress WithoutScope(IPAddress address) =>
+        address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+            ? new IPAddress(address.GetAddressBytes())
+            : address;
+
+    // Trailing dots and whitespace, and the bracketed and zone-id IPv6 forms ("[::1]", "::1%lo0").
+    private static string NormalizeHostname(string hostname)
+    {
+        var trimmed = hostname.Trim().Trim('.');
+        if (trimmed.StartsWith('[') && trimmed.EndsWith(']')) trimmed = trimmed[1..^1];
+        var percent = trimmed.IndexOf('%');
+        return percent >= 0 ? trimmed[..percent] : trimmed;
     }
 
     /// <summary>
