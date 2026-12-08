@@ -84,7 +84,8 @@ public class CredentialStore : ICredentialStore
         credential.Domain = domain;
         credential.ExpiresAt = NormalizeExpiry(expiresAt);
 
-        if (password is not null)
+        // Null or empty means "leave the stored password alone" (a rename must not wipe it).
+        if (!string.IsNullOrEmpty(password))
             credential.EncryptedPassword = EncryptPassword(password);
 
         await _db.SaveChangesAsync(ct);

@@ -132,6 +132,18 @@ public sealed class CredentialStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateAsync_EmptyPassword_KeepsExistingPassword()
+    {
+        var created = await _store.CreateAsync("Cred", "user", "OriginalPass", null, null, CancellationToken.None);
+
+        await _store.UpdateAsync(created.Id, "Renamed", "user", "", null, null, CancellationToken.None);
+
+        var updated = await _store.GetAsync(created.Id, CancellationToken.None);
+        updated.Name.Should().Be("Renamed");
+        _store.DecryptPassword(updated).Should().Be("OriginalPass");
+    }
+
+    [Fact]
     public async Task DeleteAsync_RemovesCredential()
     {
         var created = await _store.CreateAsync("ToDelete", "user", "pass", null, null, CancellationToken.None);
