@@ -53,7 +53,7 @@ probably good enough.
 2. B's `ClusterLeaderService` runs every 10 s and sees `ExpiresAt < db_now` → an atomic `UPDATE … WHERE Resource='primary' AND ExpiresAt < db_now`.
 3. B increments `LeaseEpoch` (+1) and is the new leader. The `OnLeadershipAcquired` event fires.
 4. B's `TriggerOrchestrator` starts all trigger sources (Quartz, file watcher, etc.).
-5. B's `ClusterFailoverRecoveryHost` cancels foreign `Running`/`Paused` executions and orphaned `Pending` executions without a dispatch-outbox entry, with audit entries. Durable `Pending` requests with an outbox entry are retained, assigned to B and have their dispatch leases released so the worker can start them.
+5. B's `ClusterFailoverRecoveryHost` cancels foreign `Running`/`Paused` executions and orphaned `Pending` executions without a dispatch-outbox entry, with audit entries. The same applies to its own `Running`/`Paused` rows that no run in the current process executes, which is the case when a node regains leadership after a service restart. Durable `Pending` requests with an outbox entry are retained, assigned to B and have their dispatch leases released so the worker can start them.
 6. B's `/healthz/leader` answers **200** with the new `leaseEpoch`.
 7. The load balancer notices on the next 5-second probe and routes traffic to B.
 

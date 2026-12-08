@@ -91,11 +91,11 @@ public sealed class StartupRecoveryClusterTests : IDisposable
         SetLease("node-a", 5);
 
         var recovered = await StartupRecovery.RecoverOrphanedExecutionsAsync(
-            _db, NullLogger.Instance, ourNodeId: "node-a", leaseEpoch: 5);
+            _db, NullLogger.Instance, ourNodeId: "node-a", leaseEpoch: 5, liveExecutionIds: [ours]);
 
         recovered.Should().Be(1);
         (await _db.WorkflowExecutions.FindAsync(ours))!.Status.Should().Be(ExecutionStatus.Running,
-            "our own running row must NOT be cancelled by failover recovery");
+            "a row this process is still executing must NOT be cancelled by failover recovery");
         var theirRow = await _db.WorkflowExecutions.FindAsync(theirs);
         theirRow!.Status.Should().Be(ExecutionStatus.Cancelled);
         theirRow.ErrorMessage.Should().Contain("node-a", "audit trail must mention which node recovered");
@@ -106,6 +106,60 @@ public sealed class StartupRecoveryClusterTests : IDisposable
         audit.Details.Should().Contain("\"originalOwnerNodeId\":\"node-b\"");
         audit.Details.Should().Contain("\"recoveredByNodeId\":\"node-a\"");
         audit.Details.Should().Contain("\"leaseEpoch\":5");
+    }
+
+    [Fact]
+    public async Task ClusterMode_RecoversOwnRunningAndPausedRowsThatThisProcessIsNotExecuting()
+    {
+        // The service restarted and took leadership again under the same node id: the rows of the
+        // previous process carry our node id but no run in this process executes them.
+        var wf = SeedWorkflow();
+        var live = SeedExecution(wf.Id, ExecutionStatus.Running, ownerNodeId: "node-a");
+        var staleRunning = SeedExecution(wf.Id, ExecutionStatus.Running, ownerNodeId: "node-a");
+        var stalePaused = SeedExecution(wf.Id, ExecutionStatus.Paused, ownerNodeId: "node-a");
+        _db.StepExecutions.Add(new StepExecution
+        {
+            Id = Guid.NewGuid(), WorkflowExecutionId = staleRunning, StepId = "step",
+            Status = ExecutionStatus.Running, StartedAt = DateTime.UtcNow.AddMinutes(-5),
+        });
+        await _db.SaveChangesAsync();
+        SetLease("node-a", 7);
+
+        var recovered = await StartupRecovery.RecoverOrphanedExecutionsAsync(
+            _db, NullLogger.Instance, ourNodeId: "node-a", leaseEpoch: 7, liveExecutionIds: [live]);
+
+        recovered.Should().Be(2);
+        _db.ChangeTracker.Clear();
+        (await _db.WorkflowExecutions.FindAsync(live))!.Status.Should().Be(ExecutionStatus.Running);
+        foreach (var id in new[] { staleRunning, stalePaused })
+        {
+            var row = (await _db.WorkflowExecutions.FindAsync(id))!;
+            row.Status.Should().Be(ExecutionStatus.Cancelled);
+            row.CancelledBy.Should().Be("failover");
+        }
+        (await _db.StepExecutions.SingleAsync(s => s.WorkflowExecutionId == staleRunning))
+            .Status.Should().Be(ExecutionStatus.Cancelled);
+    }
+
+    [Fact]
+    public async Task ClusterMode_OwnPendingRowIsNotRecoveredEvenWhenNoRunIsLive()
+    {
+        var wf = SeedWorkflow();
+        var pending = SeedExecution(wf.Id, ExecutionStatus.Pending, ownerNodeId: "node-a");
+        _db.ExecutionDispatchOutbox.Add(new ExecutionDispatchOutboxItem
+        {
+            ExecutionId = pending, WorkflowId = wf.Id, TriggeredBy = "manual",
+            MissingWorkflowMessage = "missing", PreOwnershipFailurePrefix = "failed",
+        });
+        await _db.SaveChangesAsync();
+        SetLease("node-a", 8);
+
+        var recovered = await StartupRecovery.RecoverOrphanedExecutionsAsync(
+            _db, NullLogger.Instance, ourNodeId: "node-a", leaseEpoch: 8, liveExecutionIds: []);
+
+        recovered.Should().Be(0);
+        _db.ChangeTracker.Clear();
+        (await _db.WorkflowExecutions.FindAsync(pending))!.Status.Should().Be(ExecutionStatus.Pending);
     }
 
     [Fact]
