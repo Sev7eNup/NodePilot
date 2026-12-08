@@ -213,6 +213,56 @@ public sealed class WaitForConditionActivityTests : IDisposable
         result.OutputParameters["lastResult"].Should().Be("false");
     }
 
+    [Fact]
+    public async Task ExecuteAsync_CheckSucceedsAfterTheDeadline_FailsAsATimeout()
+    {
+        var clock = new PollClock(DateTimeOffset.UtcNow);
+        int? checkTimeoutSeconds = null;
+        _session
+            .Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, int?, CancellationToken>((_, seconds, _) =>
+            {
+                checkTimeoutSeconds = seconds;
+                clock.Advance(TimeSpan.FromSeconds(90));
+            })
+            .ReturnsAsync(() => new RemoteExecutionResult { Success = true, Output = "###NODEPILOT_COND:True###" });
+
+        var activity = CreateActivity();
+        activity.Clock = clock;
+        var config = ParseConfig("{\"script\":\"$true\",\"intervalSeconds\":1,\"timeoutSeconds\":30}");
+
+        var result = await activity.ExecuteAsync(CreateContext(), config, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorOutput.Should().Contain("Timeout after 30s").And.Contain("only after the timeout");
+        result.OutputParameters!["attempts"].Should().Be("1");
+        checkTimeoutSeconds.Should().Be(5, "the check is bounded by its own limit, which is below the remaining 30s");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LastCheckIsCappedAtTheRemainingBudget()
+    {
+        var clock = new PollClock(DateTimeOffset.UtcNow);
+        var seen = new List<int?>();
+        _session
+            .Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, int?, CancellationToken>((_, seconds, _) =>
+            {
+                seen.Add(seconds);
+                clock.Advance(TimeSpan.FromSeconds(1));
+            })
+            .ReturnsAsync(() => new RemoteExecutionResult { Success = true, Output = "###NODEPILOT_COND:False###" });
+
+        var activity = CreateActivity();
+        activity.Clock = clock;
+        var config = ParseConfig("{\"script\":\"$false\",\"intervalSeconds\":1,\"timeoutSeconds\":3}");
+
+        await activity.ExecuteAsync(CreateContext(), config, CancellationToken.None);
+
+        seen.Should().NotBeEmpty();
+        seen.Should().OnlyContain(s => s <= 3, "no check may be given more time than the step has left");
+    }
+
     private sealed class PollClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
