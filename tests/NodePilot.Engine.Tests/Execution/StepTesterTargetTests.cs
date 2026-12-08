@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
+using NodePilot.Engine.Execution;
 using NodePilot.Engine.Security;
 using NodePilot.Engine.Tests.Helpers;
 using NodePilot.TestCommons;
@@ -240,6 +241,65 @@ public class StepTesterTargetTests
             context.ResolvedMachine.Should().BeNull("an explicitly local step remains local");
         else
             Assert.IsType<ManagedMachine>(context.ResolvedMachine).Hostname.Should().Be(machine.Hostname);
+    }
+
+    [Theory]
+    [InlineData("Remote")]
+    [InlineData("REMOTE.example.test")]
+    public async Task TestStepAsync_RegisteredMachineNamedByText_UsesTheRegisteredMachine(string target)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = TestDbFactory.Create();
+        var machine = new ManagedMachine
+        {
+            Id = Guid.NewGuid(), Name = "Remote", Hostname = "remote.example.test", WinRmPort = 5986, UseSsl = true,
+        };
+        var workflow = CreateWorkflow(target, Guid.NewGuid());
+        db.ManagedMachines.Add(machine);
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync(ct);
+        MachineResolver.InvalidateCache();
+
+        var executor = new CapturingRunScriptExecutor();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var tester = new StepTester(db, new ActivityRegistry([executor]), new StubGlobalVariableStore(),
+            services, new OutputRedactor());
+
+        var result = await tester.TestStepAsync(workflow.Id, "script",
+            StepTestAuthorizationSnapshot.Capture(workflow), null, null, ct);
+
+        result.Success.Should().BeTrue();
+        var context = Assert.IsType<StepExecutionContext>(executor.Context);
+        context.TargetMachineId.Should().Be(machine.Id);
+        var resolved = Assert.IsType<ManagedMachine>(context.ResolvedMachine);
+        resolved.WinRmPort.Should().Be(5986);
+        resolved.UseSsl.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task TestStepAsync_TextMatchingTwoMachines_FailsBeforeCallingExecutor()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var db = TestDbFactory.Create();
+        db.ManagedMachines.AddRange(
+            new ManagedMachine { Id = Guid.NewGuid(), Name = "Shared", Hostname = "one.example.test" },
+            new ManagedMachine { Id = Guid.NewGuid(), Name = "shared", Hostname = "two.example.test" });
+        var workflow = CreateWorkflow("Shared", Guid.NewGuid());
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync(ct);
+        MachineResolver.InvalidateCache();
+
+        var executor = new CapturingRunScriptExecutor();
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var tester = new StepTester(db, new ActivityRegistry([executor]), new StubGlobalVariableStore(),
+            services, new OutputRedactor());
+
+        var result = await tester.TestStepAsync(workflow.Id, "script",
+            StepTestAuthorizationSnapshot.Capture(workflow), null, null, ct);
+
+        result.Success.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("more than one managed machine");
+        executor.Context.Should().BeNull();
     }
 
     private static Workflow CreateWorkflow(string? target, Guid? credentialId, string activityType = "runScript") => new()
