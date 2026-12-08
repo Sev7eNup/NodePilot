@@ -419,4 +419,48 @@ public class GlobalVariableResolutionTests
         }
         finally { conn.Dispose(); }
     }
+
+    /// <summary>
+    /// An unreadable secret in a designer condition makes the comparison undecidable. A decision
+    /// would take its default branch and the run would end green, so the run must not start.
+    /// </summary>
+    [Fact]
+    public async Task UnresolvableGlobal_InStructuredOperandOnly_FailsTheRunBeforeAnyStep()
+    {
+        var (registry, executorCalls) = CountingRegistry("log");
+        var (db, _, conn) = TestDbContext.CreateWithScopedServices(registry);
+        try
+        {
+            var dpapiStore = new GlobalVariableStore(db,
+                new NodePilot.Data.Security.DpapiSecretProtector(System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            await dpapiStore.CreateAsync("DEPLOY_STAGE", "production", isSecret: true,
+                description: null, folderId: GlobalVariableFolder.RootFolderId, updatedBy: "test", ct: CancellationToken.None);
+            var aesKey = new byte[32];
+            for (var i = 0; i < aesKey.Length; i++) aesKey[i] = (byte)(i + 1);
+            var sp2 = BuildScopedSpWithProtector(conn, registry,
+                new NodePilot.Data.Security.AesGcmSecretProtector(aesKey));
+
+            // No "{{globals." anywhere: the structured operand is the only reference.
+            var def = """
+                {"nodes":[{"id":"trigger-1","type":"activity","position":{"x":0,"y":0},"data":{"activityType":"manualTrigger","config":{}}},
+                  {"id":"s1","type":"activity","position":{"x":0,"y":0},"data":{"activityType":"log","config":{"message":"deploy"}}}],
+                 "edges":[{"id":"e1","source":"trigger-1","target":"s1","data":{"conditionExpression":
+                    {"type":"comparison","left":{"kind":"variable","source":"global","name":"DEPLOY_STAGE"},
+                     "op":"==","right":{"kind":"literal","value":"production"}}}}]}
+                """;
+            var workflow = new Workflow { Id = Guid.NewGuid(), Name = "StructuredBrokenSecret", DefinitionJson = def };
+            db.Workflows.Add(workflow);
+            await db.SaveChangesAsync();
+
+            var engine = new WorkflowEngine(db, NullLogger<WorkflowEngine>.Instance, sp2, Mock.Of<IExecutionNotifier>());
+            var execution = await engine.ExecuteAsync(workflow, "test", CancellationToken.None);
+
+            execution.Status.Should().Be(ExecutionStatus.Failed);
+            execution.ErrorMessage.Should().Contain("DEPLOY_STAGE").And.Contain("could not be decrypted");
+            executorCalls.Value.Should().Be(0);
+            db.StepExecutions.Where(s => s.WorkflowExecutionId == execution.Id)
+                .Should().BeEmpty("the run fails before the first step");
+        }
+        finally { conn.Dispose(); }
+    }
 }

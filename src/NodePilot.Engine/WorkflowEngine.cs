@@ -278,7 +278,8 @@ public class WorkflowEngine : IWorkflowEngine
 
     /// <summary>
     /// Pre-flight check: scans the workflow definition for <c>{{globals.NAME}}</c>
-    /// references and fails the run loudly if any referenced NAME is in the
+    /// references and structured condition operands with <c>source: "global"</c>, and fails
+    /// the run loudly if any referenced NAME is in the
     /// <paramref name="unresolvable"/> set (i.e. exists in the DB but couldn't be
     /// decrypted on this host). Without this check, the workflow would run with the
     /// literal placeholder text in place of the secret — which the activity then
@@ -289,13 +290,18 @@ public class WorkflowEngine : IWorkflowEngine
     private static string? FindUnresolvableGlobalReferences(string definitionJson, IReadOnlySet<string> unresolvable)
     {
         if (unresolvable.Count == 0) return null;
-        var matches = NodePilot.Engine.Execution.VariableResolver.GlobalsPattern.Matches(definitionJson);
-        if (matches.Count == 0) return null;
 
         var hit = new HashSet<string>(StringComparer.Ordinal);
-        foreach (System.Text.RegularExpressions.Match m in matches)
+        foreach (System.Text.RegularExpressions.Match m in
+                 NodePilot.Engine.Execution.VariableResolver.GlobalsPattern.Matches(definitionJson))
         {
             var name = m.Groups[1].Value;
+            if (unresolvable.Contains(name)) hit.Add(name);
+        }
+        // An unreadable global in a designer condition makes the comparison undecidable, and a
+        // decision would then take its default branch as if the run were fine.
+        foreach (var name in StructuredGlobalOperandNames(definitionJson))
+        {
             if (unresolvable.Contains(name)) hit.Add(name);
         }
         if (hit.Count == 0) return null;
@@ -305,6 +311,53 @@ public class WorkflowEngine : IWorkflowEngine
             ". Likely cause: DPAPI scope mismatch (e.g. clustered HA with DPAPI provider, " +
             "Service Account changed, DB restored from a different host). Re-enter the " +
             "value(s) or switch to a portable secret provider (Secrets:Provider=AesGcm).";
+    }
+
+    /// <summary>
+    /// Names of every <c>{"kind":"variable","source":"global","name":…}</c> operand in the
+    /// definition, on edges and in decision rules alike.
+    /// </summary>
+    private static IEnumerable<string> StructuredGlobalOperandNames(string definitionJson)
+    {
+        if (!definitionJson.Contains("\"global\"", StringComparison.OrdinalIgnoreCase)) return [];
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(definitionJson);
+        }
+        catch (JsonException)
+        {
+            // Not a valid definition: loading the graph right after reports it.
+            return [];
+        }
+
+        using (document)
+        {
+            var names = new List<string>();
+            Collect(document.RootElement);
+            return names;
+
+            void Collect(JsonElement element)
+            {
+                if (element.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in element.EnumerateArray()) Collect(item);
+                    return;
+                }
+                if (element.ValueKind != JsonValueKind.Object) return;
+
+                if (element.TryGetProperty("kind", out var kind) && kind.ValueKind == JsonValueKind.String
+                    && string.Equals(kind.GetString(), "variable", StringComparison.Ordinal)
+                    && element.TryGetProperty("source", out var source) && source.ValueKind == JsonValueKind.String
+                    && string.Equals(source.GetString(), "global", StringComparison.OrdinalIgnoreCase)
+                    && element.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String)
+                {
+                    names.Add(name.GetString()!);
+                }
+                foreach (var property in element.EnumerateObject()) Collect(property.Value);
+            }
+        }
     }
 
     /// <summary>
