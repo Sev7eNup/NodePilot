@@ -29,6 +29,8 @@ Welches Konto die WinRM-Verbindung trägt, hängt allein davon ab, ob für den S
 
 Die Credential-Auflösung ist **zweistufig**: Credential am Node → `DefaultCredentialId` der Maschine → Dienstidentität. Ein globales Default-Credential gibt es nicht. Wird ein Credential gelöscht, verliert die Maschine ihren Verweis darauf still und fällt auf die Dienstidentität zurück.
 
+Ein als Text angegebenes Ziel wird zuerst als Maschinen-ID gesucht, dann über Hostname oder Name, ohne Rücksicht auf Groß- und Kleinschreibung. Passt ein Text auf zwei registrierte Maschinen, scheitert der Schritt, bevor er läuft; solche Maschinen per ID ansprechen oder ihnen eindeutige Namen und Hostnamen geben. Passt ein Text auf keine registrierte Maschine, wird er als Ad-hoc-Host verwendet: Port 5985, ohne HTTPS und ohne Default-Credential einer Maschine.
+
 Credentials verwalten Admins und Operatoren unter **Infrastruktur → Credentials**; Viewer sehen den Menüpunkt nicht, weil die API ihnen die Liste verweigert. Löschen darf nur ein Admin. Ein optionales Ablaufdatum speist die System-Policy `credential-expiring`. Das Badge am Menüpunkt zählt abgelaufene Konten und solche mit höchstens 14 vollen Resttagen, also nach derselben Rechnung wie die Vorlage der Policy. **Abhängigkeiten anzeigen** an jeder Zeile zeigt, welche Maschinen und Schritte ein Credential verwenden — vor dem Löschen der richtige Blick.
 
 Auf dem Zielsystem braucht das verwendete Konto — Credential wie Dienstidentität — einen erreichbaren WinRM-Endpunkt und Zugriff darauf:

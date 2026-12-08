@@ -136,6 +136,32 @@ public sealed class StepDispatchContractTests
             .TargetMachine.Should().Be(machine.Id.ToString());
     }
 
+    [Fact]
+    public async Task AmbiguousTarget_FailsTheStepWithoutDispatch()
+    {
+        var executor = Executor("log");
+        var registry = new ActivityRegistry([Executor("manualTrigger").Object, executor.Object]);
+        var (db, services, connection) = TestDbContext.CreateWithScopedServices(registry);
+        await using var dbLifetime = db;
+        await using var servicesLifetime = services;
+        await using var connectionLifetime = connection;
+        var byName = new ManagedMachine { Id = Guid.NewGuid(), Name = "web", Hostname = "web-old.example.test" };
+        var byHostname = new ManagedMachine { Id = Guid.NewGuid(), Name = "Web frontend", Hostname = "WEB" };
+        var workflow = Workflow(null, "web");
+        db.AddRange(workflow, byName, byHostname);
+        await db.SaveChangesAsync();
+        var engine = new WorkflowEngine(db, NullLogger<WorkflowEngine>.Instance, services, Mock.Of<IExecutionNotifier>());
+
+        var result = await engine.ExecuteAsync(workflow, "manual", CancellationToken.None);
+
+        result.Status.Should().Be(ExecutionStatus.Failed);
+        executor.Verify(e => e.ExecuteAsync(It.IsAny<StepExecutionContext>(), It.IsAny<JsonElement>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        var step = await db.StepExecutions.AsNoTracking().SingleAsync(s => s.StepId == "work");
+        step.Status.Should().Be(ExecutionStatus.Failed);
+        step.ErrorOutput.Should().Contain("matches more than one managed machine");
+    }
+
     private static Mock<IActivityExecutor> Executor(string type)
     {
         var mock = new Mock<IActivityExecutor>();

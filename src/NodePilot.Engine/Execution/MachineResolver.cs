@@ -21,7 +21,8 @@ internal static class MachineResolver
     /// <summary>
     /// Resolves a raw target machine value to a <see cref="ManagedMachine"/> instance.
     /// Supports: GUID lookup, hostname/name lookup, or ad-hoc machine from hostname.
-    /// Returns null only if the input is empty.
+    /// Returns null only if the input is empty. Throws <see cref="AmbiguousMachineTargetException"/>
+    /// when the text matches more than one registered machine.
     /// Uses the supplied DbContext — callers from parallel step-paths pass a scope-local
     /// context to avoid racing on the engine's shared DbContext.
     /// </summary>
@@ -44,12 +45,25 @@ internal static class MachineResolver
             if (found is not null) return found;
         }
 
-        // Lookup by hostname or name
-        var machine = await db.ManagedMachines
-            .FirstOrDefaultAsync(m => m.Hostname == resolved || m.Name == resolved, ct);
+        // Lookup by hostname or name, case-insensitive on every provider: DNS names are, and the
+        // negative cache above is too, so a case-only variation must not miss the registered
+        // machine and fall back to the ad-hoc profile.
+        var key = resolved.ToLowerInvariant();
+        var matches = await db.ManagedMachines
+            .Where(m => m.Hostname.ToLower() == key || m.Name.ToLower() == key)
+            .Take(2)
+            .ToListAsync(ct);
 
-        if (machine is not null)
-            return machine;
+        if (matches.Count > 1)
+        {
+            throw new AmbiguousMachineTargetException(
+                $"The target machine '{resolved}' matches more than one managed machine " +
+                $"('{matches[0].Name}', '{matches[1].Name}') by hostname or name. The step was not run. " +
+                "Target the machine by its ID, or give each machine a unique name and hostname.");
+        }
+
+        if (matches.Count == 1)
+            return matches[0];
 
         // Not registered — build ad-hoc machine from hostname; remember the negative result
         // so the next 30 seconds of identical lookups skip the two SELECTs above.
@@ -73,3 +87,6 @@ internal static class MachineResolver
     /// </summary>
     internal static void InvalidateCache() => _adHocCache.Clear();
 }
+
+/// <summary>A target text that matches several registered machines; the step fails without running.</summary>
+internal sealed class AmbiguousMachineTargetException(string message) : InvalidOperationException(message);
