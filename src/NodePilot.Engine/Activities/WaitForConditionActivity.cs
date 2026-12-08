@@ -124,6 +124,9 @@ Write-Output ('###NODEPILOT_COND:' + $__npResult + '###')";
             attempts++;
             RemoteExecutionResult result;
             var checkTimedOut = false;
+            // A check never runs past the step's own deadline.
+            var checkSeconds = (int)Math.Clamp(
+                Math.Ceiling((deadline - Clock.GetUtcNow()).TotalSeconds), 1, Math.Max(5, interval * 2));
             if (runTarget.RunsLocally)
             {
                 IPowerShellExecutionEngine localEngine;
@@ -153,7 +156,7 @@ Write-Output ('###NODEPILOT_COND:' + $__npResult + '###')";
                     psRes = await localEngine.ExecuteAsync(new PowerShellExecutionRequest
                     {
                         ScriptText = wrapped,
-                        Timeout = TimeSpan.FromSeconds(Math.Max(5, interval * 2)),
+                        Timeout = TimeSpan.FromSeconds(checkSeconds),
                         ProcessWaitTimeout = processWait,
                     }, ct);
                 }
@@ -176,7 +179,7 @@ Write-Output ('###NODEPILOT_COND:' + $__npResult + '###')";
             else
             {
                 await using var session = await _sessionFactory.CreateSessionAsync(runTarget.Machine, runTarget.Credential, ct);
-                result = await session.ExecuteScriptAsync(wrapped, Math.Max(5, interval * 2), ct);
+                result = await session.ExecuteScriptAsync(wrapped, checkSeconds, ct);
             }
             lastOutput = result.Output;
             lastError = string.IsNullOrWhiteSpace(result.ErrorOutput) ? lastError : result.ErrorOutput;
@@ -204,6 +207,13 @@ Write-Output ('###NODEPILOT_COND:' + $__npResult + '###')";
 
             if (ExtractBoolean(result.Output))
             {
+                // A result that arrives after the deadline does not count as success.
+                if (Clock.GetUtcNow() > deadline)
+                {
+                    lastError = "The condition was met only after the timeout had passed.";
+                    break;
+                }
+
                 sw.Stop();
                 return new ActivityResult
                 {
