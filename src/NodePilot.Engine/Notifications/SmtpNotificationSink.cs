@@ -18,10 +18,16 @@ namespace NodePilot.Engine.Notifications;
 /// </summary>
 public sealed class SmtpNotificationSink : INotificationSink
 {
-    private const int SendTimeoutSeconds = 30;
     private readonly IOptionsMonitor<SmtpOptions> _smtp;
+    private readonly TimeSpan _sendTimeout;
 
-    public SmtpNotificationSink(IOptionsMonitor<SmtpOptions> smtp) => _smtp = smtp;
+    public SmtpNotificationSink(IOptionsMonitor<SmtpOptions> smtp) : this(smtp, TimeSpan.FromSeconds(30)) { }
+
+    internal SmtpNotificationSink(IOptionsMonitor<SmtpOptions> smtp, TimeSpan sendTimeout)
+    {
+        _smtp = smtp;
+        _sendTimeout = sendTimeout;
+    }
 
     public NotificationChannel Channel => NotificationChannel.Email;
 
@@ -45,10 +51,15 @@ public sealed class SmtpNotificationSink : INotificationSink
             var o = _smtp.CurrentValue;
             using var client = SmtpTransport.CreateClient(o);
             using var message = new MailMessage(o.From, target, subject, NotificationRenderer.EmailBody(ctx));
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(SendTimeoutSeconds));
-            await client.SendMailAsync(message, cts.Token);
+            // SmtpClient's own cancellation can leave the send pending, and the dispatcher waits
+            // for each route in turn, so the wait itself is bounded. Disposing the client tears
+            // down an abandoned send.
+            await client.SendMailAsync(message).WaitAsync(_sendTimeout, ct);
             return NotificationSendResult.Ok;
+        }
+        catch (TimeoutException)
+        {
+            return NotificationSendResult.Fail($"Email: send timed out after {_sendTimeout.TotalSeconds:0}s.");
         }
         catch (Exception ex)
         {

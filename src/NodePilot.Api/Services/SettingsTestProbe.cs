@@ -26,6 +26,9 @@ public sealed class SettingsTestProbe
     private readonly ILlmClientFactory _llmFactory;
     private readonly IOptionsMonitor<LdapOptions>? _ldapOptions;
 
+    /// <summary>How long the SMTP test waits for the server to accept the test email.</summary>
+    internal TimeSpan SmtpTestTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
     public SettingsTestProbe(
         ILogger<SettingsTestProbe> log,
         ILlmClientFactory llmFactory,
@@ -71,7 +74,20 @@ public sealed class SettingsTestProbe
                        "If you received it, the configured SMTP settings are working.",
             };
 
-            await client.SendMailAsync(message, ct);
+            // SmtpClient.Timeout only applies to the synchronous Send, and the async cancellation
+            // can leave the send pending, so the wait itself is bounded.
+            try
+            {
+                await client.SendMailAsync(message).WaitAsync(SmtpTestTimeout, ct);
+            }
+            catch (TimeoutException)
+            {
+                sw.Stop();
+                return SettingsTestProbeResult.Failure(
+                    $"SMTP probe failed: {request.Settings.Host}:{request.Settings.Port} did not accept the test email within {SmtpTestTimeout.TotalSeconds:0}s.",
+                    sw.Elapsed.TotalMilliseconds,
+                    nameof(TimeoutException));
+            }
 
             sw.Stop();
             return SettingsTestProbeResult.Success(
