@@ -476,6 +476,80 @@ public sealed class ActivityHardening2026_05_17Tests
         captured.Should().NotBeNull().And.Subject.Should().Contain("shutdown.exe");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task C4_PowerManagement_GuardsThisHostReachedOverWinRm_UnlessOptedIn(bool allowSelfShutdown)
+    {
+        // Registered under its computer name with a credential, the host is not a localhost-bypass
+        // target, so the step would go over WinRM to the NodePilot server itself.
+        using var db = TestDbContext.Create();
+        var credentialId = Guid.NewGuid();
+        var machineId = Guid.NewGuid();
+        db.Credentials.Add(new Credential { Id = credentialId, Name = "c", Username = "u", EncryptedPassword = new byte[] { 1 } });
+        db.ManagedMachines.Add(new ManagedMachine
+        {
+            Id = machineId, Name = "orchestrator", Hostname = Environment.MachineName,
+            WinRmPort = 5985, DefaultCredentialId = credentialId, IsReachable = true,
+        });
+        db.SaveChanges();
+        // Mocked session: nothing real runs on this machine either way.
+        var session = new Mock<IRemoteSession>();
+        session.Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RemoteExecutionResult { Success = true, Output = "" });
+        session.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        var sessionFactory = new Mock<IRemoteSessionFactory>();
+        sessionFactory.Setup(f => f.CreateSessionAsync(It.IsAny<ManagedMachine>(), It.IsAny<Credential>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session.Object);
+        var credentialStore = new Mock<ICredentialStore>();
+        credentialStore.Setup(c => c.GetAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Credential { Id = credentialId, Name = "c", Username = "u", EncryptedPassword = new byte[] { 1 } });
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["PowerManagement:AllowLocalSelfShutdown"] = allowSelfShutdown ? "true" : "false",
+            })
+            .Build();
+        var activity = new PowerManagementActivity(
+            sessionFactory.Object, credentialStore.Object, db,
+            new PowerShellEngineFactory(NullLoggerFactory.Instance), configuration);
+        var ctx = new StepExecutionContext
+        {
+            WorkflowExecutionId = Guid.NewGuid(), StepId = "s",
+            TargetMachineId = machineId, CredentialId = credentialId, Variables = new(),
+        };
+
+        Func<Task> act = () => activity.ExecuteAsync(ctx, Cfg("{\"action\":\"restart\"}"), CancellationToken.None);
+
+        if (allowSelfShutdown)
+        {
+            await act.Should().NotThrowAsync();
+            session.Verify(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+        else
+        {
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*NodePilot host is blocked*");
+            sessionFactory.Verify(f => f.CreateSessionAsync(It.IsAny<ManagedMachine>(), It.IsAny<Credential>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+    }
+
+    [Fact]
+    public void IsThisHost_RecognisesTheHostByNameAndAddress_AndNotOtherHosts()
+    {
+        var ownAddress = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .SelectMany(nic => nic.GetIPProperties().UnicastAddresses)
+            .Select(unicast => unicast.Address)
+            .FirstOrDefault(address => !System.Net.IPAddress.IsLoopback(address));
+
+        BaseRemoteActivity.IsThisHost(Environment.MachineName).Should().BeTrue();
+        BaseRemoteActivity.IsThisHost(Environment.MachineName.ToLowerInvariant() + ".").Should().BeTrue();
+        BaseRemoteActivity.IsThisHost("localhost").Should().BeTrue();
+        if (ownAddress is not null) BaseRemoteActivity.IsThisHost(ownAddress.ToString()).Should().BeTrue();
+        BaseRemoteActivity.IsThisHost("192.0.2.10").Should().BeFalse("a documentation address belongs to no host");
+        BaseRemoteActivity.IsThisHost("not-this-host.invalid").Should().BeFalse();
+        BaseRemoteActivity.IsThisHost(" ").Should().BeFalse();
+    }
+
     // ----- D1: Delay clamp -----
 
     [Theory]

@@ -44,15 +44,16 @@ public class PowerManagementActivity : BaseRemoteActivity
     /// <summary>
     /// Refuses to shut down, restart or hibernate the NodePilot host itself unless an admin opts
     /// in: the localhost bypass would otherwise let a careless workflow take the engine offline
-    /// with every in-flight execution. Judged on the same resolved target the step runs on.
+    /// with every in-flight execution. Judged on the same resolved target the step runs on, and
+    /// also when the host is reached over WinRM as a registered machine.
     /// </summary>
     private protected override void ValidateTarget(JsonElement config, ActivityTarget target)
     {
         var action = config.GetStringOrNull("action");
         if (action is not null
             && DestructiveSelfActions.Contains(action)
-            && target.RunsLocally
-            && !AllowsLocalSelfShutdown())
+            && !AllowsLocalSelfShutdown()
+            && (target.RunsLocally || IsThisHost(target.Machine.Hostname)))
         {
             throw new InvalidOperationException(
                 "Power Management: " + action.ToLowerInvariant() + " against the local NodePilot host is blocked by default. " +
