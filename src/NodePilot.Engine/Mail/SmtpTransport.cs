@@ -15,10 +15,9 @@ namespace NodePilot.Engine.Mail;
 /// log contents.
 /// </para>
 /// <para>
-/// Deliberately NOT shared: the send/await itself. The activity bounds the await with
-/// <c>WaitAsync</c> because SmtpClient's own cancellation is racy and an unresolved task strands
-/// the whole execution in Running; the sink is self-isolating and uses a linked token instead.
-/// The two have different failure contracts, so they keep their own send paths.
+/// Deliberately NOT shared: the send/await itself. Both bound the await with <c>WaitAsync</c>
+/// because SmtpClient's own cancellation is racy, but their failure contracts differ (a failed
+/// step versus a failed delivery attempt), so they keep their own send paths.
 /// </para>
 /// </summary>
 internal static class SmtpTransport

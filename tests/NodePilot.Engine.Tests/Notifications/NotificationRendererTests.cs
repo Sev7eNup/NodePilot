@@ -28,6 +28,28 @@ public class NotificationRendererTests
         result.Error.Should().Contain("not explicitly allowed");
         factory.Verify(f => f.CreateClient(It.IsAny<string>()), Times.Never);
     }
+
+    [Fact]
+    public async Task EmailSink_RelayThatNeverAnswers_FailsWithinTheBound()
+    {
+        // The dispatcher waits for each route in turn: a send that never returns would hold back
+        // every other route and every later dispatch pass.
+        await using var relay = new SilentTcpServer();
+        var sink = new SmtpNotificationSink(
+            new StaticOptionsMonitor<NodePilot.Engine.Options.SmtpOptions>(new NodePilot.Engine.Options.SmtpOptions
+            {
+                Host = "127.0.0.1", Port = relay.Port, From = "np@example.test", EnableSsl = false,
+            }),
+            TimeSpan.FromSeconds(1));
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await sink.SendAsync(Sample(), "ops@example.test", null, TestContext.Current.CancellationToken);
+
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+        result.Success.Should().BeFalse();
+        result.Error.Should().Contain("timed out after 1s");
+    }
+
     private static NotificationContext Sample(string? title = null) => new(
         EventType: NotificationEventType.ExecutionFailed,
         Severity: NotificationSeverity.Warning,

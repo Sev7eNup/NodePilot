@@ -145,7 +145,9 @@ break a dispatch pass.
 
 - **`SmtpNotificationSink`** (Email) — reuses the configured `SmtpOptions` and the same hardening as
   `EmailActivity`: default-on TLS, single recipient (no comma/semicolon lists), header-injection
-  guard, bounded send timeout.
+  guard, bounded send timeout. The wait for the relay ends after 30 seconds even when the SMTP
+  client does not honour its cancellation, so a stalled relay cannot hold back other routes or
+  later dispatch passes.
 - **`WebhookNotificationSink`** (GenericWebhook) — POSTs the rendered JSON through the SSRF-guarded
   `"NodePilot"` named `HttpClient` (URL validated up front by `NetworkGuard.ValidateUrl` and again at
   TCP-connect time). If the route carries a secret, the body is signed with HMAC-SHA256 in an

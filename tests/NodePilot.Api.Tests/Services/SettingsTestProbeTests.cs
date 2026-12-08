@@ -73,6 +73,33 @@ public sealed class SettingsTestProbeTests
         result.ErrorKind.Should().NotBeNullOrWhiteSpace();
     }
 
+    [Fact]
+    public async Task TestSmtpAsync_ServerThatNeverAnswers_ReportsATimeoutWithinTheBound()
+    {
+        await using var server = new SilentTcpServer();
+        var probe = new SettingsTestProbe(
+            NullLogger<SettingsTestProbe>.Instance,
+            new LlmClientFactory(
+                new StubHttpClientFactory(StubHandler(HttpStatusCode.OK, ChatResponse)),
+                new StaticOptionsMonitor<LlmOptions>(new LlmOptions()),
+                NullLoggerFactory.Instance))
+        {
+            SmtpTestTimeout = TimeSpan.FromSeconds(1),
+        };
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await probe.TestSmtpAsync(
+            new SmtpTestProbeRequest(
+                new SmtpSettingsDto { Host = "127.0.0.1", Port = server.Port, From = "np@example.test", EnableSsl = false },
+                "ops@example.test"),
+            TestContext.Current.CancellationToken);
+
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(10));
+        result.Ok.Should().BeFalse();
+        result.ErrorKind.Should().Be(nameof(TimeoutException));
+        result.Message.Should().Contain("did not accept the test email within 1s");
+    }
+
     // ---------------------------------------------------------------- LLM
 
     [Theory]
