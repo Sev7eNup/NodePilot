@@ -68,7 +68,8 @@ Roles are `FolderViewer < FolderOperator < FolderEditor < FolderAdmin`.
 - User/group grants are supported; group keys are scoped to their AD authority or OIDC/SCIM
   issuer and evaluated against server-side memberships. Role principals are unsupported.
 - FolderEditor may delete an empty folder. Recursive deletion, including workflows and
-  execution history, requires global Admin and refuses conflicting edit locks.
+  execution history, requires global Admin and refuses conflicting edit locks and workflows
+  with a pending, running or paused execution (`409 workflow_has_active_executions`).
 - Permissions are folder-level. Per-workflow ACLs, permission templates and per-folder
   audit views are outside the current scope; the audit endpoint remains admin-only.
 
