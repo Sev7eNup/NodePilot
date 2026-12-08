@@ -114,7 +114,7 @@ public sealed class BackupExportCommand : BaseCommand<BackupExportSettings>
         }
 
         var (content, warnings) = await api.ExportBackupAsync(sections, passphrase, ct);
-        await File.WriteAllBytesAsync(settings.Out, content, ct);
+        await AtomicFile.WriteAsync(settings.Out, (stream, token) => stream.WriteAsync(content, token).AsTask(), ct);
 
         writer.Success($"Backup written: {settings.Out} ({content.Length:N0} bytes, sections: {string.Join(", ", sections)})");
         if (warnings > 0)
