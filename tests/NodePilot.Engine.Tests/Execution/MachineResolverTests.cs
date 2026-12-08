@@ -104,6 +104,64 @@ public class MachineResolverTests
     }
 
     [Fact]
+    public async Task ResolveAsync_CaseOnlyVariation_ReturnsRegisteredMachineAndNeverCachesItAsAdHoc()
+    {
+        await using var db = TestDbContext.Create();
+        var machine = new ManagedMachine
+        {
+            Id = Guid.NewGuid(),
+            Name = "PROD-DC-01",
+            Hostname = "prod-dc-01.contoso.local",
+            WinRmPort = 5986,
+            UseSsl = true,
+        };
+        db.ManagedMachines.Add(machine);
+        await db.SaveChangesAsync();
+
+        var byHostname = await MachineResolver.ResolveAsync(
+            db, "PROD-DC-01.Contoso.Local", NullLogger.Instance, CancellationToken.None);
+        var byName = await MachineResolver.ResolveAsync(
+            db, "prod-dc-01", NullLogger.Instance, CancellationToken.None);
+        var exact = await MachineResolver.ResolveAsync(
+            db, "prod-dc-01.contoso.local", NullLogger.Instance, CancellationToken.None);
+
+        byHostname!.Id.Should().Be(machine.Id, "DNS names are case-insensitive");
+        byName!.Id.Should().Be(machine.Id);
+        exact!.Id.Should().Be(machine.Id, "a case variant must not leave an ad-hoc entry for the real name");
+        exact.UseSsl.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_TextMatchingTwoMachines_Throws()
+    {
+        await using var db = TestDbContext.Create();
+        db.ManagedMachines.AddRange(
+            new ManagedMachine { Id = Guid.NewGuid(), Name = "web", Hostname = "web-old.contoso.local" },
+            new ManagedMachine { Id = Guid.NewGuid(), Name = "Web frontend", Hostname = "WEB" });
+        await db.SaveChangesAsync();
+
+        var act = () => MachineResolver.ResolveAsync(db, "web", NullLogger.Instance, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<AmbiguousMachineTargetException>())
+            .WithMessage("*'web'*more than one managed machine*");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_MachineId_StaysUnambiguous()
+    {
+        await using var db = TestDbContext.Create();
+        var target = new ManagedMachine { Id = Guid.NewGuid(), Name = "web", Hostname = "web-1.contoso.local" };
+        db.ManagedMachines.AddRange(target,
+            new ManagedMachine { Id = Guid.NewGuid(), Name = "Web frontend", Hostname = "WEB" });
+        await db.SaveChangesAsync();
+
+        var resolved = await MachineResolver.ResolveAsync(
+            db, target.Id.ToString(), NullLogger.Instance, CancellationToken.None);
+
+        resolved!.Id.Should().Be(target.Id);
+    }
+
+    [Fact]
     public async Task ResolveAsync_UnregisteredHostname_ReturnsAdHocMachine()
     {
         await using var db = TestDbContext.Create();

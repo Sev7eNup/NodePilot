@@ -187,7 +187,17 @@ internal sealed class StepRunner
         // there escaped StepRunner entirely and failed the whole run WITHOUT ever writing a step
         // row - the exact inversion the barrier exists to prevent, one line too early. The Running
         // row first stores the target string and gets the machine ID once it resolves.
-        var resolvedMachine = await MachineResolver.ResolveAsync(stepDb, resolvedTargetMachine, _logger, ct);
+        ManagedMachine? resolvedMachine = null;
+        AmbiguousMachineTargetException? ambiguousTarget = null;
+        try
+        {
+            resolvedMachine = await MachineResolver.ResolveAsync(stepDb, resolvedTargetMachine, _logger, ct);
+        }
+        catch (AmbiguousMachineTargetException ex)
+        {
+            // Raised again inside the try below, so it is recorded as this step's failure.
+            ambiguousTarget = ex;
+        }
         var targetMachineId = resolvedMachine?.Id != Guid.Empty ? resolvedMachine?.Id : null;
         if (targetMachineId is { } registeredMachineId)
         {
@@ -201,6 +211,7 @@ internal sealed class StepRunner
 
         try
         {
+            if (ambiguousTarget is not null) throw ambiguousTarget;
             VariableResolver.RequireExplicitTarget(node.Data.TargetMachineRaw, resolvedTargetMachine);
             credentialId = VariableResolver.ParseExplicitCredentialId(node.Data.CredentialRaw, resolvedCredential);
 
