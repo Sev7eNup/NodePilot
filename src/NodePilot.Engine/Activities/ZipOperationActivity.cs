@@ -495,32 +495,46 @@ public class ZipOperationActivity : BaseRemoteActivity
                             ($__npEntryAttributes -band [System.IO.FileAttributes]::Directory) -ne 0) {
                             throw "Zip extraction blocked: file entry collides with directory '$__npEntryPath'"
                         }
-                        if ($null -ne $__npEntryAttributes) {
-                            if (-not $__npForce) {
-                                throw "Zip extraction target already exists: '$__npEntryPath'"
-                            }
-                            [System.IO.File]::Delete($__npEntryPath)
+                        if ($null -ne $__npEntryAttributes -and -not $__npForce) {
+                            throw "Zip extraction target already exists: '$__npEntryPath'"
                         }
 
-                        # Recheck after directory creation/deletion. CreateNew refuses an
-                        # already-present final leaf (including a link). A concurrent parent
-                        # replacement remains outside what path-based PowerShell/.NET APIs can
-                        # close; destination ACLs must prevent untrusted renames while extracting.
+                        # Complete a sibling file before replacing the target: a corrupt entry or a
+                        # full volume must not destroy the last good copy. Recheck after directory
+                        # creation. CreateNew refuses an already-present final leaf (including a
+                        # link). A concurrent parent replacement remains outside what path-based
+                        # PowerShell/.NET APIs can close; destination ACLs must prevent untrusted
+                        # renames while extracting.
                         Assert-NodePilotNoReparsePath -Path $__npParent
-                        $__npOutput = [System.IO.File]::Open(
-                            $__npEntryPath,
-                            [System.IO.FileMode]::CreateNew,
-                            [System.IO.FileAccess]::Write,
-                            [System.IO.FileShare]::None)
+                        $__npTemporaryEntry = [System.IO.Path]::Combine($__npParent,
+                            '.nodepilot-zip-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+                        $__npCreatedTemporary = $false
                         try {
-                            $__npInput = $__npEntry.Open()
+                            $__npOutput = [System.IO.File]::Open(
+                                $__npTemporaryEntry,
+                                [System.IO.FileMode]::CreateNew,
+                                [System.IO.FileAccess]::Write,
+                                [System.IO.FileShare]::None)
+                            $__npCreatedTemporary = $true
                             try {
-                                $__npInput.CopyTo($__npOutput)
+                                $__npInput = $__npEntry.Open()
+                                try {
+                                    $__npInput.CopyTo($__npOutput)
+                                } finally {
+                                    $__npInput.Dispose()
+                                }
                             } finally {
-                                $__npInput.Dispose()
+                                $__npOutput.Dispose()
                             }
+                            Assert-NodePilotNoReparsePath -Path $__npEntryPath
+                            if ([System.IO.File]::Exists($__npEntryPath)) {
+                                [System.IO.File]::Replace($__npTemporaryEntry, $__npEntryPath, [System.Management.Automation.Language.NullString]::Value)
+                            } else {
+                                [System.IO.File]::Move($__npTemporaryEntry, $__npEntryPath)
+                            }
+                            $__npCreatedTemporary = $false
                         } finally {
-                            $__npOutput.Dispose()
+                            if ($__npCreatedTemporary) { [System.IO.File]::Delete($__npTemporaryEntry) }
                         }
                     }
                 } finally {

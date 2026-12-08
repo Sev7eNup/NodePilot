@@ -202,6 +202,8 @@ Output-Links werden abgelehnt; die Ziel-ACL bleibt die Grenze gegen parallele Pa
 - **Config:** `operation` (compress/extract, default `compress`), `source` (Wildcards erlaubt für compress), `destination`, `compressionLevel` (Optimal/Fastest/NoCompression — compress only), `force`
 - **Outputs:** `param.destination`, `param.sizeBytes` (extract ⇒ 0)
 
+Mit `force` schreiben beide Operationen in eine temporäre Datei neben dem Ziel und ersetzen ein vorhandenes Archiv oder eine vorhandene Datei erst, wenn die neue vollständig ist. Ein beschädigter Eintrag oder ein volles Laufwerk lässt die bisherige Datei unverändert.
+
 ## `restApi`
 
 **Engine-local.**
