@@ -75,6 +75,10 @@ public static class RateLimitingSetup
             options.AddPolicy("login",   ctx => IpWindow(ctx, 50, TimeSpan.FromMinutes(1)));
             options.AddPolicy("refresh", ctx => IpWindow(ctx, 20, TimeSpan.FromMinutes(1)));
             options.AddPolicy("webhook", ctx => IpWindow(ctx, 60, TimeSpan.FromMinutes(1)));
+            // Probe callers need no session, but repeated requests must not monopolize HTTP
+            // handlers even when the dependency result is served from the short-lived cache.
+            options.AddPolicy("health-ready", ctx => IpWindow(ctx, 120, TimeSpan.FromMinutes(1)));
+            options.AddPolicy("health-directory", ctx => IpWindow(ctx, 120, TimeSpan.FromMinutes(1)));
             // Audit H-1: external trigger was missing a rate-limit partition entirely. With an
             // invalid key every miss still does a DB Workflow lookup (cheap DoS); with a valid
             // key, an attacker can queue unlimited executions. 30/min/IP is generous for legit

@@ -439,6 +439,12 @@ Erwartete Ergebnisse:
 
 Bei aktivierter Verzeichnisanbindung ist `/healthz/directory` separat zu prüfen. Die allgemeine Readiness bleibt absichtlich auf die Datenbank beschränkt.
 
+`/healthz/ready` und `/healthz/directory` sind für Load-Balancer ohne Anmeldung erreichbar.
+Den öffentlichen Zugriff auf vertrauenswürdige Probe-Clients beschränken. Pro Route und
+Quell-IP sind bis zu 120 Anfragen pro Minute erlaubt; Probes seltener planen. Datenbank-
+und Verzeichnisergebnisse werden für 1 beziehungsweise 3 Sekunden auch bei gleichzeitigen
+Anfragen wiederverwendet.
+
 Die `np`-CLI auf dem Server nutzt dieselbe öffentliche URL wie jeder andere Client — das Zertifikat
 nennt den öffentlichen Hostnamen, nicht `localhost`:
 

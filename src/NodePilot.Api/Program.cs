@@ -192,6 +192,7 @@ builder.Services.AddExceptionHandler<NodePilot.Api.Hosting.DatabaseTimeoutExcept
 // own timeout instead of receiving a clean 503. This one answers from memory when the breaker is
 // open
 // and otherwise runs a bounded SELECT 1.
+builder.Services.AddSingleton<NodePilot.Api.HealthChecks.DependencyHealthProbeCache>();
 builder.Services.AddHealthChecks()
     .AddCheck<NodePilot.Api.HealthChecks.DatabaseReadyHealthCheck>("database", tags: new[] { "ready" })
     .AddCheck<NodePilot.Api.Security.Ldap.LdapHealthCheck>("ldap", tags: new[] { "directory" });
@@ -626,7 +627,7 @@ app.MapHealthChecks("/healthz/live", new Microsoft.AspNetCore.Diagnostics.Health
 app.MapHealthChecks("/healthz/ready", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready"),
-}).AllowAnonymous();
+}).AllowAnonymous().RequireRateLimiting("health-ready");
 
 // Database availability, answered from memory — no database call, so it stays fast and truthful
 // exactly when the database is not.
@@ -647,7 +648,7 @@ app.MapGet("/healthz/database", (NodePilot.Data.Availability.IDatabaseAvailabili
 app.MapHealthChecks("/healthz/directory", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("directory"),
-}).AllowAnonymous();
+}).AllowAnonymous().RequireRateLimiting("health-directory");
 
 // Leader-health — fail-closed probe used by the load-balancer to identify the active node
 // in active/passive HA. See ClusterSetup.ComputeLeaderHealth for the exact contract.

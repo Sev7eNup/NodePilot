@@ -25,7 +25,8 @@ namespace NodePilot.Api.HealthChecks;
 public sealed class DatabaseReadyHealthCheck(
     IDatabaseAvailability availability,
     NodePilotDbContext db,
-    DatabaseAvailabilityOptions options) : IHealthCheck
+    DatabaseAvailabilityOptions options,
+    DependencyHealthProbeCache cache) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken cancellationToken = default)
@@ -48,24 +49,24 @@ public sealed class DatabaseReadyHealthCheck(
                 "Database availability probe is adjudicating a command timeout.");
         }
 
-        try
+        return await cache.ReadyAsync(async () =>
         {
-            // A real round trip, bounded. CanConnectAsync would not do: a wedged server accepts
-            // connections and answers nothing, which is precisely the state readiness must catch.
-            using (DatabaseCommandBudget.Apply(db, options.ReadinessTimeoutSeconds))
+            try
             {
-                await db.Database.ExecuteSqlRawAsync("SELECT 1", cancellationToken);
-            }
+                // A real round trip, bounded. CanConnectAsync would not do: a wedged server
+                // accepts connections and answers nothing.
+                using (DatabaseCommandBudget.Apply(db, options.ReadinessTimeoutSeconds))
+                {
+                    // The shared probe must finish even if its first HTTP caller disconnects.
+                    await db.Database.ExecuteSqlRawAsync("SELECT 1", CancellationToken.None);
+                }
 
-            return HealthCheckResult.Healthy();
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return HealthCheckResult.Unhealthy("Database did not answer a readiness query.", ex);
-        }
+                return HealthCheckResult.Healthy();
+            }
+            catch (Exception ex)
+            {
+                return HealthCheckResult.Unhealthy("Database did not answer a readiness query.", ex);
+            }
+        }, cancellationToken);
     }
 }

@@ -100,7 +100,15 @@ Further available webhook data:
 - `webhookMethod`
 - `webhookPath`
 - Query parameters as `webhookQuery_<name>`
-- Permitted headers in shared-secret mode as `webhookHeader_<name>`
+- In shared-secret mode, only `Content-Type`, `User-Agent`, `X-Correlation-Id`,
+  `X-Request-Id`, `X-GitHub-Event`, `X-Gitlab-Event`, `X-Event-Key`, and
+  `X-Event-Type` are forwarded as `webhookHeader_<name>`. Authentication,
+  signature, and other arbitrary headers are not forwarded.
+
+Credential-like query names (for example `sig`, `auth`, or `vendor_key`) remain
+available to the running workflow, but their values are masked in execution
+history. Executions with masked inputs cannot be retried from that history;
+send a new webhook with fresh credentials instead.
 
 ## File watcher
 

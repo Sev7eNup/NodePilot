@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -57,6 +58,21 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
         "api", "access", "client", "private", "session", "signing", "encryption",
         "webhook", "hmac", "jwt", "secret",
     };
+
+    // Shared-secret webhooks forward only non-credential metadata headers. Keep the same list
+    // for the API admission path and for redacting rows written before this restriction existed.
+    private static readonly HashSet<string> ForwardableWebhookHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Content-Type", "User-Agent", "X-Correlation-Id", "X-Request-Id",
+        "X-GitHub-Event", "X-Gitlab-Event", "X-Event-Key", "X-Event-Type",
+    };
+
+    private static readonly HashSet<string> SensitiveWebhookQueryWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "auth", "key", "sig", "code", "ticket", "session", "access",
+    };
+
+    public static bool IsForwardableWebhookHeader(string name) => ForwardableWebhookHeaders.Contains(name);
 
     // "(BEGIN)[\s\S]{MinBody,MaxBody}?(END)" without the regex: retried from every BEGIN marker,
     // the lazy body is quadratic under backtracking. Same matches, linear time.
@@ -290,10 +306,33 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
         return Redact(value);
     }
 
+    /// <summary>Apply name-aware redaction to historical execution inputs before Viewer access.</summary>
+    public string? RedactInputParametersJson(string? json)
+    {
+        if (!_enabled || string.IsNullOrEmpty(json)) return json;
+        try
+        {
+            var parameters = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+            if (parameters is null) return Placeholder;
+            return JsonSerializer.Serialize(parameters.ToDictionary(
+                kv => kv.Key,
+                kv => RedactNamedValue(kv.Key, kv.Value) ?? kv.Value));
+        }
+        catch (JsonException)
+        {
+            // A legacy or truncated row cannot be classified safely by parameter name.
+            return Placeholder;
+        }
+    }
+
     internal static bool IsSensitiveName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
             return false;
+
+        if (name.StartsWith("webhookHeader_", StringComparison.OrdinalIgnoreCase)
+            && !ForwardableWebhookHeaders.Contains(name["webhookHeader_".Length..]))
+            return true;
 
         string[] words;
         try
@@ -314,6 +353,10 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
         {
             return true;
         }
+
+        if (name.StartsWith("webhookQuery_", StringComparison.OrdinalIgnoreCase)
+            && words.Any(word => SensitiveWebhookQueryWords.Contains(word)))
+            return true;
 
         for (var i = 0; i < words.Length; i++)
         {

@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using NodePilot.Api.Hosting;
 using NodePilot.Api.Security;
@@ -45,6 +46,7 @@ public sealed class OidcAuthController(
     /// </summary>
     [HttpGet("callback")]
     [AllowAnonymous]
+    [EnableRateLimiting("login")]
     public async Task<IActionResult> Callback(CancellationToken ct)
     {
         if (!activeAuthentication.OidcEnabled || !options.Value.Enabled) return NotFound();
@@ -52,14 +54,19 @@ public sealed class OidcAuthController(
         var external = await HttpContext.AuthenticateAsync(AuthenticationSetup.OidcExternalSchemeName);
         if (!external.Succeeded || external.Principal is null)
         {
-            await audit.LogAsync(
-                AuditActions.LoginFailed,
-                "User",
-                null,
-                AuditDetails.Json(
-                    ("source", "Oidc"),
-                    ("reason", "oidc_external_ticket_invalid")),
-                ct);
+            // A bare GET never had a ticket to validate. Do not write an audit row for every
+            // anonymous request; keep the failure event when a temporary ticket was presented.
+            if (HttpContext.Request.Cookies.ContainsKey(AuthenticationSetup.OidcExternalCookieName))
+            {
+                await audit.LogAsync(
+                    AuditActions.LoginFailed,
+                    "User",
+                    null,
+                    AuditDetails.Json(
+                        ("source", "Oidc"),
+                        ("reason", "oidc_external_ticket_invalid")),
+                    ct);
+            }
             return RedirectFailure("authentication_failed");
         }
 

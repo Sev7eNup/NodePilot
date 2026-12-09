@@ -185,7 +185,7 @@ public static class AuthenticationSetup
             authBuilder
                 .AddCookie(OidcExternalSchemeName, options =>
                 {
-                    options.Cookie.Name = "np_oidc_tmp";
+                    options.Cookie.Name = OidcExternalCookieName;
                     options.Cookie.HttpOnly = true;
                     options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
                     options.Cookie.SameSite = SameSiteMode.Lax;
@@ -249,5 +249,6 @@ public static class AuthenticationSetup
     /// </summary>
     public const string WindowsAuthSchemeName = "WindowsChallenge";
     public const string OidcExternalSchemeName = "OidcExternal";
+    public const string OidcExternalCookieName = "np_oidc_tmp";
     public const string OidcChallengeSchemeName = "OidcChallenge";
 }

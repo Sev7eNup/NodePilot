@@ -41,13 +41,31 @@ public sealed class OidcAuthControllerTests
                 AuthenticationSetup.OidcExternalSchemeName))
             .ReturnsAsync(AuthenticateResult.Fail("invalid external ticket"));
 
-        var result = await fixture.Controller().Callback(CancellationToken.None);
+        var controller = fixture.Controller();
+        controller.Request.Headers.Cookie = AuthenticationSetup.OidcExternalCookieName + "=invalid";
+        var result = await controller.Callback(CancellationToken.None);
 
         result.Should().BeOfType<RedirectResult>()
             .Which.Url.Should().Be("/login?oidcError=authentication_failed");
         fixture.Audit.Calls.Should().ContainSingle(call =>
             call.Action == AuditActions.LoginFailed
             && call.Details!.Contains("\"reason\":\"oidc_external_ticket_invalid\""));
+    }
+
+    [Fact]
+    public async Task Callback_WithoutExternalTicketCookie_DoesNotWriteAnAuditRow()
+    {
+        await using var db = TestDbFactory.Create();
+        var fixture = new Fixture(db);
+        fixture.Authentication
+            .Setup(service => service.AuthenticateAsync(
+                It.IsAny<HttpContext>(), AuthenticationSetup.OidcExternalSchemeName))
+            .ReturnsAsync(AuthenticateResult.Fail("missing external ticket"));
+
+        var result = await fixture.Controller().Callback(CancellationToken.None);
+
+        result.Should().BeOfType<RedirectResult>();
+        fixture.Audit.Calls.Should().BeEmpty();
     }
 
     [Theory]

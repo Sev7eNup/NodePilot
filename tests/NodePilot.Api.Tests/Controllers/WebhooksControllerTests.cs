@@ -81,6 +81,43 @@ public class WebhooksControllerTests
     """;
 
     [Fact]
+    public async Task Hit_SharedSecret_DropsUnknownHeadersAndRedactsCredentialQueryInHistory()
+    {
+        await using var db = CreateContext();
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "Safe", DefinitionJson = WebhookDefinition };
+        db.Workflows.Add(workflow);
+        await db.SaveChangesAsync();
+
+        var controller = CreateController(db,
+            headers: new Dictionary<string, string>
+            {
+                ["X-Webhook-Secret"] = "s3cret",
+                ["X-Auth"] = "synthetic-opaque-credential",
+                ["X-Vendor-Key"] = "synthetic-opaque-credential",
+                ["X-Event-Type"] = "issue.opened",
+            },
+            queryString: "?sig=synthetic-opaque-credential&role=admin");
+
+        (await controller.Hit("Safe", "hook", CancellationToken.None)).Should().BeOfType<AcceptedResult>();
+
+        var row = await db.WorkflowExecutions.SingleAsync();
+        var inputs = JsonSerializer.Deserialize<Dictionary<string, string>>(row.InputParametersJson!)!;
+        inputs.Should().NotContainKey("webhookHeader_X-Auth").And.NotContainKey("webhookHeader_X-Vendor-Key");
+        inputs["webhookHeader_X-Event-Type"].Should().Be("issue.opened");
+        inputs["webhookQuery_sig"].Should().Be(OutputRedactor.Placeholder);
+        inputs["webhookQuery_role"].Should().Be("admin");
+        row.InputParametersJson.Should().NotContain("synthetic-opaque-credential");
+
+        // The protected dispatch intent still carries the original query value to runtime steps.
+        var pending = await db.ExecutionDispatchOutbox.SingleAsync();
+        var raw = new NodePilot.Data.Security.DpapiSecretProtector(
+            System.Security.Cryptography.DataProtectionScope.CurrentUser)
+            .Unprotect(pending.ProtectedParameters!);
+        JsonSerializer.Deserialize<Dictionary<string, string>>(raw)!["webhookQuery_sig"]
+            .Should().Be("synthetic-opaque-credential");
+    }
+
+    [Fact]
     public async Task Hit_WorkflowNotFound_Returns404()
     {
         var db = CreateContext();

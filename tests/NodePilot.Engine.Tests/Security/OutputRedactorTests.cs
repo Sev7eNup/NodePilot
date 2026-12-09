@@ -158,6 +158,10 @@ public class OutputRedactorTests
     [InlineData("step.param.clientSecret")]
     [InlineData("manual.apiKey")]
     [InlineData("webhookHeader_X-NodePilot-Signature")]
+    [InlineData("webhookHeader_X_Auth")]
+    [InlineData("webhookHeader_X_Vendor_Key")]
+    [InlineData("webhookQuery_sig")]
+    [InlineData("webhookQuery_vendor_key")]
     [InlineData("connectionString")]
     [InlineData("refreshToken")]
     public void RedactNamedValue_SensitiveQualifiedOrCamelCaseName_RedactsOpaqueValue(string name)
@@ -173,9 +177,30 @@ public class OutputRedactorTests
     [InlineData("monkey")]
     [InlineData("publicKeyAlgorithm")]
     [InlineData("jwtIssuer")]
+    [InlineData("webhookQuery_role")]
+    [InlineData("webhookHeader_X-Correlation-Id")]
     public void RedactNamedValue_NonSecretMetadataName_PreservesCleanValue(string name)
     {
         Default().RedactNamedValue(name, "42").Should().Be("42");
+    }
+
+    [Fact]
+    public void RedactInputParametersJson_ProtectsHistoricalWebhookSecrets()
+    {
+        const string oldRow = """{"webhookHeader_X_Auth":"synthetic-opaque-credential","webhookQuery_sig":"synthetic-opaque-credential","webhookQuery_role":"admin"}""";
+
+        var redacted = Default().RedactInputParametersJson(oldRow);
+
+        redacted.Should().NotContain("synthetic-opaque-credential");
+        redacted.Should().Contain("\"webhookQuery_role\":\"admin\"");
+    }
+
+    [Fact]
+    public void RedactInputParametersJson_TruncatedHistoricalRowFailsClosed()
+    {
+        Default().RedactInputParametersJson(
+                "{\"webhookQuery_sig\":\"synthetic-opaque-credential\"")
+            .Should().Be(OutputRedactor.Placeholder);
     }
 
     [Fact]
