@@ -40,6 +40,10 @@ Diese Stellen sind bewusst leer und müssen im Störfall nicht durchsucht werden
 | „Wer hat was geändert?“ | Seite `/audit`, siehe [Audit-Log](../security/audit-log) | Konfigurations- und Datenänderungen stehen dort, nicht im Anwendungslog |
 | Auswertung über mehrere Hosts hinweg | `Logging:Format=ecs-json`, siehe [SIEM-Logging](../enterprise/siem-logging) | Ein Sammler liest dieselben Dateien; NodePilot versendet selbst nichts |
 
+CSV-Exporte aus `/support-log` und `/audit` erhalten bei formelartigen Zellen einen Tabulator
+innerhalb des zitierten CSV-Felds. Excel behandelt sie dadurch als Text. Der Tabulator bleibt
+bei einem programmatischen Import Teil des Werts. Für exakte Werte NDJSON verwenden.
+
 ## Zugriff und Fallstricke
 
 - **Die Logdateien sind nur für Administratoren lesbar.** Lokale Benutzer dürfen `C:\ProgramData\NodePilot` selbst auflisten, aber keine Dateien darin öffnen. Der Explorer öffnet den Datenordner deshalb ohne Rückfrage und fragt erst bei `logs\`: Ein Administrator ohne Erhöhung sieht „Sie verfügen momentan nicht über die Berechtigung“. Eine elevierte Konsole oder die Seite `/support-log` verwenden. **Fortsetzen** in diesem Dialog gibt dem eigenen Konto dauerhaft Vollzugriff auf `logs\`. Der Dienst läuft weiter, der Eintrag bleibt aber, bis man ihn entfernt.

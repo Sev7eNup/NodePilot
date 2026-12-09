@@ -79,7 +79,7 @@ public class ExternalTriggerController : ControllerBase
         execution.TraceId,
         execution.SpanId,
         _redactor.Redact(execution.ReturnData),
-        _redactor.Redact(execution.InputParametersJson));
+        _redactor.RedactInputParametersJson(execution.InputParametersJson));
 
     /// <summary>
     /// Answers an idempotency replay: flag the response, count the cached hit, hand back the

@@ -440,6 +440,11 @@ Expected results:
 
 With the directory integration enabled, `/healthz/directory` has to be checked separately. General readiness deliberately stays limited to the database.
 
+`/healthz/ready` and `/healthz/directory` are anonymous so load balancers can probe them.
+Restrict their public routing to trusted probe clients. Each route allows up to 120 requests
+per minute per source IP; schedule probes below that limit. Database and directory results
+are shared for 1 and 3 seconds respectively, including across simultaneous requests.
+
 The `np` CLI on the server uses the same public URL as every other client — the certificate names
 the public host name, not `localhost`:
 

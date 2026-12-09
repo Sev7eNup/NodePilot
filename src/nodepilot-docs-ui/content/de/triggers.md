@@ -100,7 +100,15 @@ Weitere verfügbare Webhook-Daten:
 - `webhookMethod`
 - `webhookPath`
 - Query-Parameter als `webhookQuery_<Name>`
-- freigegebene Header im Shared-Secret-Modus als `webhookHeader_<Name>`
+- Im Shared-Secret-Modus werden nur `Content-Type`, `User-Agent`,
+  `X-Correlation-Id`, `X-Request-Id`, `X-GitHub-Event`, `X-Gitlab-Event`,
+  `X-Event-Key` und `X-Event-Type` als `webhookHeader_<Name>` weitergegeben.
+  Authentifizierungs-, Signatur- und andere beliebige Header werden nicht weitergegeben.
+
+Query-Parameter mit Namen wie `sig`, `auth` oder `vendor_key` bleiben im laufenden
+Workflow verfügbar, ihre Werte werden im Ausführungsverlauf jedoch maskiert.
+Ausführungen mit maskierten Eingaben können nicht aus dem Verlauf wiederholt werden;
+sende stattdessen einen neuen Webhook mit aktuellen Zugangsdaten.
 
 ## Dateiüberwachung
 

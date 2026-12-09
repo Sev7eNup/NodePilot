@@ -80,6 +80,34 @@ public class ExecutionsControllerTests
     }
 
     [Fact]
+    public async Task GetById_ViewerWithReadAccess_CannotSeeHistoricalWebhookCredentials()
+    {
+        await using var db = CreateContext();
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "WF", DefinitionJson = "{}" };
+        var execution = new WorkflowExecution
+        {
+            Id = Guid.NewGuid(), WorkflowId = workflow.Id, Status = ExecutionStatus.Succeeded,
+            StartedAt = DateTime.UtcNow,
+            InputParametersJson = """{"webhookHeader_X_Auth":"synthetic-opaque-credential","webhookQuery_sig":"synthetic-opaque-credential","webhookQuery_role":"admin"}""",
+        };
+        db.Workflows.Add(workflow);
+        db.WorkflowExecutions.Add(execution);
+        await db.SaveChangesAsync();
+
+        var controller = NewController(db, Mock.Of<IWorkflowEngine>(),
+            authz: new AlwaysAllowAuthorizationService());
+        controller.HttpContext.User = new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Viewer")],
+                "TestAuth"));
+
+        var result = await controller.GetById(execution.Id, CancellationToken.None);
+        var response = ((OkObjectResult)result.Result!).Value.Should().BeOfType<ExecutionResponse>().Subject;
+        response.InputParametersJson.Should().NotContain("synthetic-opaque-credential");
+        response.InputParametersJson.Should().Contain("\"webhookQuery_role\":\"admin\"");
+    }
+
+    [Fact]
     public async Task GetAll_ReturnsExecutions()
     {
         // Arrange

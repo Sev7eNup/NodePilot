@@ -14,6 +14,7 @@ using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Core.WorkflowDefinitions;
 using NodePilot.Data;
+using NodePilot.Engine.Security;
 
 namespace NodePilot.Api.Controllers;
 
@@ -46,9 +47,10 @@ namespace NodePilot.Api.Controllers;
 ///   {{webhookTrigger.param.webhookMethod}} /  {{manual.webhookMethod}}  HTTP verb
 ///   {{webhookTrigger.param.webhookPath}} / {{manual.webhookPath}} path suffix
 ///   {{webhookTrigger.param.webhookQuery_X}}  / {{manual.webhookQuery_X}}   per-query-string key
-///   {{webhookTrigger.param.webhookHeader_X}} / {{manual.webhookHeader_X}}  per-request-header key
+///   {{webhookTrigger.param.webhookHeader_X}} / {{manual.webhookHeader_X}}  allowlisted header key
 ///   {{webhookTrigger.param.&lt;name&gt;}} / {{manual.&lt;name&gt;}} per fieldMappings entry
-/// (Non-letter/digit chars in query/header names collapse to <c>_</c>; capped count per kind.)
+/// (Query/header names retain letters, digits, underscores and hyphens; other characters
+/// collapse to <c>_</c>. Count is capped per kind.)
 /// </summary>
 [ApiController]
 [Route("api/webhooks")]
@@ -93,18 +95,6 @@ public class WebhooksController : ControllerBase
     private const int MaxForwardedQueryParams = 32;
     private const int MaxForwardedHeaderKeyLen = 64;
     private const int MaxForwardedHeaderValueLen = 2048;
-
-    // Never forward credential-bearing or hop-by-hop headers into workflow parameters.
-    // Match case-insensitively because HTTP header names are case-insensitive per RFC 9110.
-    private static readonly HashSet<string> BlockedHeaderNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Authorization",
-        "Proxy-Authorization",
-        "Cookie",
-        "Set-Cookie",
-        "X-Api-Key",
-        "X-Webhook-Secret",
-    };
 
     [HttpPost("{workflowNameOrId}/{**path}")]
     [HttpGet("{workflowNameOrId}/{**path}")]
@@ -387,14 +377,14 @@ public class WebhooksController : ControllerBase
         // V2 deliberately forwards no HTTP headers: method/path/query/body are authenticated,
         // but arbitrary headers are not part of the wire contract and therefore must not alter
         // workflow behaviour. Header-secret mode keeps the legacy forwarding contract after
-        // removing credential-bearing headers.
+        // forwarding only non-credential metadata headers.
         var hCount = 0;
         if (!useHmac)
         {
             foreach (var h in Request.Headers)
             {
                 if (h.Key.StartsWith(':')) continue;          // HTTP/2 pseudo-headers
-                if (BlockedHeaderNames.Contains(h.Key)) continue; // credential-bearing headers
+                if (!OutputRedactor.IsForwardableWebhookHeader(h.Key)) continue;
                 if (hCount++ >= MaxForwardedHeaders) break;
                 parameters[$"webhookHeader_{SanitizeKey(h.Key)}"] = Truncate(h.Value.ToString());
             }

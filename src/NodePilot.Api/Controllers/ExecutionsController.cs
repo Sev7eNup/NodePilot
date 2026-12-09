@@ -73,6 +73,9 @@ public class ExecutionsController : ControllerBase
     private string? Scrub(string? value)
         => IsPrivileged ? value : _redactor.Redact(value);
 
+    private string? ScrubInputs(string? json)
+        => IsPrivileged ? json : _redactor.RedactInputParametersJson(json);
+
     // Kept as an instance method and routed through Scrub() so any future caller inherits
     // the same role-gradient redaction as GetAll/GetById. For Admin/Operator, Scrub() is
     // a pass-through, so Execute and Retry return raw values.
@@ -87,7 +90,7 @@ public class ExecutionsController : ControllerBase
         execution.TraceId,
         execution.SpanId,
         Scrub(execution.ReturnData),
-        Scrub(execution.InputParametersJson));
+        ScrubInputs(execution.InputParametersJson));
 
     [HttpGet]
     public async Task<ActionResult<PagedResponse<ExecutionResponse>>> GetAll(
@@ -267,7 +270,7 @@ public class ExecutionsController : ControllerBase
             return new ExecutionResponse(
                 e.Id, e.WorkflowId, e.Status.ToString(), e.StartedAt, e.CompletedAt,
                 e.TriggeredBy, Scrub(e.ErrorMessage), e.TraceId, e.SpanId,
-                Scrub(e.ReturnData), Scrub(e.InputParametersJson),
+                Scrub(e.ReturnData), ScrubInputs(e.InputParametersJson),
                 StartedByUsername: username,
                 ParentExecutionId: parentName is not null ? e.ParentExecutionId : null,
                 ParentWorkflowName: parentName,
@@ -326,7 +329,7 @@ public class ExecutionsController : ControllerBase
         return Ok(new ExecutionResponse(
             e.Id, e.WorkflowId, e.Status.ToString(), e.StartedAt, e.CompletedAt,
             e.TriggeredBy, Scrub(e.ErrorMessage), e.TraceId, e.SpanId,
-            Scrub(e.ReturnData), Scrub(e.InputParametersJson),
+            Scrub(e.ReturnData), ScrubInputs(e.InputParametersJson),
             ParentExecutionId: parentName is not null ? e.ParentExecutionId : null,
             ParentWorkflowName: parentName,
             StepsTotal: stepsTotal,

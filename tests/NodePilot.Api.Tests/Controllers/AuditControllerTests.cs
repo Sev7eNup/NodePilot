@@ -352,6 +352,28 @@ public class AuditControllerTests
     }
 
     [Fact]
+    public async Task ExportStream_Csv_FormulaLikeDetailsIsText()
+    {
+        var db = CreateContext();
+        db.AuditLog.Add(new AuditLogEntry
+        {
+            Id = Guid.NewGuid(), Timestamp = DateTime.UtcNow, Action = "X", Details = "=1+1",
+        });
+        await db.SaveChangesAsync();
+
+        var controller = new AuditController(db, NoopAuditWriter.Instance);
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var body = new MemoryStream();
+        http.Response.Body = body;
+        controller.ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext { HttpContext = http };
+
+        await controller.ExportStream(format: "csv", action: null, resourceType: null, resourceId: null,
+            userId: null, ipAddress: null, since: null, until: null, ct: CancellationToken.None);
+
+        System.Text.Encoding.UTF8.GetString(body.ToArray()).Should().Contain(",\"\t=1+1\"");
+    }
+
+    [Fact]
     public async Task GetAll_CursorPagination_TraversesAllRows_NoDuplicates_NoGaps()
     {
         var db = CreateContext();

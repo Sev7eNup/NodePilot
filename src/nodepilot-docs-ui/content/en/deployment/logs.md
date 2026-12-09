@@ -40,6 +40,10 @@ These places are deliberately empty and do not need to be searched during an inc
 | "Who changed what?" | The `/audit` page, see [Audit log](../security/audit-log) | Configuration and data changes are recorded there, not in the application log |
 | Analysis across several hosts | `Logging:Format=ecs-json`, see [SIEM logging](../enterprise/siem-logging) | A collector reads the same files; NodePilot ships nothing out by itself |
 
+CSV exports from `/support-log` and `/audit` prefix formula-like cells with a tab inside
+the quoted CSV field. This keeps those cells as text when opened in Excel; the tab remains
+in the underlying value for programmatic importers. Use NDJSON when exact values are needed.
+
 ## Access and pitfalls
 
 - **The log files are readable by administrators only.** Local users may list `C:\ProgramData\NodePilot` itself, but not open files in it. Explorer therefore opens the data directory without a prompt and asks for `logs\`: an administrator without elevation sees "You don't currently have permission". Use an elevated console or the `/support-log` page. **Continue** in that dialog gives your account permanent full control of `logs\`. The service keeps running, but the entry stays until you remove it.

@@ -114,6 +114,29 @@ public sealed class DiagnosticsControllerExportTests
         text.Should().Contain("\"a,b \"\"c\"\"");
     }
 
+    [Theory]
+    [InlineData("=1+1")]
+    [InlineData("+1+1")]
+    [InlineData("-1+1")]
+    [InlineData("@SUM(1,1)")]
+    [InlineData(" \t=1+1")]
+    [InlineData("\0=1+1")]
+    [InlineData("\u200B=1+1")]
+    [InlineData("\uFF1D1+1")]
+    [InlineData("=1+1\",=2+2")]
+    public async Task ExportEvents_Csv_FormulaLikeWorkflowNameIsText(string workflowName)
+    {
+        var db = TestDbFactory.Create();
+        db.SupportEvents.Add(E("USER_LOG", DateTime.UtcNow, workflowName: workflowName));
+        await db.SaveChangesAsync();
+
+        var (ctrl, body) = WithResponseBody(db);
+        await ctrl.ExportEvents("csv", ct: CancellationToken.None);
+
+        var safeCell = "\"\t" + workflowName.Replace("\"", "\"\"") + "\"";
+        ReadBody(body).Should().Contain("," + safeCell + ",");
+    }
+
     // ===== ExportEvents — NDJSON =============================================
 
     [Fact]
