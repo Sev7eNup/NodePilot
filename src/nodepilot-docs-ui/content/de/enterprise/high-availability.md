@@ -9,7 +9,7 @@ Die Standardkonfiguration ist Single-Node. `Cluster:Enabled=true` aktiviert den 
 - **RTO 40–60 s** bei Crash: Lease des toten Leaders expired nach max 30 s (TTL), Standby akquiriert (Renew alle 10 s), LB bemerkt beim nächsten 5-s-Probe.
 - **Geplanter Stop:** Leader released Lease beim Shutdown → Standby übernimmt am nächsten 10-s-Tick (~10 s).
 - **Fencing:** Ein Leader, der seinen eigenen Step-down erkennt (Renew returned 0 Rows), cancelt sofort alle lokal laufenden Executions.
-- **Recovery-Sweep:** Der neue Leader markiert fremde `Running`-/`Paused`-Ausführungen und verwaiste `Pending`-Ausführungen ohne Dispatch-Auftrag als `Cancelled`. Dauerhafte `Pending`-Aufträge mit Outbox-Eintrag übernimmt er und gibt ihre Dispatch-Leases frei.
+- **Recovery-Sweep:** Der neue Leader markiert fremde `Running`-/`Paused`-Ausführungen und verwaiste `Pending`-Ausführungen ohne Dispatch-Auftrag als `Cancelled`. Dasselbe gilt für eigene `Running`-/`Paused`-Ausführungen, die kein Lauf in seinem aktuellen Prozess ausführt; das ist der Fall, wenn ein Knoten nach einem Dienstneustart wieder Leader wird. Dauerhafte `Pending`-Aufträge mit Outbox-Eintrag übernimmt er und gibt ihre Dispatch-Leases frei.
 - **LeaseEpoch** als monotoner Fencing-Token pro Acquire — landet im Audit-Log.
 - **DB-Write-Fence:** Terminale Engine-Updates sind Compare-and-Set-Operationen aus `Running`/`Paused`; dasselbe SQL-Update prüft Owner, Epoch und nicht abgelaufene Lease. Ein alter Leader kann ein durch SSO-Offboarding gesetztes `Cancelled` nicht zurücküberschreiben.
 
