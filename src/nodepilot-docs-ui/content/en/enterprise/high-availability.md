@@ -9,7 +9,7 @@ The default configuration is single node. `Cluster:Enabled=true` activates clust
 - **An RTO of 40–60 s** on a crash: the dead leader's lease expires after at most 30 s (the TTL), the standby acquires it (renewing every 10 s), and the load balancer notices on the next 5-second probe.
 - **A planned stop:** the leader releases its lease at shutdown → the standby takes over on the next 10-second tick (~10 s).
 - **Fencing:** a leader that detects its own step-down (a renew returning 0 rows) immediately cancels every locally running execution.
-- **A recovery sweep:** the new leader cancels foreign `Running`/`Paused` executions and orphaned `Pending` executions without a dispatch request. It takes ownership of durable `Pending` requests with an outbox entry and releases their dispatch leases.
+- **A recovery sweep:** the new leader cancels foreign `Running`/`Paused` executions and orphaned `Pending` executions without a dispatch request. It does the same with its own `Running`/`Paused` executions that no run in its current process executes, which is the case when a node regains leadership after a service restart. It takes ownership of durable `Pending` requests with an outbox entry and releases their dispatch leases.
 - **`LeaseEpoch`** as a monotonic fencing token per acquire — it lands in the audit log.
 - **A database write fence:** terminal engine updates are compare-and-set operations out of `Running`/`Paused`; the same SQL update checks the owner, the epoch and that the lease has not expired. An old leader cannot overwrite a `Cancelled` set by SSO offboarding.
 
