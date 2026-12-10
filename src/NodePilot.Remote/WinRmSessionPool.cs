@@ -272,6 +272,9 @@ internal sealed class PooledWinRmSession : IRemoteSession
     public Task<RemoteExecutionResult> ExecuteScriptAsync(string script, int? timeoutSeconds = null, CancellationToken ct = default)
         => _inner.ExecuteScriptAsync(script, timeoutSeconds, ct);
 
+    public Task<RemoteExecutionResult> ExecuteScriptAsync(string script, string[] arguments, int? timeoutSeconds, CancellationToken ct)
+        => _inner.ExecuteScriptAsync(script, arguments, timeoutSeconds, ct);
+
     public ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return ValueTask.CompletedTask;

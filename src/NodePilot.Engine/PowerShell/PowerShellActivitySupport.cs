@@ -33,7 +33,8 @@ internal static class PowerShellActivitySupport
     /// parser context; literal here-strings are re-emitted without altering their value. Booleans become
     /// <c>$true</c>/<c>$false</c>. Unresolved references are left verbatim.
     /// </summary>
-    public static string ResolveScriptVariables(string script, Dictionary<string, string> variables)
+    public static string ResolveScriptVariables(string script, Dictionary<string, string> variables,
+        RemoteScriptArguments? remote = null)
     {
         if (!script.Contains("{{"))
             return script;
@@ -59,11 +60,11 @@ internal static class PowerShellActivitySupport
 
             if (context == TemplateContext.WordStart)
             {
-                i = ResolveWord(script, expressions, contexts, wordEnds, variables, i, resolved);
+                i = ResolveWord(script, expressions, contexts, wordEnds, variables, i, resolved, remote);
                 continue;
             }
 
-            if (context == TemplateContext.SingleQuotedString && nestedStrings[i])
+            if (context == TemplateContext.SingleQuotedString && (nestedStrings[i] || remote is not null))
             {
                 var token = coveringTokens[i];
                 var literalSource = script.Substring(token.Extent.StartOffset, token.Text.Length);
@@ -82,7 +83,9 @@ internal static class PowerShellActivitySupport
                 if (changed)
                 {
                     resolved.Remove(token.Extent.StartOffset, token.Text.Length);
-                    resolved.Insert(token.Extent.StartOffset, $"({FormatEncodedExpression(literal.ToString())})");
+                    resolved.Insert(token.Extent.StartOffset, remote is null
+                        ? $"({FormatEncodedExpression(literal.ToString())})"
+                        : remote.StringExpression(literal.ToString(), nestedStrings[i]));
                 }
                 while (i > 0 && ReferenceEquals(coveringTokens[i - 1], token)) i--;
                 continue;
@@ -113,14 +116,15 @@ internal static class PowerShellActivitySupport
                 if (changed)
                 {
                     resolved.Remove(token.Extent.StartOffset, token.Text.Length);
-                    resolved.Insert(token.Extent.StartOffset, nestedStrings[i]
-                        ? $"({FormatEncodedExpression(content.ToString())})"
-                        : PowerShellQuoter.Literal(content.ToString()));
+                    var text = content.ToString();
+                    resolved.Insert(token.Extent.StartOffset, remote is not null
+                        ? remote.StringExpression(text, nestedStrings[i])
+                        : nestedStrings[i] ? $"({FormatEncodedExpression(text)})" : PowerShellQuoter.Literal(text));
                 }
                 continue;
             }
 
-            var replacement = ResolveTemplateExpression(expression, variables, context);
+            var replacement = ResolveTemplateExpression(expression, variables, context, remote);
             if (replacement is null)
                 continue;
 
@@ -157,7 +161,7 @@ internal static class PowerShellActivitySupport
         int[] wordEnds,
         IReadOnlyDictionary<string, string> variables,
         int last,
-        StringBuilder resolved)
+        StringBuilder resolved, RemoteScriptArguments? remote)
     {
         var wordEnd = wordEnds[last];
         var first = last;
@@ -172,7 +176,7 @@ internal static class PowerShellActivitySupport
         {
             var expression = expressions[k];
             word.Append(script, cursor, expression.Index - cursor);
-            var value = ResolveTemplateExpression(expression, variables, TemplateContext.ExpandableStringSubexpression);
+            var value = ResolveTemplateExpression(expression, variables, TemplateContext.ExpandableStringSubexpression, remote);
             if (value is null)
             {
                 word.Append(expression.Match.Value);
@@ -502,7 +506,7 @@ internal static class PowerShellActivitySupport
     private static string? ResolveTemplateExpression(
         TemplateExpression expression,
         IReadOnlyDictionary<string, string> variables,
-        TemplateContext context)
+        TemplateContext context, RemoteScriptArguments? remote = null)
     {
         var match = expression.Match;
         if (expression.Kind is TemplateKind.Global or TemplateKind.Manual)
@@ -510,7 +514,7 @@ internal static class PowerShellActivitySupport
             var prefix = expression.Kind == TemplateKind.Global ? "globals" : "manual";
             var key = $"{prefix}.{match.Groups[1].Value}";
             return variables.TryGetValue(key, out var flatValue)
-                ? FormatResolvedValue(flatValue, context)
+                ? FormatResolvedValue(flatValue, context, remote)
                 : null;
         }
 
@@ -539,11 +543,22 @@ internal static class PowerShellActivitySupport
                 : string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase) ? "$true" : "$false";
         }
 
-        return value is null ? null : FormatResolvedValue(value, context);
+        return value is null ? null : FormatResolvedValue(value, context, remote);
     }
 
-    private static string FormatResolvedValue(string value, TemplateContext context)
-        => context switch
+    private static string FormatResolvedValue(string value, TemplateContext context, RemoteScriptArguments? remote)
+    {
+        if (remote is not null)
+        {
+            var lookup = remote.Bind(value);
+            return context switch
+            {
+                TemplateContext.DoubleQuotedString or TemplateContext.DoubleQuotedHereString => $"$({lookup})",
+                TemplateContext.ExpandableStringSubexpression => lookup,
+                _ => $"\"$({lookup})\"",
+            };
+        }
+        return context switch
         {
             TemplateContext.SingleQuotedString => EscapeSingleQuotedContent(value),
             TemplateContext.DoubleQuotedString => EscapeDoubleQuotedContent(value),
@@ -552,6 +567,7 @@ internal static class PowerShellActivitySupport
             TemplateContext.ExpandableStringSubexpression => FormatEncodedExpression(value),
             _ => $"'{EscapeSingleQuotedContent(value)}'",
         };
+    }
 
     private static string FormatEncodedExpression(string value)
     {

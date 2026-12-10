@@ -1,12 +1,14 @@
 using System.Diagnostics;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Engine.Activities;
 using NodePilot.Engine.PowerShell;
+using NodePilot.Engine.Security;
 using NodePilot.Engine.Tests.Helpers;
 using Xunit;
 
@@ -87,6 +89,104 @@ public sealed class RunScriptExecutionTargetTests : IDisposable
         _credentialStore.VerifyNoOtherCalls();
     }
 
+    [Theory]
+    [InlineData("Write-Output {{globals.TestValue}}")]
+    [InlineData("Write-Output 'prefix {{globals.TestValue}} suffix'", "prefix ", " suffix")]
+    [InlineData("Write-Output \"prefix {{globals.TestValue}} suffix\"", "prefix ", " suffix")]
+    [InlineData("Write-Output @'\n{{globals.TestValue}}\n'@")]
+    [InlineData("Write-Output $TestValue")]
+    [InlineData("Write-Output $Params['TestValue']")]
+    [InlineData("Write-Output $Params.TestValue")]
+    [InlineData("Write-Output $Params.get_Item('TestValue')")]
+    [InlineData("Get-Variable -Name TestValue -ValueOnly")]
+    [InlineData("Write-Output {{globals.TestValue}}/folder", "", "/folder")]
+    [InlineData("Write-Output \"$(Write-Output '{{globals.TestValue}}')\"")]
+    public async Task RemoteScript_BindsOnlyUsedGlobalAndPreservesItsValue(
+        string script, string prefix = "", string suffix = "")
+    {
+        const string needed = "O'Brien & München";
+        const string unused = "unused-test-canary";
+        var machine = Machine();
+        var context = Context(machine);
+        context.Variables["globals.TestValue"] = needed;
+        context.Variables["globals.OtherValue"] = unused;
+        context.Variables["globals.Error"] = unused;
+        using var runspace = System.Management.Automation.Runspaces.RunspaceFactory.CreateRunspace();
+        runspace.Open();
+        await using var target = new NodePilot.Remote.WinRmSession(runspace, "test-local");
+        var session = new Mock<IRemoteSession>(MockBehavior.Strict);
+        session.Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<string[]>(),
+                It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Returns((string source, string[] arguments, int? timeout, CancellationToken ct) =>
+            {
+source.Should().NotContain("München").And.NotContain(unused);
+                arguments.Should().Contain(value => value.Contains(needed));
+                arguments.Should().NotContain(value => value.Contains(unused));
+                return target.ExecuteScriptAsync(source, arguments, timeout, ct);
+            });
+        session.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _sessionFactory.Setup(f => f.CreateSessionAsync(machine, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session.Object);
+
+        var result = await CreateActivity().ExecuteAsync(context, Script(script), TestContext.Current.CancellationToken);
+
+        result.Success.Should().BeTrue(result.ErrorOutput);
+        result.Output.Trim().Should().Be(prefix + needed + suffix);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StepTester_SendsOnlyTheGlobalNamedInTheRemoteStep(bool custom)
+    {
+        const string script = "Write-Output {{globals.Region}}";
+        var ct = TestContext.Current.CancellationToken;
+        var machine = Machine();
+        var definition = new CustomActivityDefinition
+        {
+            Id = Guid.NewGuid(), Key = "region", Name = "Region", IsEnabled = true, RunsRemote = true,
+            ScriptTemplate = script,
+        };
+        var workflow = new Workflow
+        {
+            Name = "Step test",
+            DefinitionJson = JsonSerializer.Serialize(new
+            {
+                nodes = new[] { new { id = "s", type = "activity", data = new
+                {
+                    activityType = custom ? "custom:region" : "runScript", targetMachineId = machine.Id,
+                    config = custom ? JsonSerializer.SerializeToElement(new { __customDefinitionId = definition.Id, __customKey = "region" }) : Script(script),
+                } } },
+                edges = Array.Empty<object>(),
+            }),
+        };
+        _db.AddRange(machine, workflow, definition);
+        await _db.SaveChangesAsync(ct);
+
+        var session = new Mock<IRemoteSession>(MockBehavior.Strict);
+        session.Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<string[]>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Returns((string source, string[] arguments, int? _, CancellationToken _) =>
+            {
+                source.Should().NotContain("used-canary").And.NotContain("unused-canary");
+                arguments.Should().Equal("used-canary");
+                return Task.FromResult(new RemoteExecutionResult { Success = true, Output = "complete" });
+            });
+        session.Setup(s => s.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _sessionFactory.Setup(f => f.CreateSessionAsync(It.Is<ManagedMachine>(m => m.Id == machine.Id), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session.Object);
+
+        var customExecutor = new CustomActivityExecutor(new Data.CustomActivityDefinitionStore(_db), _engineFactory,
+            NullLogger<CustomActivityExecutor>.Instance, _sessionFactory.Object, _credentialStore.Object, _db);
+        var registry = new ActivityRegistry([CreateActivity(), customExecutor]);
+        var globals = new StubGlobalVariableStore(("Region", "used-canary"), ("Other", "unused-canary"));
+        await using var services = new ServiceCollection().BuildServiceProvider();
+        var tester = new StepTester(_db, registry, globals, services, new OutputRedactor());
+        var result = await tester.TestStepAsync(workflow.Id, "s", StepTestAuthorizationSnapshot.Capture(workflow), null, null, ct);
+
+        result.Success.Should().BeTrue(result.ErrorOutput);
+        session.Verify(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<string[]>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task ExecuteAsync_RemoteTarget_RunsThroughWinRmWithWrappedScript()
     {
@@ -115,9 +215,12 @@ public sealed class RunScriptExecutionTargetTests : IDisposable
             .Setup(f => f.CreateSessionAsync(machine, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(session.Object);
 
+        var context = Context(machine);
+        context.Variables["globals.UnusedCanary"] = "unused-test-value";
+        context.Variables["globals.server"] = "shadowed-test-value";
         var result = await CreateActivity().ExecuteAsync(
-            Context(machine),
-            Script("$server = 'web01'; Write-Output 'remote-ok'", timeoutSeconds: 42),
+            context,
+            Script("$server = 'web01'; Write-Output $server; Write-Output 'remote-ok'", timeoutSeconds: 42),
             CancellationToken.None);
 
         result.Success.Should().BeTrue();
@@ -126,6 +229,7 @@ public sealed class RunScriptExecutionTargetTests : IDisposable
         capturedTimeout.Should().Be(42);
         capturedScript.Should().Contain("# === NODEPILOT OUTPUT CAPTURE ===");
         capturedScript.Should().Contain("Write-Output 'remote-ok'");
+        capturedScript.Should().NotContain("unused-test-value");
         _sessionFactory.Verify(f => f.CreateSessionAsync(machine, null, It.IsAny<CancellationToken>()), Times.Once);
         session.Verify(s => s.ExecuteScriptAsync(It.IsAny<string>(), 42, It.IsAny<CancellationToken>()), Times.Once);
         session.Verify(s => s.DisposeAsync(), Times.Once);

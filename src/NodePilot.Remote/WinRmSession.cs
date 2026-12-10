@@ -53,9 +53,12 @@ public class WinRmSession : IRemoteSession
     // Error text cannot prove that an invocation had no side effects. Retry belongs to the
     // caller's explicit policy, including when PowerShell reports a module-loading failure.
     public Task<RemoteExecutionResult> ExecuteScriptAsync(string script, int? timeoutSeconds = null, CancellationToken ct = default)
-        => ExecuteOnceAsync(script, timeoutSeconds, ct);
+        => ExecuteOnceAsync(script, null, timeoutSeconds, ct);
 
-    private async Task<RemoteExecutionResult> ExecuteOnceAsync(string script, int? timeoutSeconds, CancellationToken ct)
+    public Task<RemoteExecutionResult> ExecuteScriptAsync(string script, string[] arguments, int? timeoutSeconds, CancellationToken ct)
+        => ExecuteOnceAsync(script, arguments, timeoutSeconds, ct);
+
+    private async Task<RemoteExecutionResult> ExecuteOnceAsync(string script, string[]? arguments, int? timeoutSeconds, CancellationToken ct)
     {
         using var activity = WinRmSessionFactory.RemoteSource.StartActivity("winrm.execute", ActivityKind.Client);
         if (!string.IsNullOrEmpty(_targetHostname))
@@ -68,7 +71,8 @@ public class WinRmSession : IRemoteSession
 
         using var ps = PowerShell.Create();
         ps.Runspace = _runspace;
-        ps.AddScript(script);
+        ps.AddScript(script, useLocalScope: arguments is not null);
+        if (arguments is not null) ps.AddArgument(arguments);
 
         // BeginInvoke runs the pipeline without occupying a ThreadPool worker for its duration.
         // Timeout and caller cancellation share a linked CTS that calls ps.Stop(). Because Stop

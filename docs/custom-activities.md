@@ -51,6 +51,10 @@ script engine and no new backend execution path.
 - **Globals resolve inside the definition, not just in the node's config:** a `{{globals.X}}` that
   appears only in the `ScriptTemplate` or in an input's default value is resolved for the run. One
   that does not exist, or cannot be decrypted on this host, fails the step before the script runs.
+- WinRM sends input values as PowerShell arguments. Global references in remote scripts must name
+  each global, for example `{{globals.Region}}` or `$Params['Region']`. For a script that computes
+  lookup keys, pass each required global through a declared input or use a literal reference to it.
+  The step tester uses the same binding rules.
 - Declared **outputs** are surfaced downstream as `{{node.param.<name>}}`. The PowerShell wrapper
   runs in a **capture allow-list** mode for custom activities: it captures **only** the declared
   output variables (plus the always-present `exitCode`). Injected inputs and undeclared helper
