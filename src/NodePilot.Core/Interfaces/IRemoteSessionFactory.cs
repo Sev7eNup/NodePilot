@@ -18,6 +18,9 @@ public interface IRemoteSession : IAsyncDisposable
     /// <paramref name="ct"/>). Implementations call ps.Stop() on cancellation.
     /// </summary>
     Task<RemoteExecutionResult> ExecuteScriptAsync(string script, int? timeoutSeconds = null, CancellationToken ct = default);
+
+    /// <summary>Binds the values as one array argument, separately from script source.</summary>
+    Task<RemoteExecutionResult> ExecuteScriptAsync(string script, string[] arguments, int? timeoutSeconds, CancellationToken ct);
 }
 
 public interface IRemoteSessionFactory

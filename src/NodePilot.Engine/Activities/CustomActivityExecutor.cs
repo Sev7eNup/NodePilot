@@ -102,7 +102,7 @@ public sealed class CustomActivityExecutor : IActivityExecutor
         // 5. Resolve {{globals.X}} / upstream refs the author embedded in the template itself.
         if (FindUnavailableGlobals(def.ScriptTemplate, context.Variables) is { } templateError)
             return Fail(templateError);
-        var script = PowerShellActivitySupport.ResolveScriptVariables(def.ScriptTemplate, variables);
+
 
         // 6. Build options. Allow-list = declared output names; exitCode is emitted separately
         // anyway.
@@ -115,9 +115,11 @@ public sealed class CustomActivityExecutor : IActivityExecutor
         var target = new ActivityTarget(
             machine, await ActivityTargetResolver.ResolveCredentialAsync(context, machine, _credentialStore, ct));
 
-        var result = target.RunsLocally
-            ? await ExecuteLocalAsync(script, variables, def, timeoutSeconds, allowlist, successExitCodes, context.StepId, ct)
-            : await ExecuteRemoteAsync(target.Machine, target.Credential, script, variables, timeoutSeconds, allowlist, successExitCodes, context.StepId, ct);
+        var arguments = target.RunsLocally ? null : new RemoteScriptArguments(def.ScriptTemplate, inputs.Select(p => p.Name));
+        var script = PowerShellActivitySupport.ResolveScriptVariables(def.ScriptTemplate, variables, arguments);
+        var result = arguments is not null && target.Machine is { } remoteMachine
+            ? await ExecuteRemoteAsync(remoteMachine, target.Credential, script, variables, arguments, timeoutSeconds, allowlist, successExitCodes, context.StepId, ct)
+            : await ExecuteLocalAsync(script, variables, def, timeoutSeconds, allowlist, successExitCodes, context.StepId, ct);
 
         result.CustomActivity = provenance;
         return result;
@@ -168,17 +170,17 @@ public sealed class CustomActivityExecutor : IActivityExecutor
     }
 
     private async Task<ActivityResult> ExecuteRemoteAsync(
-        ManagedMachine machine, Credential? credential, string script, Dictionary<string, string> variables,
+        ManagedMachine machine, Credential? credential, string script, Dictionary<string, string> variables, RemoteScriptArguments arguments,
         int? timeoutSeconds, IReadOnlyCollection<string> allowlist, HashSet<int>? successExitCodes,
         string stepId, CancellationToken ct)
     {
         if (_sessionFactory is null)
             return Fail("Remote execution infrastructure is unavailable for this custom activity.");
 
-        var wrapped = PowerShellScriptWrapper.Wrap(script, variables, _logger, allowlist);
+        var wrapped = PowerShellScriptWrapper.Wrap(script, variables, _logger, allowlist, arguments);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         await using var session = await _sessionFactory.CreateSessionAsync(machine, credential, ct);
-        var result = await session.ExecuteScriptAsync(wrapped, timeoutSeconds, ct);
+        var result = await arguments.ExecuteAsync(session, wrapped, timeoutSeconds, ct);
         sw.Stop();
 
         var (clean, transcript, outputParams) = PowerShellActivitySupport.ExtractMarkers(result.Output, stepId, _logger);
