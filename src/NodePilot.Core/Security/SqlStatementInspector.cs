@@ -164,7 +164,7 @@ public static class SqlStatementInspector
             if (i + 1 < sql.Length && sql[i] == '-' && sql[i + 1] == '-')
             {
                 i += 2;
-                while (i < sql.Length && sql[i] is not ('\r' or '\n')) i++;
+                while (i < sql.Length && sql[i] != '\n' && (sql[i] != '\r' || provider == "sqlite")) i++;
                 continue;
             }
 
@@ -174,7 +174,7 @@ public static class SqlStatementInspector
                 var depth = 1;
                 while (i < sql.Length && depth > 0)
                 {
-                    if (i + 1 < sql.Length && sql[i] == '/' && sql[i + 1] == '*')
+                    if (provider != "sqlite" && i + 1 < sql.Length && sql[i] == '/' && sql[i + 1] == '*')
                     {
                         depth++;
                         i += 2;
@@ -249,7 +249,7 @@ public static class SqlStatementInspector
             if (sql[i] == '[' && provider != "postgres")
             {
                 i++;
-                var value = ReadBracketIdentifier(sql, ref i);
+                var value = ReadBracketIdentifier(sql, ref i, allowDoubledBracket: provider != "sqlite");
                 if (value.Length > 0) yield return new SqlIdentifier(value, Quoted: true);
                 continue;
             }
@@ -297,13 +297,13 @@ public static class SqlStatementInspector
         return value.ToString();
     }
 
-    private static string ReadBracketIdentifier(string sql, ref int i)
+    private static string ReadBracketIdentifier(string sql, ref int i, bool allowDoubledBracket)
     {
         var value = new StringBuilder();
         while (i < sql.Length)
         {
             if (sql[i] != ']') { value.Append(sql[i++]); continue; }
-            if (i + 1 < sql.Length && sql[i + 1] == ']')
+            if (allowDoubledBracket && i + 1 < sql.Length && sql[i + 1] == ']')
             {
                 value.Append(']');
                 i += 2;

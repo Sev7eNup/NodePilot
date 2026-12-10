@@ -173,6 +173,13 @@ public class DbAdminReadOnlySqlGuardTests
     }
 
     [Fact]
+    public void SqliteCommentsKeepTheirNativeBoundaries()
+    {
+        DbAdminQueryExecutor.CountStatements("SELECT 1; -- first\rSELECT 2", "sqlite").Should().Be(1);
+        DbAdminQueryExecutor.CountStatements("SELECT 1 /* a /* b */; SELECT 2", "sqlite").Should().Be(2);
+    }
+
+    [Fact]
     public void CarriageReturnTerminatesLineComment()
     {
         DbAdminQueryExecutor.CountStatements("SELECT 1; -- first\rSELECT 2").Should().Be(2);
