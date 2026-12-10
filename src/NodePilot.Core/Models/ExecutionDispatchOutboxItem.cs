@@ -11,6 +11,7 @@ public sealed class ExecutionDispatchOutboxItem
 {
     public Guid ExecutionId { get; set; }
     public Guid WorkflowId { get; set; }
+    public int? ExpectedWorkflowVersion { get; set; }
     public string TriggeredBy { get; set; } = string.Empty;
     public byte[]? ProtectedParameters { get; set; }
     public int? TimeoutSeconds { get; set; }

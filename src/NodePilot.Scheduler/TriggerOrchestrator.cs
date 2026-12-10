@@ -789,6 +789,7 @@ public class TriggerOrchestrator : BackgroundService
                         triggerType,
                         parametersSnapshot,
                         StartedByUserId: wf.PublishedByUserId,
+                        ExpectedWorkflowVersion: wf.Version,
                         RequireWorkflowEnabled: true,
                         MissingWorkflowMessage: "Queued trigger dispatch was not executed because the workflow no longer exists or is disabled.",
                         PreOwnershipFailurePrefix: "Queued trigger dispatch failed before the engine could take ownership",

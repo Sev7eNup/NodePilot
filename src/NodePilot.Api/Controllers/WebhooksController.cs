@@ -397,6 +397,7 @@ public class WebhooksController : ControllerBase
             TriggeredBy: "webhook",
             Parameters: parameters,
             StartedByUserId: workflow.PublishedByUserId,
+            ExpectedWorkflowVersion: workflow.Version,
             Priority: ExecutionDispatchPriority.Interactive,
             RequireWorkflowEnabled: true,
             MissingWorkflowMessage: "Webhook-triggered workflow no longer exists or was disabled before dispatch.");

@@ -601,6 +601,7 @@ public class WorkflowsEditLockTests
         db.ChangeTracker.Clear();
         var saved = (await db.Workflows.FindAsync(w.Id))!;
         saved.DefinitionJson.Should().Be(tabADefinition);
+        saved.PublishedByUserId.Should().Be(OwnerId);
         saved.Name.Should().Be("W");
         saved.Version.Should().Be(2);
         (await db.WorkflowVersions.CountAsync(v => v.WorkflowId == w.Id)).Should().Be(1);
@@ -945,8 +946,7 @@ public class WorkflowsEditLockTests
         w.Name.Should().Be("old-name");
         w.DefinitionJson.Should().Be(oldDef);
         w.CheckedOutByUserId.Should().Be(OwnerId, "rollback retains the edit-lock (unlike publish)");
-        w.PublishedByUserId.Should().Be(originalPublisher,
-            "rollback is an edit operation and must not change trigger runtime authority");
+        w.PublishedByUserId.Should().Be(OwnerId, "the rollback owner authorized the new definition");
         (await db.WorkflowVersions.AnyAsync(v => v.WorkflowId == w.Id && v.Version == 2))
             .Should().BeTrue("the pre-rollback state is snapshotted into history");
     }
