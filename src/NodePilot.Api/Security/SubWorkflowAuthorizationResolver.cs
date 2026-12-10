@@ -19,8 +19,8 @@ namespace NodePilot.Api.Security;
 /// cref="WorkflowExecution.StartedByUserId"/>.</description></item>
 ///   <item><description>Trigger-driven: parent workflow's stable
 ///   <see cref="Workflow.PublishedByUserId"/> - the publisher, or the user who enabled a
-///   never-published workflow. Once set it is never moved, so a later re-enable cannot lend
-///   a different user's privileges to a scheduled run.</description></item>
+///   never-published workflow, or the editor who saved or rolled back changed content.
+///   Re-enabling unchanged content preserves the principal.</description></item>
 /// </list>
 /// </para>
 /// </summary>

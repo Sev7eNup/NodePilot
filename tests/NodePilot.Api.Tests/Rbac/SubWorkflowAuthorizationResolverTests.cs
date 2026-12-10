@@ -56,6 +56,37 @@ public sealed class SubWorkflowAuthorizationResolverTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ChangedDefinitionUsesItsEditorsCrossFolderGrants(bool rollback)
+    {
+        const string definition = """{"nodes":[],"edges":[]}""";
+        var ct = TestContext.Current.CancellationToken;
+        _financeParent.IsEnabled = false;
+        _financeParent.Version = 2;
+        _financeParent.CheckedOutByUserId = _editorUser.Id;
+        _financeParent.CheckedOutAt = DateTime.UtcNow;
+        _financeParent.PublishedByUserId = _adminUser.Id;
+        _db.WorkflowVersions.Add(new WorkflowVersion
+        {
+            Id = Guid.NewGuid(), WorkflowId = _financeParent.Id, Version = 1, Name = "old", DefinitionJson = definition,
+        });
+        await _db.SaveChangesAsync(ct);
+        var harness = Controllers.WorkflowControllerHarnessFactory.Build(_db, null, "Operator", _editorUser.Id, null);
+        var resolver = new SubWorkflowAuthorizationResolver(_db);
+        var automated = new WorkflowExecution { WorkflowId = _financeParent.Id };
+        (await resolver.IsBlockedAsync(automated, _salesChild, ct)).Should().BeNull();
+
+        if (rollback)
+            await harness.Editing.Rollback(_financeParent.Id, 1, null, ct);
+        else
+            await harness.Workflows.Update(_financeParent.Id,
+                new NodePilot.Api.Dtos.UpdateWorkflowRequest("edited", null, definition, ExpectedVersion: 2), ct);
+
+        (await resolver.IsBlockedAsync(automated, _salesChild, ct)).Should().NotBeNull();
+    }
+
+    [Theory]
     [InlineData(UserRole.Admin)]
     [InlineData(UserRole.Operator)]
     public async Task SameFolder_ActivePrincipal_IsAllowedWithoutFolderBoundaryCheck(UserRole role)

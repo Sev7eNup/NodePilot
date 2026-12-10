@@ -91,6 +91,7 @@ public sealed class ExecutionDispatchService : IWorkflowExecutionDispatcher
             WorkflowId = intent.WorkflowId,
             TriggeredBy = intent.TriggeredBy,
             ProtectedParameters = parameterJson is null ? null : _protector.Protect(parameterJson),
+            ExpectedWorkflowVersion = intent.ExpectedWorkflowVersion,
             TimeoutSeconds = intent.TimeoutSeconds,
             DebugEnabled = intent.DebugEnabled,
             StartedByUserId = intent.StartedByUserId,
@@ -171,7 +172,8 @@ public sealed class ExecutionDispatchService : IWorkflowExecutionDispatcher
                 RequireMaintenanceWindowCheck: outbox.RequireMaintenanceWindowCheck,
                 BypassMaintenanceWindow: outbox.BypassMaintenanceWindow,
                 ParentExecutionId: outbox.ParentExecutionId,
-                CallDepth: outbox.CallDepth);
+                CallDepth: outbox.CallDepth,
+                ExpectedWorkflowVersion: outbox.ExpectedWorkflowVersion);
         }
         catch (Exception ex)
         {
@@ -424,6 +426,12 @@ public sealed class ExecutionDispatchService : IWorkflowExecutionDispatcher
         var effectiveUserId = request.StartedByUserId;
         if (automated && effectiveUserId is null)
             return "missing_effective_principal";
+        if (request.ExpectedWorkflowVersion is { } version && version != workflow.Version)
+            return "workflow_version_changed";
+        // Pending publisher-based admissions from before version pinning carry only the user ID.
+        if (request.ExpectedWorkflowVersion is null && automated && request.ParentExecutionId is null
+            && request.StartedByUserId != workflow.PublishedByUserId)
+            return "workflow_principal_changed";
         if (effectiveUserId is null) return null;
 
         var user = await db.Users.AsNoTracking().SingleOrDefaultAsync(x => x.Id == effectiveUserId, ct);
