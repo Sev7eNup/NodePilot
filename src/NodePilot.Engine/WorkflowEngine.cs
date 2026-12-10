@@ -483,8 +483,9 @@ public class WorkflowEngine : IWorkflowEngine
         var expectedLeaseEpoch = _cluster?.LeaseEpoch ?? 0;
         WorkflowExecution? existingExecution = null;
         using var cts = CreateRunCancellation(ct, timeoutSeconds);
-        using var dispatchClaimRegistration = executionIdOverride is not null
-            ? TryRegisterDispatchClaim(executionId, cts)
+        // Recovery can see the Running row as soon as its insert or dispatch claim commits.
+        using var registration = _runningExecutions.TryAdd(executionId, cts)
+            ? new RunRegistration(executionId, cts)
             : null;
         if (executionIdOverride is not null)
         {
@@ -494,7 +495,7 @@ public class WorkflowEngine : IWorkflowEngine
                 if (existingExecution.WorkflowId != workflow.Id)
                     throw new InvalidOperationException("Execution id override belongs to a different workflow.");
 
-                if (dispatchClaimRegistration is null)
+                if (registration is null)
                     return existingExecution;
 
                 // Claim the queued row with a database-side compare-and-set. A tracked
@@ -515,6 +516,9 @@ public class WorkflowEngine : IWorkflowEngine
                     return existingExecution;
             }
         }
+
+        if (registration is null)
+            throw new InvalidOperationException("The execution ID is already registered by a starting run.");
 
         // H-3 (security-audit finding): concurrent-execution capacity caps. The slot is
         // reserved as the first guarded execution step so every reservation is released
@@ -593,10 +597,10 @@ public class WorkflowEngine : IWorkflowEngine
 
             var debug = CreateDebugHandle(debugEnabled, timeoutSeconds);
 
-            // H-4: Reserve capacity before registering runtime state.
+            // Reserve capacity before starting any workflow steps.
             perUserCounted = CheckCapacityCaps(startedByUserId, callDepth, interactiveRun);
             capacityReserved = true;
-            _runningExecutions[execution.Id] = cts;
+
             if (debug is not null)
                 _debugHandles[execution.Id] = debug;
 
@@ -1051,28 +1055,15 @@ public class WorkflowEngine : IWorkflowEngine
     }
 
     /// <summary>
-    /// Makes an execution cancellable before its Pending row is claimed. This closes the
-    /// in-memory/database hand-off gap: an offboarding writer either cancels Pending before
-    /// the compare-and-set, or observes/signals this token after the engine starts claiming it.
+    /// Owns the live registration across startup, dispatch claims and terminal cleanup.
     /// </summary>
-    private static DispatchClaimRegistration? TryRegisterDispatchClaim(
-        Guid executionId,
-        CancellationTokenSource cts)
-    {
-        return _runningExecutions.TryAdd(executionId, cts)
-            ? new DispatchClaimRegistration(executionId, cts)
-            : null;
-    }
-
-    private sealed class DispatchClaimRegistration(
+    private sealed class RunRegistration(
         Guid executionId,
         CancellationTokenSource cts) : IDisposable
     {
         public void Dispose()
         {
-            if (_runningExecutions.TryGetValue(executionId, out var current)
-                && ReferenceEquals(current, cts))
-                _runningExecutions.TryRemove(executionId, out _);
+            _runningExecutions.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(executionId, cts));
         }
     }
 
@@ -1407,7 +1398,7 @@ public class WorkflowEngine : IWorkflowEngine
         ExecutionRun run, Guid? startedByUserId, bool perUserCounted, bool capacityReserved)
     {
         var execution = run.Execution;
-        _runningExecutions.TryRemove(execution.Id, out _);
+
         // Cancel-reason hint is single-use; drop any leftover (e.g. cancel signalled but the run
         // finished normally first) so the dict can't grow unbounded across many executions.
         _cancelReasons.TryRemove(execution.Id, out _);
