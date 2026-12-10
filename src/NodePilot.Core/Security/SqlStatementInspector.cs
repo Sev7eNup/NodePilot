@@ -31,9 +31,9 @@ public static class SqlStatementInspector
     public static string? FindFirstIdentifier(
         string sql,
         IReadOnlySet<string> identifiers,
-        bool includeQuoted = true)
+        bool includeQuoted = true, string? provider = null)
     {
-        foreach (var token in Tokenize(sql))
+        foreach (var token in Tokenize(sql, provider: provider))
         {
             if ((includeQuoted || !token.Quoted) && identifiers.Contains(token.Value))
                 return token.Value;
@@ -42,32 +42,32 @@ public static class SqlStatementInspector
         return null;
     }
 
-    public static bool ReferencesAnyIdentifier(string sql, IReadOnlySet<string> identifiers)
-        => FindFirstIdentifier(sql, identifiers) is not null;
+    public static bool ReferencesAnyIdentifier(string sql, IReadOnlySet<string> identifiers, string? provider = null)
+        => FindFirstIdentifier(sql, identifiers, provider: provider) is not null;
 
-    public static string? FindDynamicDataExporter(string sql)
-        => FindFirstIdentifier(sql, DynamicDataExporters);
+    public static string? FindDynamicDataExporter(string sql, string? provider = null)
+        => FindFirstIdentifier(sql, DynamicDataExporters, provider: provider);
 
     /// <summary>
     /// PostgreSQL's U&amp;"..." identifier form can encode any protected name. Agent-facing
     /// lexical policies reject the form instead of duplicating provider unescaping rules.
     /// </summary>
-    public static bool ContainsUnicodeEscapedIdentifier(string sql)
-        => ReferencesAnyIdentifier(sql, UnicodeEscapedIdentifierMarkers);
+    public static bool ContainsUnicodeEscapedIdentifier(string sql, string? provider = null)
+        => ReferencesAnyIdentifier(sql, UnicodeEscapedIdentifierMarkers, provider);
 
     /// <summary>PostgreSQL E-strings use backslash escaping, outside this lexer's literal grammar.</summary>
-    public static bool ContainsEscapeStringLiteral(string sql)
-        => ReferencesAnyIdentifier(sql, EscapeStringLiteralMarkers);
+    public static bool ContainsEscapeStringLiteral(string sql, string? provider = null)
+        => ReferencesAnyIdentifier(sql, EscapeStringLiteralMarkers, provider);
 
     /// <summary>
     /// True when <paramref name="second"/> follows <paramref name="first"/> as consecutive
     /// unquoted identifier tokens. Punctuation and comments are ignored, matching normal SQL
     /// keyword-pair parsing. A quoted identifier breaks the chain.
     /// </summary>
-    public static bool ReferencesIdentifierPair(string sql, string first, string second)
+    public static bool ReferencesIdentifierPair(string sql, string first, string second, string? provider = null)
     {
         string? previous = null;
-        foreach (var token in Tokenize(sql))
+        foreach (var token in Tokenize(sql, provider: provider))
         {
             if (previous is not null
                 && !token.Quoted
@@ -89,9 +89,9 @@ public static class SqlStatementInspector
     /// secret masking cannot make these projections safe. COUNT(*) and multiplication do
     /// not expand columns. This is a conservative lexer predicate, not a SQL sandbox.
     /// </summary>
-    public static bool ContainsImplicitColumnProjection(string sql)
+    public static bool ContainsImplicitColumnProjection(string sql, string? provider = null)
     {
-        var tokens = Tokenize(sql, includeSyntax: true).ToArray();
+        var tokens = Tokenize(sql, includeSyntax: true, provider).ToArray();
         for (var i = 0; i < tokens.Length; i++)
         {
             var token = tokens[i];
@@ -111,6 +111,31 @@ public static class SqlStatementInspector
         return false;
     }
 
+    public static string? FirstKeyword(string sql, string? provider = null)
+    {
+        if (string.IsNullOrWhiteSpace(sql)) return null;
+        var first = Tokenize(sql, includeSyntax: true, provider).FirstOrDefault();
+        return !first.Quoted && first.Value is { Length: > 0 } word && (char.IsLetter(word[0]) || word[0] == '_')
+            ? word : null;
+    }
+
+    public static int CountStatements(string sql, string? provider = null)
+    {
+        if (string.IsNullOrWhiteSpace(sql)) return 0;
+        var count = 0;
+        var atStart = true;
+        foreach (var token in Tokenize(sql, includeSyntax: true, provider))
+        {
+            if (!token.Quoted && token.Value == ";") atStart = true;
+            else if (atStart)
+            {
+                count++;
+                atStart = false;
+            }
+        }
+        return count;
+    }
+
     private static readonly HashSet<string> NonScalarKeywords = new(StringComparer.OrdinalIgnoreCase)
     {
         "SELECT", "DISTINCT", "ALL", "TOP", "FROM", "WHERE", "AS", "INTO", "JOIN",
@@ -126,7 +151,7 @@ public static class SqlStatementInspector
     private static bool CanEndScalar(SqlIdentifier token) => token.Value == ")" || IsScalarToken(token);
     private static bool CanStartScalar(SqlIdentifier token) => token.Value is "(" or "+" or "-" || IsScalarToken(token);
 
-    private static IEnumerable<SqlIdentifier> Tokenize(string sql, bool includeSyntax = false)
+    private static IEnumerable<SqlIdentifier> Tokenize(string sql, bool includeSyntax = false, string? provider = null)
     {
         for (var i = 0; i < sql.Length;)
         {
@@ -139,7 +164,7 @@ public static class SqlStatementInspector
             if (i + 1 < sql.Length && sql[i] == '-' && sql[i + 1] == '-')
             {
                 i += 2;
-                while (i < sql.Length && sql[i] != '\n') i++;
+                while (i < sql.Length && sql[i] is not ('\r' or '\n')) i++;
                 continue;
             }
 
@@ -167,8 +192,16 @@ public static class SqlStatementInspector
             if (sql[i] is 'E' or 'e' && i + 1 < sql.Length && sql[i + 1] == '\'')
             {
                 yield return new SqlIdentifier(EscapeStringLiteralMarker, Quoted: false);
-                // Unsupported syntax ends reliable inspection; the read guard rejects the marker.
-                yield break;
+                if (!includeSyntax) yield break; // Read-mode callers reject this marker before execution.
+                i += 2;
+                while (i < sql.Length)
+                {
+                    if (sql[i] == '\\' && i + 1 < sql.Length) { i += 2; continue; }
+                    if (sql[i++] != '\'') continue;
+                    if (i == sql.Length || sql[i] != '\'') break;
+                    i++;
+                }
+                continue;
             }
 
             if (sql[i] == '\'')
@@ -185,7 +218,7 @@ public static class SqlStatementInspector
                 continue;
             }
 
-            if (sql[i] == '$' && TryReadDollarQuoteTag(sql, i, out var tag))
+            if (sql[i] == '$' && provider is (null or "postgres") && TryReadDollarQuoteTag(sql, i, out var tag))
             {
                 i += tag.Length;
                 var end = sql.IndexOf(tag, i, StringComparison.Ordinal);
@@ -205,7 +238,7 @@ public static class SqlStatementInspector
                 continue;
             }
 
-            if (sql[i] is '"' or '`')
+            if (sql[i] == '"' || (sql[i] == '`' && provider is (null or "sqlite")))
             {
                 var quote = sql[i++];
                 var value = ReadEscapedIdentifier(sql, ref i, quote);
@@ -213,7 +246,7 @@ public static class SqlStatementInspector
                 continue;
             }
 
-            if (sql[i] == '[')
+            if (sql[i] == '[' && provider != "postgres")
             {
                 i++;
                 var value = ReadBracketIdentifier(sql, ref i);
@@ -221,10 +254,10 @@ public static class SqlStatementInspector
                 continue;
             }
 
-            if (char.IsLetter(sql[i]) || sql[i] is '_' or '#')
+            if (char.IsLetter(sql[i]) || sql[i] == '_' || (sql[i] == '#' && provider != "postgres"))
             {
                 var start = i++;
-                while (i < sql.Length && (char.IsLetterOrDigit(sql[i]) || sql[i] is '_' or '$' or '#')) i++;
+                while (i < sql.Length && (char.IsLetterOrDigit(sql[i]) || sql[i] is '_' or '$' || (sql[i] == '#' && provider != "postgres"))) i++;
                 yield return new SqlIdentifier(sql[start..i], Quoted: false);
                 continue;
             }
@@ -286,6 +319,7 @@ public static class SqlStatementInspector
     {
         tag = string.Empty;
         var end = start + 1;
+        if (end < sql.Length && char.IsDigit(sql[end])) return false;
         while (end < sql.Length && (char.IsLetterOrDigit(sql[end]) || sql[end] == '_')) end++;
         if (end >= sql.Length || sql[end] != '$') return false;
         tag = sql[start..(end + 1)];

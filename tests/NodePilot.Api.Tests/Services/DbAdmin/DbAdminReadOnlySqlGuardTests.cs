@@ -145,6 +145,44 @@ public class DbAdminReadOnlySqlGuardTests
         act.Should().Throw<InvalidOperationException>();
     }
 
+    [Theory]
+    [InlineData("COMMIT")]
+    [InlineData("ROLLBACK")]
+    [InlineData("BEGIN")]
+    [InlineData("START")]
+    [InlineData("END")]
+    [InlineData("ABORT")]
+    [InlineData("SAVEPOINT")]
+    [InlineData("RELEASE")]
+    [InlineData("PREPARE")]
+    public void PostgresReadModeRejectsTransactionControlAtStatementStart(string keyword)
+    {
+        foreach (var sql in new[] { keyword, $"\"{keyword}\"" })
+            FluentActions.Invoking(() => DbAdminReadOnlySqlGuard.Validate(sql, "postgres"))
+                .Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void ArrayElementsAreExpressionsOnPostgresAndBracketNamesStayQuotedOnSqlServer()
+    {
+        var names = new HashSet<string>(["SampleColumn"], StringComparer.OrdinalIgnoreCase);
+        DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier("SELECT ARRAY[SampleColumn, 2]", names, "postgres")
+            .Should().BeTrue();
+        DbAdminReadOnlySqlGuard.Validate("SELECT [commit;log] FROM [history]", "sqlserver");
+        DbAdminReadOnlySqlGuard.Validate("SELECT CASE WHEN 1=1 THEN 1 ELSE 0 END", "postgres");
+    }
+
+    [Fact]
+    public void CarriageReturnTerminatesLineComment()
+    {
+        DbAdminQueryExecutor.CountStatements("SELECT 1; -- first\rSELECT 2").Should().Be(2);
+        DbAdminQueryExecutor.FirstKeyword("-- comment\rSELECT 1").Should().Be("SELECT");
+    }
+
+    [Fact]
+    public void DollarSignsInsideAnIdentifierPreserveTheStatementBoundary()
+        => DbAdminQueryExecutor.CountStatements("SELECT 1 AS a$$; SELECT 2").Should().Be(2);
+
     [Fact]
     public void Validate_RejectsMultipleStatements()
     {
