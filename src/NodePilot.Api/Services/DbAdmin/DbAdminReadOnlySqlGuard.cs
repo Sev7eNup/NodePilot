@@ -53,45 +53,45 @@ internal static class DbAdminReadOnlySqlGuard
         "LOAD_EXTENSION",
     };
 
-    public static void Validate(string sql)
+    public static void Validate(string sql, string? provider = null)
     {
         if (string.IsNullOrWhiteSpace(sql))
             throw new InvalidOperationException("SQL statement is required.");
         if (sql.Length > DbAdminQueryExecutor.MaxSqlLength)
             throw new InvalidOperationException(
                 $"SQL exceeds the {DbAdminQueryExecutor.MaxSqlLength}-character limit.");
-        if (SqlStatementInspector.ContainsEscapeStringLiteral(sql))
+        if (SqlStatementInspector.ContainsEscapeStringLiteral(sql, provider))
             throw new InvalidOperationException(
                 "Escape-string literals are not allowed in read mode. Use standard SQL string literals with doubled quotes.");
-        if (DbAdminQueryExecutor.ContainsMultipleStatements(sql))
+        if (DbAdminQueryExecutor.ContainsMultipleStatements(sql, provider))
             throw new InvalidOperationException("Read mode accepts exactly one SQL statement.");
 
-        var first = DbAdminQueryExecutor.FirstKeyword(sql);
+        var first = DbAdminQueryExecutor.FirstKeyword(sql, provider);
         if (first is null || !DbAdminQueryExecutor.IsReadOnlyKeyword(first))
             throw new InvalidOperationException(
                 first is null
                     ? "Could not detect a SQL keyword in the input."
                     : $"Statement starts with '{first.ToUpperInvariant()}' which is not allowed in read mode.");
 
-        if (SqlStatementInspector.ContainsUnicodeEscapedIdentifier(sql))
+        if (SqlStatementInspector.ContainsUnicodeEscapedIdentifier(sql, provider))
             throw new InvalidOperationException(
                 "Unicode-escaped identifiers are not allowed in read mode.");
 
         var dangerousKeyword = SqlStatementInspector.FindFirstIdentifier(
-            sql, DangerousKeywords, includeQuoted: false);
+            sql, DangerousKeywords, includeQuoted: false, provider);
         if (dangerousKeyword is not null)
             throw new InvalidOperationException(
                 $"Keyword '{dangerousKeyword.ToUpperInvariant()}' is not allowed in read mode.");
 
-        var dangerousRoutine = SqlStatementInspector.FindFirstIdentifier(sql, DangerousRoutines)
-                               ?? SqlStatementInspector.FindDynamicDataExporter(sql);
+        var dangerousRoutine = SqlStatementInspector.FindFirstIdentifier(sql, DangerousRoutines, provider: provider)
+                               ?? SqlStatementInspector.FindDynamicDataExporter(sql, provider);
         if (dangerousRoutine is not null)
             throw new InvalidOperationException(
                 $"Routine '{dangerousRoutine}' is not allowed in read mode.");
     }
 
-    public static bool ReferencesAnyIdentifier(string sql, IReadOnlySet<string> identifiers)
-        => SqlStatementInspector.ReferencesAnyIdentifier(sql, identifiers);
+    public static bool ReferencesAnyIdentifier(string sql, IReadOnlySet<string> identifiers, string? provider = null)
+        => SqlStatementInspector.ReferencesAnyIdentifier(sql, identifiers, provider);
 
     /// <summary>
     /// True when a query combines a protected table with a provider-specific complete-row
@@ -99,13 +99,13 @@ internal static class DbAdminReadOnlySqlGuard
     /// </summary>
     public static bool ReferencesWholeRowProjection(
         string sql,
-        IReadOnlySet<string> protectedTableIdentifiers)
-        => ReferencesAnyIdentifier(sql, protectedTableIdentifiers)
-           && (SqlStatementInspector.ContainsImplicitColumnProjection(sql)
-               || ReferencesAnyIdentifier(sql, WholeRowProjectionIdentifiers)
-               || ReferencesIdentifierPair(sql, "FOR", "JSON")
-               || ReferencesIdentifierPair(sql, "FOR", "XML"));
+        IReadOnlySet<string> protectedTableIdentifiers, string? provider = null)
+        => ReferencesAnyIdentifier(sql, protectedTableIdentifiers, provider)
+           && (SqlStatementInspector.ContainsImplicitColumnProjection(sql, provider)
+               || ReferencesAnyIdentifier(sql, WholeRowProjectionIdentifiers, provider)
+               || ReferencesIdentifierPair(sql, "FOR", "JSON", provider)
+               || ReferencesIdentifierPair(sql, "FOR", "XML", provider));
 
-    public static bool ReferencesIdentifierPair(string sql, string first, string second)
-        => SqlStatementInspector.ReferencesIdentifierPair(sql, first, second);
+    public static bool ReferencesIdentifierPair(string sql, string first, string second, string? provider = null)
+        => SqlStatementInspector.ReferencesIdentifierPair(sql, first, second, provider);
 }

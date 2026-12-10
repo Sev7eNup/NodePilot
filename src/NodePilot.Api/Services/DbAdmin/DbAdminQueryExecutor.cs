@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using NodePilot.Data;
+using NodePilot.Core.Security;
 
 namespace NodePilot.Api.Services.DbAdmin;
 
@@ -59,41 +60,8 @@ public sealed class DbAdminQueryExecutor
     /// Extracts the first SQL keyword from <paramref name="sql"/>, skipping leading whitespace
     /// and line/block comments. Returns <c>null</c> if no keyword could be identified.
     /// </summary>
-    public static string? FirstKeyword(string sql)
-    {
-        if (string.IsNullOrWhiteSpace(sql)) return null;
-        var i = 0;
-        while (i < sql.Length)
-        {
-            // Skip whitespace
-            while (i < sql.Length && char.IsWhiteSpace(sql[i])) i++;
-            if (i >= sql.Length) return null;
-
-            // Skip line comment -- ... \n
-            if (i + 1 < sql.Length && sql[i] == '-' && sql[i + 1] == '-')
-            {
-                while (i < sql.Length && sql[i] != '\n') i++;
-                continue;
-            }
-
-            // Skip block comment /* ... */
-            if (i + 1 < sql.Length && sql[i] == '/' && sql[i + 1] == '*')
-            {
-                i += 2;
-                while (i + 1 < sql.Length && !(sql[i] == '*' && sql[i + 1] == '/')) i++;
-                i = Math.Min(sql.Length, i + 2);
-                continue;
-            }
-
-            break;
-        }
-
-        if (i >= sql.Length) return null;
-
-        var start = i;
-        while (i < sql.Length && (char.IsLetter(sql[i]) || sql[i] == '_')) i++;
-        return i > start ? sql[start..i] : null;
-    }
+    public static string? FirstKeyword(string sql, string? provider = null)
+        => SqlStatementInspector.FirstKeyword(sql, provider);
 
     public static bool IsReadOnlyKeyword(string keyword) => ReadOnlyKeywords.Contains(keyword);
 
@@ -102,81 +70,16 @@ public sealed class DbAdminQueryExecutor
     /// statement terminator. Semicolons inside strings, quoted identifiers, bracket identifiers,
     /// PostgreSQL dollar-quoted strings, and comments are ignored. Trailing semicolons are allowed.
     /// </summary>
-    public static bool ContainsMultipleStatements(string sql)
-        => CountStatements(sql) > 1;
+    public static bool ContainsMultipleStatements(string sql, string? provider = null)
+        => CountStatements(sql, provider) > 1;
 
     /// <summary>
     /// Counts SQL statements while ignoring terminators inside comments, literals and
     /// quoted identifiers. Used for audit metadata so a long batch cannot hide extra
     /// statements beyond the stored preview.
     /// </summary>
-    public static int CountStatements(string sql)
-    {
-        if (string.IsNullOrWhiteSpace(sql))
-            return 0;
-
-        var count = 0;
-        var hasToken = false;
-        for (var i = 0; i < sql.Length; i++)
-        {
-            var ch = sql[i];
-
-            if (ch == '-' && i + 1 < sql.Length && sql[i + 1] == '-')
-            {
-                SkipLineComment(sql, ref i);
-                continue;
-            }
-
-            if (ch == '/' && i + 1 < sql.Length && sql[i + 1] == '*')
-            {
-                SkipBlockComment(sql, ref i);
-                continue;
-            }
-
-            if (ch == '\'')
-            {
-                hasToken = true;
-                SkipQuoted(sql, ref i, '\'');
-                continue;
-            }
-
-            if (ch == '"')
-            {
-                hasToken = true;
-                SkipQuoted(sql, ref i, '"');
-                continue;
-            }
-
-            if (ch == '[')
-            {
-                hasToken = true;
-                SkipBracketIdentifier(sql, ref i);
-                continue;
-            }
-
-            if (ch == '$' && TryReadDollarQuoteTag(sql, i, out var tag))
-            {
-                hasToken = true;
-                SkipDollarQuoted(sql, ref i, tag);
-                continue;
-            }
-
-            if (ch == ';')
-            {
-                if (hasToken)
-                {
-                    count++;
-                    hasToken = false;
-                }
-                continue;
-            }
-
-            if (!char.IsWhiteSpace(ch))
-                hasToken = true;
-        }
-
-        return count + (hasToken ? 1 : 0);
-    }
+    public static int CountStatements(string sql, string? provider = null)
+        => SqlStatementInspector.CountStatements(sql, provider);
 
     /// <summary>
     /// Write-mode must never be able to alter the table that proves what write-mode did.
@@ -188,7 +91,7 @@ public sealed class DbAdminQueryExecutor
 
     public Task<DbAdminQueryResult> ExecuteReadAsync(string sql, CancellationToken ct)
     {
-        DbAdminReadOnlySqlGuard.Validate(sql);
+        DbAdminReadOnlySqlGuard.Validate(sql, Provider);
         return ExecuteAsync(sql, writeMode: false, ct);
     }
 
@@ -216,7 +119,7 @@ public sealed class DbAdminQueryExecutor
             {
                 await using var setCmd = conn.CreateCommand();
                 setCmd.Transaction = tx;
-                setCmd.CommandText = "SET TRANSACTION READ ONLY";
+                setCmd.CommandText = "SET TRANSACTION READ ONLY; SAVEPOINT nodepilot_read_guard";
                 setCmd.CommandTimeout = timeout;
                 await setCmd.ExecuteNonQueryAsync(ct);
             }
@@ -226,7 +129,20 @@ public sealed class DbAdminQueryExecutor
             cmd.CommandText = sql;
             cmd.CommandTimeout = timeout;
 
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            // A single batch command maps to a single PostgreSQL protocol statement.
+            // Npgsql cannot split its text into independently executable commands.
+            await using var batch = !writeMode && provider == "postgres" ? conn.CreateBatch() : null;
+            if (batch is not null)
+            {
+                batch.Transaction = tx;
+                batch.Timeout = timeout;
+                var statement = batch.CreateBatchCommand();
+                statement.CommandText = sql;
+                batch.BatchCommands.Add(statement);
+            }
+            await using var reader = batch is null
+                ? await cmd.ExecuteReaderAsync(ct)
+                : await batch.ExecuteReaderAsync(ct);
 
             var columns = new List<DbAdminQueryColumn>(reader.FieldCount);
             for (var c = 0; c < reader.FieldCount; c++)
@@ -267,7 +183,11 @@ public sealed class DbAdminQueryExecutor
             if (writeMode)
                 await tx.CommitAsync(ct);
             else
+            {
+                // The savepoint belongs to the original read-only transaction. Losing it fails the request.
+                if (provider == "postgres") await tx.RollbackAsync("nodepilot_read_guard", ct);
                 await tx.RollbackAsync(ct);
+            }
 
             sw.Stop();
             return new DbAdminQueryResult(
@@ -310,85 +230,6 @@ public sealed class DbAdminQueryExecutor
         if (t == typeof(DateTime) || t == typeof(DateTimeOffset)) return "datetime";
         if (t == typeof(byte[])) return "bytes";
         return t.Name.ToLowerInvariant();
-    }
-
-    private static void SkipLineComment(string sql, ref int index)
-    {
-        index += 2;
-        while (index < sql.Length && sql[index] != '\n')
-            index++;
-    }
-
-    private static void SkipBlockComment(string sql, ref int index)
-    {
-        index += 2;
-        while (index + 1 < sql.Length && !(sql[index] == '*' && sql[index + 1] == '/'))
-            index++;
-
-        index = Math.Min(sql.Length - 1, index + 1);
-    }
-
-    private static void SkipQuoted(string sql, ref int index, char quote)
-    {
-        index++;
-        while (index < sql.Length)
-        {
-            if (sql[index] == quote)
-            {
-                if (index + 1 < sql.Length && sql[index + 1] == quote)
-                {
-                    index += 2;
-                    continue;
-                }
-
-                return;
-            }
-
-            index++;
-        }
-    }
-
-    private static void SkipBracketIdentifier(string sql, ref int index)
-    {
-        index++;
-        while (index < sql.Length)
-        {
-            if (sql[index] == ']')
-            {
-                if (index + 1 < sql.Length && sql[index + 1] == ']')
-                {
-                    index += 2;
-                    continue;
-                }
-
-                return;
-            }
-
-            index++;
-        }
-    }
-
-    private static bool TryReadDollarQuoteTag(string sql, int index, out string tag)
-    {
-        tag = string.Empty;
-        if (sql[index] != '$')
-            return false;
-
-        var i = index + 1;
-        while (i < sql.Length && (char.IsLetterOrDigit(sql[i]) || sql[i] == '_'))
-            i++;
-
-        if (i >= sql.Length || sql[i] != '$')
-            return false;
-
-        tag = sql[index..(i + 1)];
-        return true;
-    }
-
-    private static void SkipDollarQuoted(string sql, ref int index, string tag)
-    {
-        var end = sql.IndexOf(tag, index + tag.Length, StringComparison.Ordinal);
-        index = end < 0 ? sql.Length - 1 : end + tag.Length - 1;
     }
 }
 

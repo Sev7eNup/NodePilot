@@ -84,7 +84,7 @@ public sealed class SqlKnowledgeReader : ISqlKnowledgeReader
 
         // Result-column masking cannot recover source lineage after aliases/expressions, so a
         // statement that mentions a protected identifier is refused before it reaches the database.
-        if (_secretColumns.ReferencesProtectedColumn(sql))
+        if (_secretColumns.ReferencesProtectedColumn(sql, _executor.Provider))
         {
             return new SqlQueryKnowledgeResult(
                 Array.Empty<string>(), Array.Empty<IReadOnlyList<string?>>(), false,
@@ -93,7 +93,7 @@ public sealed class SqlKnowledgeReader : ISqlKnowledgeReader
 
         // Same refusal for whole-row serializers, which carry the secret past the column mask
         // without ever naming it. The error text doubles as the correction hint the model acts on.
-        if (_secretColumns.ReferencesProtectedRowProjection(sql))
+        if (_secretColumns.ReferencesProtectedRowProjection(sql, _executor.Provider))
         {
             return new SqlQueryKnowledgeResult(
                 Array.Empty<string>(), Array.Empty<IReadOnlyList<string?>>(), false,

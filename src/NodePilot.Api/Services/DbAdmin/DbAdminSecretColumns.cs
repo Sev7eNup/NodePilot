@@ -102,10 +102,10 @@ public sealed class DbAdminSecretColumns
     /// True when <paramref name="sql"/> names a hidden column, or names both the GlobalVariable
     /// table and its Value column. Callers must refuse to execute such a statement.
     /// </summary>
-    public bool ReferencesProtectedColumn(string sql)
-        => DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier(sql, _blockedIdentifiers)
-           || (DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier(sql, GlobalVariableTableIdentifiers)
-               && DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier(sql, GlobalVariableValueIdentifier));
+    public bool ReferencesProtectedColumn(string sql, string? provider = null)
+        => DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier(sql, _blockedIdentifiers, provider)
+           || (DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier(sql, GlobalVariableTableIdentifiers, provider)
+               && DbAdminReadOnlySqlGuard.ReferencesAnyIdentifier(sql, GlobalVariableValueIdentifier, provider));
 
     /// <summary>
     /// True when <paramref name="sql"/> expands or serializes a whole row of a table that carries a masked
@@ -120,8 +120,8 @@ public sealed class DbAdminSecretColumns
     /// fix is a least-privilege DB login without SELECT on the secret columns (tracked in
     /// docs/security-findings.md).</para>
     /// </summary>
-    public bool ReferencesProtectedRowProjection(string sql)
-        => DbAdminReadOnlySqlGuard.ReferencesWholeRowProjection(sql, _protectedTableIdentifiers);
+    public bool ReferencesProtectedRowProjection(string sql, string? provider = null)
+        => DbAdminReadOnlySqlGuard.ReferencesWholeRowProjection(sql, _protectedTableIdentifiers, provider);
 
     /// <summary>
     /// Per-result-column flags: <c>true</c> where the cell must be replaced with

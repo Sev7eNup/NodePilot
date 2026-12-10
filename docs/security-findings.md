@@ -13,6 +13,10 @@ When you see a comment like `// H-3: Capacity-Cap rejections...` and want contex
 **which finding triggered it** and **what other places address the same theme**, look
 it up here.
 
+PostgreSQL DB-admin reads run as one protocol statement inside a read-only transaction. The executor
+checks its original savepoint before returning results. The console, MCP and AI SQL reader share this
+boundary and use PostgreSQL quoting rules when inspecting queries. See [issue #860](https://github.com/Sev7eNup/NodePilot/issues/860).
+
 When adding a new finding tag, pick a number that is not yet used in code or here and extend
 this file. When removing a finding's last implementation, remove the row.
 
