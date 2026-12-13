@@ -558,6 +558,7 @@ public class WorkflowsController : WorkflowsControllerBase
                         .SetProperty(w => w.Name, request.Name)
                         .SetProperty(w => w.Description, request.Description)
                         .SetProperty(w => w.DefinitionJson, request.DefinitionJson)
+                        .SetProperty(w => w.PublishedByUserId, workflow.DefinitionJson == request.DefinitionJson ? workflow.PublishedByUserId : lockOwnerId)
                         .SetProperty(w => w.Version, workflow.Version + 1)
                         .SetProperty(w => w.UpdatedAt, updatedAt)
                         .SetProperty(w => w.UpdatedBy, updatedBy)

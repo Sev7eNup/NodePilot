@@ -232,6 +232,7 @@ public class WorkflowEditingController : WorkflowsControllerBase
                     .SetProperty(w => w.Name, target.Name)
                     .SetProperty(w => w.Description, target.Description)
                     .SetProperty(w => w.DefinitionJson, targetDefinitionJson)
+                    .SetProperty(w => w.PublishedByUserId, oldDefinitionJson == targetDefinitionJson ? workflow.PublishedByUserId : meId)
                     .SetProperty(w => w.Version, oldVersion + 1)
                     .SetProperty(w => w.TriggerTypesJson, computed.TriggerTypesJson)
                     .SetProperty(w => w.ActivityCount, computed.ActivityCount)

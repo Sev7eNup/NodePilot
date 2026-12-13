@@ -30,7 +30,8 @@ public sealed record WorkflowDispatchIntent(
     bool BypassMaintenanceWindow = false,
     // Durable fire-and-forget sub-workflows retain their lineage across process restarts.
     Guid? ParentExecutionId = null,
-    int CallDepth = 0);
+    int CallDepth = 0,
+    int? ExpectedWorkflowVersion = null);
 
 public interface IWorkflowExecutionDispatcher
 {

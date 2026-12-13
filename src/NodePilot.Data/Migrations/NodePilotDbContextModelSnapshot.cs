@@ -17,7 +17,7 @@ namespace NodePilot.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -609,6 +609,9 @@ namespace NodePilot.Data.Migrations
 
                     b.Property<bool>("DebugEnabled")
                         .HasColumnType("boolean");
+
+                    b.Property<int?>("ExpectedWorkflowVersion")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime?>("LeaseExpiresAt")
                         .HasColumnType("timestamp with time zone");

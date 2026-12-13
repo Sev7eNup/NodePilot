@@ -29,12 +29,19 @@ public class ExecutionDispatchServiceTests
     [InlineData("retry:previous", "admin", true)]
     [InlineData("scheduleTrigger", "demoted", false)]
     [InlineData("scheduleTrigger", "unchanged", true)]
+    [InlineData("scheduleTrigger", "republished", false)]
+    [InlineData("manual", "republished", true)]
+    [InlineData("webhook", "new-version", false)]
+    [InlineData("api", "new-version", false)]
+    [InlineData("api", "authenticated-caller", true)]
+    [InlineData("scheduleTrigger", "new-version", false)]
     public async Task ProcessOutbox_RevalidatesCurrentRunPermission(
         string triggeredBy, string changeAfterAdmission, bool shouldRun)
     {
         await using var db = NodePilot.TestCommons.TestDbFactory.Create();
         var workflow = EnabledWorkflow();
         var user = new User { Id = Guid.NewGuid(), Username = "queued-operator", Role = UserRole.Operator };
+        workflow.PublishedByUserId = changeAfterAdmission == "authenticated-caller" ? Guid.NewGuid() : user.Id;
         var grant = new SharedFolderPermission
         {
             Id = Guid.NewGuid(), FolderId = workflow.FolderId,
@@ -47,8 +54,11 @@ public class ExecutionDispatchServiceTests
         var engine = SucceedingEngine();
         await using var fixture = CreateFixture(db, engine.Object);
         var pending = await fixture.Service.DispatchAsync(new WorkflowDispatchIntent(
-            workflow.Id, triggeredBy, null, StartedByUserId: user.Id), CancellationToken.None);
+            workflow.Id, triggeredBy, null, StartedByUserId: user.Id,
+            ExpectedWorkflowVersion: changeAfterAdmission is "new-version" or "authenticated-caller" ? workflow.Version : null), CancellationToken.None);
 
+        if (changeAfterAdmission == "new-version") workflow.Version++;
+        if (changeAfterAdmission == "republished") workflow.PublishedByUserId = Guid.NewGuid();
         if (changeAfterAdmission == "demoted") user.Role = UserRole.Viewer;
         if (changeAfterAdmission is "revoked" or "admin") db.SharedFolderPermissions.Remove(grant);
         if (changeAfterAdmission == "admin") user.Role = UserRole.Admin;
@@ -63,7 +73,12 @@ public class ExecutionDispatchServiceTests
         {
             var persisted = await db.WorkflowExecutions.AsNoTracking().SingleAsync();
             persisted.Status.Should().Be(ExecutionStatus.Cancelled);
-            persisted.ErrorMessage.Should().Contain("effective_principal_not_authorized");
+            persisted.ErrorMessage.Should().Contain(changeAfterAdmission switch
+            {
+                "republished" => "workflow_principal_changed",
+                "new-version" => "workflow_version_changed",
+                _ => "effective_principal_not_authorized",
+            });
         }
     }
 

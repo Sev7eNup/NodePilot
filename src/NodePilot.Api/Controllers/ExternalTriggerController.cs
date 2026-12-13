@@ -301,6 +301,7 @@ public class ExternalTriggerController : ControllerBase
             timeoutSeconds,
             DebugEnabled: false,
             StartedByUserId: startedByUserId,
+            ExpectedWorkflowVersion: workflow.Version,
             RequireWorkflowEnabled: true,
             MissingWorkflowMessage: "Queued external trigger was not dispatched because the workflow no longer exists or is disabled.",
             PreOwnershipFailurePrefix: "Queued external trigger failed before the engine could take ownership");

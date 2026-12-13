@@ -26,9 +26,8 @@ public class Workflow
 
     /// <summary>
     /// Stable principal whose permissions govern trigger-driven cross-folder sub-workflow
-    /// calls. Established once - by publish, import, duplicate, restore, or by the user who
-    /// enables a never-published workflow - and never moved afterwards, so routine moves and
-    /// locks cannot lend a different user's authority to a scheduled run.
+    /// calls. Saving or rolling back changed content binds its editor; enabling a draft
+    /// fills an unset principal. Lock and folder changes preserve this identity.
     /// </summary>
     public Guid? PublishedByUserId { get; set; }
 
