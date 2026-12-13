@@ -21,6 +21,12 @@ Without a machine, or on loopback without a credential, it runs locally on the A
 host. `engine: auto` starts user scripts in Windows PowerShell 5.1. Built-in
 activities use the in-process pool locally.
 
+On the WinRM path, `runScript` and custom activities pass resolved values as PowerShell
+arguments (`RemoteScriptArguments`) instead of script text and bind only what the script
+references. Dynamic access (`$Params[$name]`, `$Params.Keys`, `Get-Variable` with an
+expression) still binds every non-global value but never a global, so a global the script
+does not name literally is unavailable remotely; local execution still binds it.
+
 `Engine:MaxCapturedOutputChars` caps the output collected during one script execution
 across all streams at 16,777,216 characters in total (positive value, restart required).
 The default leaves room for the two `startProgram` outputs, each capped at 1 MiB,

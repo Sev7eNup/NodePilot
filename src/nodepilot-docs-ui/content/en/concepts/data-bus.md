@@ -17,6 +17,8 @@ Activities can make results available to subsequent activities. They are accesse
 
 A `{{manual.NAME}}` the run does not carry makes the step fail with "Unknown trigger input(s)" — the placeholder does not silently travel on as text. The same holds for a `{{globals.NAME}}` that does not exist ("Unknown global variable(s)"), including inside a `runScript` or a custom activity. If the global variables cannot be loaded at all, a workflow that references them fails before its first step instead of running with placeholder text. The same happens when a referenced secret global exists but cannot be decrypted on this host, whether it appears as `{{globals.NAME}}` or as a global in a designer condition.
 
+On a target machine, a `runScript` or custom activity receives its values as PowerShell arguments through WinRM and binds only the globals the script names literally: `{{globals.Region}}`, `$Region`, `$Params['Region']` or `Get-Variable Region`. A global the script reaches only through a computed name (`$Params[$name]`, `$Params.Keys`, `Get-Variable -Name $n`) is not available remotely; locally it is. If a remote script computes its lookup keys, name each global it needs literally, or pass it through a declared input of the custom activity.
+
 ## Visibility: predecessors only
 
 An activity can only use results from its predecessors. There must be a path between the producing node and the consuming activity.
