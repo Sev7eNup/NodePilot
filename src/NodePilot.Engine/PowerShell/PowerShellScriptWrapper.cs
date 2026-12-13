@@ -78,7 +78,7 @@ internal static class PowerShellScriptWrapper
     }
 
     public static string Wrap(string userScript, IReadOnlyDictionary<string, string> parameters, ILogger logger,
-        IReadOnlyCollection<string>? outputCaptureAllowlist = null)
+        IReadOnlyCollection<string>? outputCaptureAllowlist = null, RemoteScriptArguments? remote = null)
     {
         var scriptContent = new StringBuilder();
 
@@ -130,15 +130,17 @@ internal static class PowerShellScriptWrapper
         scriptContent.AppendLine("$Params = @{}");
         foreach (var (key, value) in parameters)
         {
-            var escaped = PowerShellQuoter.EscapeSingleQuotedContent(value);
+            string ValueExpression() => remote?.Bind(value) ?? PowerShellQuoter.Literal(value);
 
+            var global = key.StartsWith("globals.", StringComparison.OrdinalIgnoreCase);
             if (!TryGetAliasName(key, out var shortName))
             {
+                if (remote is not null && !remote.UsesAlias(key, global)) continue;
                 // Step-scoped: reachable under its owner's full name, never as a bare variable.
                 // `$Params['stepA.param.hostName']` is unambiguous by construction, which is the
                 // point — two activities publishing `hostName` keep separate entries.
                 if (ParameterKeyValidator.IsValidQualified(key))
-                    scriptContent.AppendLine($"$Params['{key}'] = '{escaped}'");
+                    scriptContent.AppendLine($"$Params['{key}'] = {ValueExpression()}");
                 continue;
             }
 
@@ -163,7 +165,10 @@ internal static class PowerShellScriptWrapper
                 continue;
             }
 
-            scriptContent.AppendLine($"$Params['{shortName}'] = '{escaped}'");
+            if (remote is not null && !remote.UsesAlias(shortName, global)) continue;
+
+            var expression = ValueExpression();
+            scriptContent.AppendLine($"$Params['{shortName}'] = {expression}");
 
             // The wrapper's own variables are addressable by an upstream key: the key grammar
             // is [A-Za-z0-9_]+, so `__npReserved` is a legal parameter name. Binding it would
@@ -178,7 +183,7 @@ internal static class PowerShellScriptWrapper
             }
 
             if (!string.IsNullOrEmpty(safeName) && ParameterKeyValidator.IsValid(safeName))
-                scriptContent.AppendLine($"if (-not $__npReserved.Contains('{safeName}')) {{ ${safeName} = '{escaped}' }}");
+                scriptContent.AppendLine($"if (-not $__npReserved.Contains('{safeName}')) {{ ${safeName} = {expression} }}");
         }
 
         // $LASTEXITCODE and $Error live in the runspace's GLOBAL session state, which a child
@@ -266,6 +271,8 @@ internal static class PowerShellScriptWrapper
         scriptContent.AppendLine("}");
         scriptContent.AppendLine("}");
 
+        if (remote is { Count: > 0 })
+            scriptContent.Insert(0, "param([string[]]$__npRemoteValues)\n");
         return scriptContent.ToString();
     }
 }

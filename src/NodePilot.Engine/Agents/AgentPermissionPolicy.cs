@@ -149,7 +149,10 @@ internal static class AgentPermissionPolicy
         return PrepareShell(shell, script);
     }
 
-    private static string PreparePowerShell(string script, string[]? arguments)
+    internal static string PrepareRemotePowerShell(string script, Func<string, string> bindString)
+        => PreparePowerShell(script, null, bindString);
+
+    private static string PreparePowerShell(string script, string[]? arguments, Func<string, string>? bindString = null)
     {
         if (script.Length > 64_000) throw Denied("Script exceeds 64,000 characters.");
         var ast = Parser.ParseInput(script, out _, out var errors);
@@ -266,7 +269,7 @@ internal static class AgentPermissionPolicy
                     values["Property"] = enumerated.Length == 0 ? new object?[] { "CI_ID" } : enumerated;
                 }
                 commands.Add(executable + string.Concat(values.Select(v => Switches.Contains(v.Key) || v.Value is bool
-                    ? " -" + v.Key + ":" + Render(v.Value) : " -" + v.Key + " " + Render(v.Value))));
+                    ? " -" + v.Key + ":" + Render(v.Value, bindString) : " -" + v.Key + " " + Render(v.Value, bindString))));
                 if (lazyRead)
                     commands.Add("CimCmdlets\\Get-CimInstance");
                 if (name.Equals("Get-Service", StringComparison.OrdinalIgnoreCase))
@@ -293,13 +296,13 @@ internal static class AgentPermissionPolicy
         _ => throw Denied("Only literal values and bound string skill parameters are supported; no expressions, interpolation or script blocks.")
     };
 
-    private static string Render(object? value) => value switch
+    private static string Render(object? value, Func<string, string>? bindString) => value switch
     {
-        AgentLocalSharePath path => path.Render(),
-        string text => PowerShellOperation.Literal(text),
+        AgentLocalSharePath path => path.Render(bindString),
+        string text => bindString?.Invoke(text) ?? PowerShellOperation.Literal(text),
         bool flag => flag ? "$true" : "$false",
-        object?[] array => "@(" + string.Join(",", array.Select(Render)) + ")",
-        Dictionary<string, object?> table => "@{" + string.Join(";", table.Select(x => PowerShellOperation.Literal(x.Key) + "=" + Render(x.Value))) + "}",
+        object?[] array => "@(" + string.Join(",", array.Select(item => Render(item, bindString))) + ")",
+        Dictionary<string, object?> table => "@{" + string.Join(";", table.Select(x => (bindString?.Invoke(x.Key) ?? PowerShellOperation.Literal(x.Key)) + "=" + Render(x.Value, bindString))) + "}",
         int or long or double => Convert.ToString(value, CultureInfo.InvariantCulture)!,
         _ => throw Denied("Unsupported literal type.")
     };

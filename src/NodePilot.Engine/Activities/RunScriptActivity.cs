@@ -69,11 +69,18 @@ public class RunScriptActivity : IActivityExecutor
         // a script-level `exit N` is only observable on the process/isolated path.
         var successExitCodes = PowerShellActivitySupport.ParseSuccessExitCodes(config.GetStringOrNull("successExitCodes"));
 
-        // Resolve {{variable}} expressions in the script text with PowerShell-safe quoting
-        // This wraps resolved values in single quotes so PowerShell treats them as strings
-        script = PowerShellActivitySupport.ResolveScriptVariables(script, context.Variables);
+        // Remote values travel as WinRM arguments. The restricted mode still validates the resolved command.
+        var target = await ActivityTargetResolver.ResolveAsync(context, _db, _credentialStore, ct);
+        var arguments = target.RunsLocally ? null : new RemoteScriptArguments(script);
         if (Agents.AgentReadOnlyWorkflowScope.IsActive)
-            script = Agents.AgentPermissionPolicy.PrepareShell("powershell", script);
+        {
+            var resolved = PowerShellActivitySupport.ResolveScriptVariables(script, context.Variables);
+            script = arguments is null
+                ? Agents.AgentPermissionPolicy.PrepareShell("powershell", resolved)
+                : Agents.AgentPermissionPolicy.PrepareRemotePowerShell(resolved, value => $"({arguments.Bind(value)})");
+        }
+        else
+            script = PowerShellActivitySupport.ResolveScriptVariables(script, context.Variables, arguments);
 
         // Wrap with Start-Transcript / Stop-Transcript when the user opted in via
         // config.transcript: true. Captures interleaved command + output as PowerShell
@@ -82,9 +89,8 @@ public class RunScriptActivity : IActivityExecutor
         if (transcriptEnabled)
             script = WrapWithTranscript(script);
 
-        var target = await ActivityTargetResolver.ResolveAsync(context, _db, _credentialStore, ct);
-        if (!target.RunsLocally)
-            return await ExecuteRemoteAsync(target.Machine, target.Credential, script, timeoutSeconds, successExitCodes, context, ct);
+        if (arguments is not null && target.Machine is { } remoteMachine)
+            return await ExecuteRemoteAsync(remoteMachine, target.Credential, script, arguments, timeoutSeconds, successExitCodes, context, ct);
 
         return await ExecuteLocalAsync(script, engineType, timeoutSeconds, isolated, isolationLimits, successExitCodes, context, ct);
     }
@@ -142,6 +148,7 @@ public class RunScriptActivity : IActivityExecutor
         ManagedMachine machine,
         Credential? credential,
         string script,
+        RemoteScriptArguments arguments,
         int? timeoutSeconds,
         HashSet<int>? successExitCodes,
         StepExecutionContext context,
@@ -156,10 +163,10 @@ public class RunScriptActivity : IActivityExecutor
             };
         }
 
-        var wrappedScript = PowerShellScriptWrapper.Wrap(script, context.Variables, _logger);
+        var wrappedScript = PowerShellScriptWrapper.Wrap(script, context.Variables, _logger, remote: arguments);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         await using var session = await _sessionFactory.CreateSessionAsync(machine, credential, ct);
-        var result = await session.ExecuteScriptAsync(wrappedScript, timeoutSeconds, ct);
+        var result = await arguments.ExecuteAsync(session, wrappedScript, timeoutSeconds, ct);
         sw.Stop();
 
         var (cleanOutput, transcript, outputParams) = PowerShellActivitySupport.ExtractMarkers(result.Output, context.StepId, _logger);

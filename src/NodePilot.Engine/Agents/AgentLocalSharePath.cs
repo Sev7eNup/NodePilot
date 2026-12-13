@@ -13,7 +13,7 @@ internal sealed record AgentLocalSharePath(string Value)
         return path[2..].Split('\\').All(part => part is not ("." or "..") && !part.EndsWith('.') && !part.EndsWith(' '));
     }
 
-    internal string Render() => "(Resolve-NodePilotLocalSharePath " + PowerShellOperation.Literal(Value) + ")";
+    internal string Render(Func<string, string>? bindString = null) => "(Resolve-NodePilotLocalSharePath " + (bindString?.Invoke(Value) ?? PowerShellOperation.Literal(Value)) + ")";
 
     internal const string Preamble = """
         function Resolve-NodePilotLocalSharePath([string]$path) {

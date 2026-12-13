@@ -46,6 +46,9 @@ internal sealed class NoOpSession : IRemoteSession
         _options = options;
     }
 
+    public Task<RemoteExecutionResult> ExecuteScriptAsync(string script, string[] arguments, int? timeoutSeconds, CancellationToken ct)
+        => ExecuteScriptAsync(script, timeoutSeconds, ct);
+
     public async Task<RemoteExecutionResult> ExecuteScriptAsync(string script, int? timeoutSeconds = null, CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
