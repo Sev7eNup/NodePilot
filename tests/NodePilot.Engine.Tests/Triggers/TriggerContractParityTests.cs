@@ -8,8 +8,8 @@ namespace NodePilot.Engine.Tests.Triggers;
 
 /// <summary>
 /// Locates the source files that together form a trigger's runtime contract: the shared settings in
-/// <c>NodePilot.Core/Triggers</c>, the background sources in <c>NodePilot.Scheduler/Sources</c> and
-/// the node executors in <c>NodePilot.Engine/Triggers</c>.
+/// <c>NodePilot.Core/Triggers</c>, the background sources in <c>NodePilot.Scheduler/Sources</c>,
+/// the node executors in <c>NodePilot.Engine/Triggers</c> and the webhook HTTP endpoint.
 /// </summary>
 internal static class TriggerContractSources
 {
@@ -43,6 +43,11 @@ internal static class TriggerContractSources
                     yield return (type, file, text);
             }
         }
+
+        // The webhook trigger's live runtime is the HTTP endpoint, not a background source.
+        var webhookEndpoint = Path.Combine(
+            ActivityConfigReferenceTests.FindRepoRoot(), "src", "NodePilot.Api", "Controllers", "WebhooksController.cs");
+        yield return ("webhookTrigger", webhookEndpoint, File.ReadAllText(webhookEndpoint));
     }
 
     /// <summary>
@@ -101,6 +106,8 @@ public class TriggerContractParityTests
     {
         // Fields of one entry inside manualTrigger's `parameters` array.
         ["manualTrigger"] = ["name", "default", "required", "type"],
+        // Fields of one entry inside webhookTrigger's `fieldMappings` array.
+        ["webhookTrigger"] = ["name", "path"],
     };
 
     [Fact]
