@@ -101,6 +101,56 @@ public class WorkflowEngineTests
     }
 
     [Fact]
+    public async Task FailoverDuringDirectStart_RecoversOnlyThePreviousProcessRun()
+    {
+        const string node = "node-a";
+        var ct = TestContext.Current.CancellationToken;
+        var definition = BuildSingleNodeWorkflow().Replace("\"config\":{}", """ "config":{"script":"Write-Output {{globals.Greeting}}"}""");
+        var workflow = CreateWorkflow(definition);
+        _db.Workflows.Add(workflow);
+        var orphan = new WorkflowExecution { WorkflowId = workflow.Id, OwnerNodeId = node, Status = ExecutionStatus.Running };
+        _db.WorkflowExecutions.Add(orphan);
+        var lease = await _db.ClusterLeaders.FindAsync(["primary"], ct);
+        if (lease is null)
+        {
+            lease = new ClusterLeader { Resource = "primary" };
+            _db.ClusterLeaders.Add(lease);
+        }
+        lease.OwnerNodeId = node;
+        lease.LeaseEpoch = 1;
+        lease.ExpiresAt = DateTime.UtcNow.AddMinutes(2);
+        await _db.SaveChangesAsync(ct);
+
+        // Global resolution runs after the Running insert and before the first activity.
+        var globals = new Mock<IGlobalVariableStore>();
+        var recovered = -1;
+        globals.Setup(g => g.GetAllResolvedDetailedAsync(It.IsAny<CancellationToken>()))
+            .Returns(async (CancellationToken token) =>
+            {
+                await using var recoveryDb = new NodePilotDbContext(
+                    new DbContextOptionsBuilder<NodePilotDbContext>().UseSqlite(_connection).Options);
+recovered = await NodePilot.Engine.Execution.StartupRecovery.RecoverOrphanedExecutionsAsync(
+                    recoveryDb, NullLogger.Instance, token, node, leaseEpoch: 1);
+                return new GlobalVariableResolutionResult(new Dictionary<string, string> { ["Greeting"] = "hello" }, new HashSet<string>());
+            });
+        var services = new ServiceCollection();
+        services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(_connection));
+        services.AddSingleton(_registry);
+        services.AddSingleton(globals.Object);
+        services.AddSingleton(Mock.Of<IClusterStateProvider>(c => c.NodeId == node && c.LeaseEpoch == 1));
+        await using var provider = services.BuildServiceProvider();
+        var engine = new WorkflowEngine(_db, NullLogger<WorkflowEngine>.Instance, provider, Mock.Of<IExecutionNotifier>());
+
+        var execution = await engine.ExecuteAsync(workflow, "startWorkflow:child", ct);
+        recovered.Should().Be(1);
+        await _db.Entry(orphan).ReloadAsync(ct);
+        orphan.Status.Should().Be(ExecutionStatus.Cancelled);
+        await _db.Entry(execution).ReloadAsync(ct);
+        execution.Status.Should().Be(ExecutionStatus.Succeeded);
+        WorkflowEngine.LocalExecutionIds().Should().NotContain(execution.Id);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SingleNode_ExecutesAndCompletes()
     {
         var workflow = CreateWorkflow(BuildSingleNodeWorkflow());
