@@ -24,7 +24,7 @@ Lege diese drei Workflows einmal an, sie werden in mehreren Cases referenziert. 
       "config":{"parameters":[
         {"name":"serverName","type":"string","required":true,"description":"Hostname or FQDN"},
         {"name":"reboot","type":"boolean","required":false,"default":"false"},
-        {"name":"maxDurationMin","type":"number","required":false,"default":"30"}
+        {"name":"maxDurationMin","type":"number","required":true,"default":"30"}
       ]}
     }},
     {"id":"return","type":"activity","position":{"x":480,"y":120},"data":{
@@ -68,7 +68,7 @@ Zweistufiger Workflow mit Decision: bei Erfolg → returnData-A, bei Failure →
 
 **Expected:**
 - Innerhalb ~250ms erscheint die ContractMappingTable.
-- Header: „Inputs erwartet von „Patch-Server"" mit 3 Eintraägen (`serverName *`, `reboot`, `maxDurationMin`).
+- Header: „Inputs erwartet von „Patch-Server"" mit 3 Einträgen (`serverName *`, `reboot`, `maxDurationMin *`).
 - `serverName` hat Type-Badge `string`, ist required (rotes Sternchen), Description-Tooltip „Hostname or FQDN".
 - `reboot` zeigt Default-Hint „Default: false" rechts.
 - Outputs-Section listet 4 System-Outputs (blau) + 2 user-Outputs (`patched`, `summary`) mit Hint `{{<step>.param.X}}` rechts.
@@ -83,7 +83,7 @@ Zweistufiger Workflow mit Decision: bei Erfolg → returnData-A, bei Failure →
 
 **Expected:**
 - Unter dem `serverName`-Input erscheint roter Border + Text „erforderlich — kein Default deklariert".
-- `maxDurationMin` zeigt **keinen** Error obwohl required wäre, weil ein Default existiert.
+- `maxDurationMin` ist ebenfalls required, zeigt aber **keinen** Error, weil ein Default (`30`) existiert.
 
 ### TC-3 — Empty-out entfernt den Key (kein leerer String)
 

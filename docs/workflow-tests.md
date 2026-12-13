@@ -10,7 +10,7 @@ The difference from the three predecessor generations (`scripts/test-runbooks/`,
 **generated**, it is **self-checking**, and a guard test in CI proves that every
 claimed coverage is actually reachable and checked.
 
-## Two Contracts
+## Three Contracts
 
 The engine has no notion of a "handled failure": `WorkflowEngine` counts all failed
 steps at the end and sets the run to `Failed` on any hit — a `.failed` edge keeps routing
@@ -39,7 +39,7 @@ profile, expected outcome, workflow, node and who checks it.
 |---|---|
 | `continuous` | runs everywhere, no external prerequisite |
 | `integration` | needs a second system (SMTP sink, database, LLM endpoint, proxy) or production hardening; if it is missing, the workflow is **installed but disabled** instead of red |
-| `invasive` | changes the host (create a service, register a task, cancel a pending shutdown); opt-in via `NP_TESTSUITE_INVASIVE`. `powerManagement` additionally needs `NP_TESTSUITE_DISPOSABLE_HOST`, because its `abort` also cancels a restart that a maintenance window scheduled |
+| `invasive` | changes the host (create a service, register a task, cycle a nominated service, cancel a pending shutdown); opt-in via `NP_TESTSUITE_INVASIVE`. The service cycle additionally needs `NP_TESTSUITE_SERVICE_TARGET`; `powerManagement` additionally needs `NP_TESTSUITE_DISPOSABLE_HOST`, because its `abort` also cancels a restart that a maintenance window scheduled |
 | `excluded` | never runs — every entry carries `reason` and, where available, `coveredBy` pointing to the unit test that covers it instead |
 
 Deliberately excluded are, among others: `delay > 86400` (clamps to 24 h and would block a
@@ -235,9 +235,17 @@ returns exactly what was assigned. Guarded by `WrapperScopeAndExitCodeTests` and
   corresponding rejections are not observable on a dev host and therefore live in
   `[TestSuite-Neg] production guards`.
 - **`emailNotification`** needs an SMTP sink (e.g. smtp4dev), **`llmQuery`** needs
-  `Llm:Enabled` and an active profile, the **event log source** `NodePilot-TestSuite` must be
-  registered once, elevated, and the two invasive workflows need a
-  privileged service account.
+  `Llm:Enabled` and an active profile, and the **event log source** `NodePilot-TestSuite` must be
+  registered once, elevated.
+- **The four invasive workflows** need more than `NP_TESTSUITE_INVASIVE`. All of them run on
+  the NodePilot host under the service account:
+  - `serviceManagement` (90) and `scheduledTask` (91) need an elevated service account: they
+    create a Windows service and register a task that runs as `SYSTEM`. The installer cannot
+    check this requirement.
+  - `serviceManagement (cycle)` (92) needs `NP_TESTSUITE_SERVICE_TARGET` and a service account
+    that may stop and start that service.
+  - `powerManagement` (93) needs `NP_TESTSUITE_DISPOSABLE_HOST` and a service account with the
+    shutdown privilege (`SeShutdownPrivilege`), which `shutdown /a` requires.
 - **`serviceManagement` start/stop/restart** do not run against a service chosen by the suite.
   A cmd.exe fixture never answers the SCM (error 1053); real cycling needs a
   service that the host operator names themselves via `NP_TESTSUITE_SERVICE_TARGET`.

@@ -88,9 +88,9 @@ Centre fan branches **symmetrically around the main lane** when their count is o
 
 For demo workflows meant to show **all 14 operators plus AND/OR/NOT**, group the operators into 6–7 branches — each branch combining 2–4 operators into a **semantically meaningful rule**. Not one operator per branch (that bloats the workflow), and not everything in one branch (then the demo shows nothing).
 
-A grouping that works well (from [test-master-all-activities.json](../scripts/test-master-all-activities.json)):
+A grouping that works well. The operator groups are those of [test-master-all-activities.json](../scripts/test-master-all-activities.json); the rule labels are illustrative, because the file labels its branches after its test data (`empty=empty & false=false`):
 
-| Branch | Rule | Operators |
+| Branch | Example rule label | Operators |
 |---|---|---|
 | 1 | `env==prod & env!=stg` | `==`, `!=`, AND |
 | 2 | `cpu in [1..128]` | `>=`, `<=`, AND |
@@ -105,7 +105,7 @@ A grouping that works well (from [test-master-all-activities.json](../scripts/te
 | Gotcha | Right | Wrong |
 |---|---|---|
 | `waitNofM` config | `"requiredCount": 2` | `"n": 2` (silently defaults to 1) — see [WorkflowScheduler.cs:422](../src/NodePilot.Engine/Execution/WorkflowScheduler.cs#L422) |
-| `manualTrigger` params | `type: "string"` with string defaults (`"80"`, `"false"`); parameter values in an execute/trigger body are strings too | A non-string value in the body (`{"parameters": {"limit": 80}}`) → 400, because the body binds to `Dictionary<string,string>`. A non-string `default` in the JSON is tolerated but rendered inconsistently (`true` becomes `"True"` at run time and `"true"` in the contract). The designer's `number`/`boolean`/`select` types are valid; their values still travel as strings |
+| `manualTrigger` params | `type` is `string`, `number` or `boolean`, always with string defaults (`"80"`, `"false"`); parameter values in an execute/trigger body are strings too | A non-string value in the body (`{"parameters": {"limit": 80}}`) → 400, because the body binds to `Dictionary<string,string>`. A non-string `default` in the JSON is tolerated but rendered inconsistently (`true` becomes `"True"` at run time and `"true"` in the contract). `number` and `boolean` only change the run dialog's input field; their values still travel as strings |
 | `isTrue`/`isFalse` | Operates on strings: `""`, `"false"` (case-insensitive) and `"0"` are falsy | Everything else is truthy — `"False"` (PowerShell's `[string]$false`) is falsy ✓ |
 | `runScript` params | Variables the script **assigns** are captured as `param.*` — [PowerShellScriptWrapper.cs](../src/NodePilot.Engine/PowerShell/PowerShellScriptWrapper.cs) appends the capture block | An upstream param the script only reads is not its output; reference it on the step that produced it. Do not insert a `###NODEPILOT_PARAMS###` marker yourself |
 | `targetMachineId` | Empty, or a loopback host such as `"localhost"` without a credential → localhost bypass (runs on the NodePilot host; the script can remote **itself** via `Invoke-Command`/`New-PSSession`, SCOrch style — see [claude-reference.md](claude-reference.md#runscript-execution-location)). Otherwise → managed WinRM | Assuming only a GUID works: the value resolves by machine GUID, then by registered hostname or name; an unregistered hostname becomes an ad-hoc WinRM target, and a name matching two machines fails the step |
@@ -198,7 +198,7 @@ Two designer features that affect appearance but are **not encoded in the JSON**
 
 [scripts/test-master-all-activities.json](../scripts/test-master-all-activities.json) — 45 nodes, 54 edges, roughly 7900 × 1320 px. Embedded, with one extra `llmQuery` node (46 nodes, 55 edges), in [workflow-example.json](../src/NodePilot.Ai/Prompts/workflow-example.json) as the few-shot example for AI workflow generation.
 
-- **Phase A** (trigger + init): x=0…600, y=600 — `scheduleTrigger` (cron `0 0/5 * * * ? *`) → `runScript` (init vars) → `log`. Plus a dead-end `log_fail` (legacy `.failed` edge).
+- **Phase A** (trigger + init): x=0…600, y=600 — `scheduleTrigger` (cron `0 0/5 * * * ? *`) → `runScript` (init vars) → `log`. Plus a dead-end `log_fail` behind the `init.failed` edge ("On Failure").
 - **Phase B** (7-way condition-coverage fan): branch logs at x=1340, y=60/240/420/600/780/960/1140 (180 spread). Each of the 7 edges covers 2–4 operators — together all 14 plus AND/OR/NOT. Plus one disabled edge to `disabled_log` (y=1320). Junction `waitAll` at x=1680.
 - **Phase C** (3-way activity fan → junction `waitAny`): branch 1 (file/hash/zip) at y=200, branch 2 (data: json/xml/rest+retry/sql) at y=600, branch 3 (system/process: svc/reg×4/wmi/startProgram/scheduledTask) at y=1000. Junction at x=4500.
 - **Phase D** (decision + waitNofM): `decision` (with `breakpoint:true`) at x=4900, 3 case logs at y=420/600/780, junction `waitNofM` (`requiredCount:1`) at x=5500.
@@ -223,7 +223,7 @@ Before you push a hand-built workflow via `POST /api/workflows/import` or `POST 
 - [ ] `sourceHandle`/`targetHandle` set only where the routing semantically needs it — otherwise omitted
 - [ ] All `position.x`/`position.y` aligned to steps of 20 (snap-grid feel)
 - [ ] Fan-out/fan-in with ≥ 5 branches has a +340 px x-gap to the next node
-- [ ] Trigger params (if `manualTrigger`) are all `type: "string"` with string defaults
+- [ ] Trigger params (if `manualTrigger`) use `type` `string`, `number` or `boolean`, with string defaults
 - [ ] `waitNofM` junctions use `requiredCount`, not `n`
 - [ ] Every node with multiple incoming edges is a `junction`
 - [ ] No edge references a non-existent source or target (dangling check)

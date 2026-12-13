@@ -7,9 +7,12 @@ scheduledTask one out of seven. Here they run for real against fixtures the work
 creates and removes itself, keyed by the run's correlation id so two runs can never
 collide on a name.
 
-Both workflows need an elevated service account: creating a Windows service and
-registering a task under SYSTEM are privileged operations. They ship disabled and are
-enabled per host through NP_TESTSUITE_INVASIVE.
+The service and scheduled-task workflows need an elevated service account: creating a
+Windows service and registering a task under SYSTEM are privileged operations. The cycle
+workflow instead needs NP_TESTSUITE_SERVICE_TARGET and a service account that may stop and
+start that service. All three ship disabled and are enabled per host through
+NP_TESTSUITE_INVASIVE. The fourth invasive workflow, powerManagement, lives in
+spec_remote_sys.py.
 """
 
 from suitelib import Step, Workflow
