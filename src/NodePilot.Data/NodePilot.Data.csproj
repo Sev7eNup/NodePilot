@@ -35,5 +35,8 @@
     <!-- Security floor over Microsoft.Data.SqlClient's transitive System.Security.Cryptography.Pkcs;
          version + rationale in Directory.Packages.props. -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" />
+    <!-- Security floor over Microsoft.Data.SqlClient's and Microsoft.IdentityModel.Tokens'
+         transitive Microsoft.Bcl.Cryptography; version + rationale in Directory.Packages.props. -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
 </Project>
