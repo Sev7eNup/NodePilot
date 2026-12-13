@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using System.Text;
 using FluentAssertions;
 using NodePilot.Data.Security;
 using Xunit;
@@ -9,8 +8,8 @@ namespace NodePilot.Data.Tests.Security;
 /// <summary>
 /// Crypto-level guarantees of <see cref="PassphraseSecretProtector"/> (the passphrase-based secret
 /// encryption used by the system-configuration backup/restore feature, ADR 0001): per-field
-/// round-trip, wrong-passphrase rejection, whole-file MAC, verifier check, and the
-/// subkey-separation invariant (encKey, macKey, and verifierKey must all differ).
+/// round-trip, wrong-passphrase rejection, verifier check, key derivation stability, and the
+/// subkey-separation invariant (encKey and verifierKey must differ).
 /// </summary>
 public class PassphraseSecretProtectorTests
 {
@@ -77,29 +76,19 @@ public class PassphraseSecretProtectorTests
     }
 
     [Fact]
-    public void Mac_RoundTrips_AndDetectsTampering()
+    public void Derive_PinnedBlobs_StillOpen()
     {
-        var salt = PassphraseSecretProtector.GenerateSalt();
+        // Blobs produced with a fixed salt. Existing .npbackup files stay readable only while
+        // the derivation of encKey and verifierKey does not change.
+        var salt = Enumerable.Range(0, 16).Select(i => (byte)i).ToArray();
         var p = Derive(Pass, salt);
-        var payload = Encoding.UTF8.GetBytes("""{"schema":"nodepilot-system-backup/v1"}""");
 
-        var mac = p.ComputeMac(payload);
-        p.VerifyMac(payload, mac).Should().BeTrue();
-
-        var tampered = (byte[])payload.Clone();
-        tampered[1] ^= 0xFF;
-        p.VerifyMac(tampered, mac).Should().BeFalse(
-            "a single flipped byte in the plaintext payload must fail the whole-file MAC");
-    }
-
-    [Fact]
-    public void Mac_WrongPassphrase_DoesNotVerify()
-    {
-        var salt = PassphraseSecretProtector.GenerateSalt();
-        var payload = Encoding.UTF8.GetBytes("payload");
-        var mac = Derive(Pass, salt).ComputeMac(payload);
-
-        Derive("other", salt).VerifyMac(payload, mac).Should().BeFalse();
+        p.Unprotect(Convert.FromBase64String(
+                "AQdFgRMOxWxq4YJMv/at5ris6fYxmLam2sHHULoTscazJgHySn9lzKQTdln5KcA="))
+            .Should().Be("pinned-field-value");
+        p.VerifyPassphrase(Convert.FromBase64String(
+                "AbhYJGuJrN3c7hnDpWMjkcGPOeGjMsiSmQd8xZ8xE9sPevKppk6+qsDlPdSaz+iIsUfY8+nNheFSpAKQFiPw/U1ZQw=="))
+            .Should().BeTrue();
     }
 
     [Fact]
