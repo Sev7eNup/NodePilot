@@ -279,7 +279,7 @@ final checklist and known limitations are in the
 
 [Procedure and verification criteria](e2e/61-70.md#teil-66).
 
-## Part 67: Import Dialog with Drag & Drop
+## Part 67: Import via File Picker
 
 [Procedure and verification criteria](e2e/61-70.md#teil-67).
 
