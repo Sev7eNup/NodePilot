@@ -33,7 +33,7 @@ cd src/nodepilot-ui && npm run dev
 ### 2. Browser starten & Login
 
 1. Öffne `http://localhost:5173`
-2. Erstes Mal: Admin-Account wird erstellt (E-Mail + Passwort)
+2. Erstes Mal: Benutzername + Passwort und das Setup-Token aus `src\NodePilot.Api\admin-setup.token` eingeben (das Feld erscheint beim ersten Versuch); der Admin-Account wird angelegt
 3. Login mit Admin-Credentials
 4. Dashboard sollte leer oder mit Demo-Workflows geladen sein
 

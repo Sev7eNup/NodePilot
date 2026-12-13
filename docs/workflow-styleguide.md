@@ -1,6 +1,6 @@
 # NodePilot Workflow Layout Styleguide
 
-Conventions for hand-laid-out workflow JSON (`nodes`/`edges`) that renders in the GUI without overlaps and with readable edge labels. Derived from the master test workflow [scripts/test-master-all-activities.json](../scripts/test-master-all-activities.json) — the living reference example there covers most activity types (not `fileOperation`, `textFileEdit`, the AI activities or the non-schedule triggers), all 14 edge operators and all 3 junction modes.
+Conventions for hand-laid-out workflow JSON (`nodes`/`edges`) that renders in the GUI without overlaps and with readable edge labels. Derived from the master test workflow [scripts/test-master-all-activities.json](../scripts/test-master-all-activities.json) — the living reference example there covers most activity types (not `fileOperation`, `textFileEdit`, `generateText`, the AI activities or the webhook, file-watcher, database and event-log triggers), all 14 edge operators and all 3 junction modes.
 
 > Note: the UI has a Dagre auto-layout button ([autoLayout.ts](../src/nodepilot-ui/src/lib/autoLayout.ts), `rankdir:LR, ranksep:180, nodesep:80`). For hand-curated demo workflows with many condition labels, Dagre is not enough — the rules below are for those.
 
@@ -104,11 +104,11 @@ A grouping that works well (from [test-master-all-activities.json](../scripts/te
 
 | Gotcha | Right | Wrong |
 |---|---|---|
-| `waitNofM` config | `"requiredCount": 2` | `"n": 2` (silently defaults to 1) — see [WorkflowScheduler.cs:418](../src/NodePilot.Engine/Execution/WorkflowScheduler.cs#L418) |
+| `waitNofM` config | `"requiredCount": 2` | `"n": 2` (silently defaults to 1) — see [WorkflowScheduler.cs:422](../src/NodePilot.Engine/Execution/WorkflowScheduler.cs#L422) |
 | `manualTrigger` params | `type: "string"` with string defaults (`"80"`, `"false"`); parameter values in an execute/trigger body are strings too | A non-string value in the body (`{"parameters": {"limit": 80}}`) → 400, because the body binds to `Dictionary<string,string>`. A non-string `default` in the JSON is tolerated but rendered inconsistently (`true` becomes `"True"` at run time and `"true"` in the contract). The designer's `number`/`boolean`/`select` types are valid; their values still travel as strings |
 | `isTrue`/`isFalse` | Operates on strings: `""`, `"false"` (case-insensitive) and `"0"` are falsy | Everything else is truthy — `"False"` (PowerShell's `[string]$false`) is falsy ✓ |
 | `runScript` params | Variables the script **assigns** are captured as `param.*` — [PowerShellScriptWrapper.cs](../src/NodePilot.Engine/PowerShell/PowerShellScriptWrapper.cs) appends the capture block | An upstream param the script only reads is not its output; reference it on the step that produced it. Do not insert a `###NODEPILOT_PARAMS###` marker yourself |
-| `targetMachineId` | Empty or `"localhost"` → in-process bypass (runs engine-local; the script can remote **itself** via `Invoke-Command`/`New-PSSession`, SCOrch style — see [claude-reference.md](claude-reference.md#runscript-execution-location)). A GUID → managed WinRM | Real machines need the GUID from the database |
+| `targetMachineId` | Empty, or a loopback host such as `"localhost"` without a credential → localhost bypass (runs on the NodePilot host; the script can remote **itself** via `Invoke-Command`/`New-PSSession`, SCOrch style — see [claude-reference.md](claude-reference.md#runscript-execution-location)). Otherwise → managed WinRM | Assuming only a GUID works: the value resolves by machine GUID, then by registered hostname or name; an unregistered hostname becomes an ad-hoc WinRM target, and a name matching two machines fails the step |
 | `==` / `!=` | Numeric when BOTH sides parse as numbers, otherwise a string compare | `"80" == 80` → numerically equal ✓ |
 | Node skip | `data.disabled: true` on the node → the step is marked `Skipped`, and downstream nodes with no other active source cascade to `Skipped` | Do not confuse this with disabling an edge — that skips only that one edge, not the node |
 | Breakpoint | `data.breakpoint: true` → with `POST /execute` and `{"debug": true}`, the engine pauses before the step. Resume via `POST /executions/{id}/resume` | Outside debug mode the flag is ignored |
