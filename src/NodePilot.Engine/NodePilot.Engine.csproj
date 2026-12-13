@@ -24,6 +24,9 @@
     <!-- Security floor over Markdig.Signed's transitive System.Security.Cryptography.Xml
          (pulled via Microsoft.PowerShell.SDK); version + rationale in Directory.Packages.props. -->
     <PackageReference Include="System.Security.Cryptography.Xml" />
+    <!-- Security floor over Microsoft.PowerShell.SDK's transitive System.Net.Http.WinHttpHandler;
+         version + rationale in Directory.Packages.props. -->
+    <PackageReference Include="System.Net.Http.WinHttpHandler" />
   </ItemGroup>
 
   <PropertyGroup>
