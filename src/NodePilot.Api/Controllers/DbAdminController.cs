@@ -479,7 +479,7 @@ public class DbAdminController : ControllerBase
         var mode = string.Equals(req.Mode, "write", StringComparison.OrdinalIgnoreCase) ? "write" : "read";
 
         // Keyword whitelist — defence-in-depth on top of the read-only transaction.
-        var keyword = DbAdminQueryExecutor.FirstKeyword(req.Sql);
+        var keyword = DbAdminQueryExecutor.FirstKeyword(req.Sql, _executor.Provider);
         if (keyword is null)
             return BadRequest(new DbAdminQueryError("no_keyword",
                 "Could not detect a SQL keyword in the input.", null));
@@ -489,7 +489,7 @@ public class DbAdminController : ControllerBase
                 $"Statement starts with '{keyword.ToUpperInvariant()}' which is not allowed in read mode. " +
                 "Switch to write mode to execute mutations.", null));
 
-        if (mode == "read" && DbAdminQueryExecutor.ContainsMultipleStatements(req.Sql))
+        if (mode == "read" && DbAdminQueryExecutor.ContainsMultipleStatements(req.Sql, _executor.Provider))
             return BadRequest(new DbAdminQueryError("multiple_statements_not_allowed",
                 "Read mode accepts exactly one SQL statement. Switch to write mode to execute batches.", null));
 
@@ -497,14 +497,14 @@ public class DbAdminController : ControllerBase
         // lineage), so read-mode queries that reference one are refused outright, same as the row
         // browser and the text2sql reader. Write mode stays open since rotating a PasswordHash is
         // a legitimate admin action, already gated by config flag, confirmation header, and audit.
-        if (mode == "read" && _secretColumns.ReferencesProtectedColumn(req.Sql))
+        if (mode == "read" && _secretColumns.ReferencesProtectedColumn(req.Sql, _executor.Provider))
             return BadRequest(new DbAdminQueryError("protected_column",
                 "Query references a protected column. Secret columns (password hashes, encrypted "
                 + "credentials, global-variable values) cannot be read through raw SQL.", null));
 
         // A row serializer defeats both name-based layers at once: it never names the hidden column
         // and it hands the whole row back under a result-column name the mask does not know.
-        if (mode == "read" && _secretColumns.ReferencesProtectedRowProjection(req.Sql))
+        if (mode == "read" && _secretColumns.ReferencesProtectedRowProjection(req.Sql, _executor.Provider))
             return BadRequest(new DbAdminQueryError("protected_row_projection",
                 "Query expands or serializes a whole row of a table that holds secret columns (SELECT */TABLE/to_json/"
                 + "row_to_json/::text/FOR JSON and friends). That would return password hashes or "
@@ -649,7 +649,7 @@ public class DbAdminController : ControllerBase
                 ("sql", Preview(sql)),
                 ("sqlSha256", SqlHash(sql)),
                 ("sqlBytes", Encoding.UTF8.GetByteCount(sql)),
-                ("statementCount", DbAdminQueryExecutor.CountStatements(sql))));
+                ("statementCount", DbAdminQueryExecutor.CountStatements(sql, _executor.Provider))));
         _db.AuditLog.Add(auditEntry);
 
         try

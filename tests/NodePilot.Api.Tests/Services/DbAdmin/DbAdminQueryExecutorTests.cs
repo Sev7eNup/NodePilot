@@ -26,6 +26,25 @@ public class DbAdminQueryExecutorTests
     }
 
     [Fact]
+    [Trait("Category", "DatabaseIntegration")]
+    public async Task PostgresReadMode_AllowsArrayAndCaseInOneReadOnlyStatement()
+    {
+        if (!ProviderTestDatabase.IsConfigured("postgres")) Assert.Skip("No isolated PostgreSQL configured.");
+        await using var database = await ProviderTestDatabase.CreateAsync("postgres", migrate: false);
+        await using var db = database.CreateContext();
+        var executor = NewExecutor(db);
+        var ct = TestContext.Current.CancellationToken;
+        var result = await executor.ExecuteReadAsync(
+            "SELECT (ARRAY[1,2])[2], CASE WHEN true THEN current_setting('transaction_read_only') END;", ct);
+        result.Rows.Should().ContainSingle().Which.Should().Equal(2, "on");
+
+        foreach (var sql in new[] { "SELECT 1; SELECT 2", "COMMIT", "ROLLBACK" })
+            await FluentActions.Awaiting(() => executor.ExecuteReadAsync(sql, ct))
+                .Should().ThrowAsync<InvalidOperationException>();
+        (await executor.ExecuteReadAsync("SELECT 3", ct)).Rows.Should().ContainSingle().Which.Should().Equal(3);
+    }
+
+    [Fact]
     public void Options_ReflectsMonitorCurrentValue()
     {
         using var db = TestDbFactory.Create();
