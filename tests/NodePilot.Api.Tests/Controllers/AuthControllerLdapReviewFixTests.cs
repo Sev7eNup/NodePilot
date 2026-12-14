@@ -293,7 +293,7 @@ public sealed class AuthControllerLdapReviewFixTests : IDisposable
         var directory = new FakeLdapConnectionAdapter
         {
             Snapshot = new LdapDirectorySnapshot(
-                "S-1-5-21-1-1-1-1001", true, "alice@firma.de", "Alice",
+                "S-1-5-21-1-1-1-1001", LdapAccountStatus.Active, "alice@firma.de", "Alice",
                 ["S-1-5-21-1-1-1-9999"]),
         };
 

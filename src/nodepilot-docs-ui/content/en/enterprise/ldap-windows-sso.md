@@ -169,6 +169,7 @@ OIDC correlation, nonce and server-side tickets are protected with ASP.NET Core 
 - A deactivation set locally by an admin is sticky: neither a healthy AD snapshot nor SCIM `active=true` reactivates the account automatically. Explicit admin reactivation is required for that.
 - Deleted external identities are retained as a tombstone and can only be reactivated explicitly by an admin.
 - An all-not-found sync across every known AD identity is discarded as a broken `BaseDn`/search permission and creates no mass tombstones. Access still remains fail-closed after the freshness limit.
+- If the service account cannot read an account's `userAccountControl`, or the value is invalid, the account status counts as unknown, never as active. The sync marks the user `AccountStatusUnknown`, logs a warning and does not extend the last verified authorization, so access ends fail-closed at the freshness limit. Logins for that account are refused. The fix: give the service account read access to `userAccountControl`.
 - With LDAP, Windows, OIDC or SCIM active, an existing database only starts with an active local break-glass admin. An empty installation stays startable for the one-time local bootstrap.
 
 ## Kerberos and HAProxy

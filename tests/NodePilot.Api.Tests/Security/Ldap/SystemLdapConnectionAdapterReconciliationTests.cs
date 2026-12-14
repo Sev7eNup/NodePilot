@@ -8,12 +8,27 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
 {
     private const string Subject = "S-1-5-21-1-2-3-1001";
 
+    [Theory]
+    [InlineData(null, LdapAccountStatus.Unknown)]
+    [InlineData("", LdapAccountStatus.Unknown)]
+    [InlineData("not-a-number", LdapAccountStatus.Unknown)]
+    [InlineData("99999999999", LdapAccountStatus.Unknown)]
+    [InlineData("512", LdapAccountStatus.Active)]
+    [InlineData("66048", LdapAccountStatus.Active)]
+    [InlineData("514", LdapAccountStatus.Disabled)]
+    [InlineData("66050", LdapAccountStatus.Disabled)]
+    public void ParseAccountStatus_UserAccountControl_MapsToStatus(
+        string? userAccountControl, LdapAccountStatus expected)
+    {
+        SystemLdapConnectionAdapter.ParseAccountStatus(userAccountControl).Should().Be(expected);
+    }
+
     [Fact]
     public void FoundAndNotFound_IsAmbiguous()
     {
         var observations = new[]
         {
-            Found(enabled: true, "S-1-5-21-1-2-3-2001"),
+            Found(LdapAccountStatus.Active, "S-1-5-21-1-2-3-2001"),
             NotFound(),
         };
 
@@ -29,8 +44,24 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
     {
         var observations = new[]
         {
-            Found(enabled: true, "S-1-5-21-1-2-3-2001"),
-            Found(enabled: false, "S-1-5-21-1-2-3-2001"),
+            Found(LdapAccountStatus.Active, "S-1-5-21-1-2-3-2001"),
+            Found(LdapAccountStatus.Disabled, "S-1-5-21-1-2-3-2001"),
+        };
+
+        var reconcile = () =>
+            SystemLdapConnectionAdapter.ReconcileEndpointResults(Subject, observations);
+
+        reconcile.Should().Throw<LdapInfrastructureException>()
+            .WithMessage("*disagree on account enabled state*");
+    }
+
+    [Fact]
+    public void ActiveAndUnknown_IsAmbiguous()
+    {
+        var observations = new[]
+        {
+            Found(LdapAccountStatus.Active, "S-1-5-21-1-2-3-2001"),
+            Found(LdapAccountStatus.Unknown, "S-1-5-21-1-2-3-2001"),
         };
 
         var reconcile = () =>
@@ -45,10 +76,10 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
     {
         var observations = new[]
         {
-            Found(enabled: true,
+            Found(LdapAccountStatus.Active,
                 "S-1-5-21-1-2-3-2001",
                 "S-1-5-21-1-2-3-2002"),
-            Found(enabled: true, "S-1-5-21-1-2-3-2001"),
+            Found(LdapAccountStatus.Active, "S-1-5-21-1-2-3-2001"),
         };
 
         var reconcile = () =>
@@ -63,7 +94,7 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
     {
         var observations = new[]
         {
-            Found(enabled: true, "S-1-5-21-1-2-3-2001"),
+            Found(LdapAccountStatus.Active, "S-1-5-21-1-2-3-2001"),
             new LdapDirectoryLookupResult(
                 Subject, null, new LdapInfrastructureException("dc unavailable")),
         };
@@ -87,10 +118,10 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
     [Fact]
     public void AllDcsAgree_ReturnsFreshSnapshot()
     {
-        var first = Found(enabled: true,
+        var first = Found(LdapAccountStatus.Active,
             "S-1-5-21-1-2-3-2001",
             "S-1-5-21-1-2-3-2002");
-        var second = Found(enabled: true,
+        var second = Found(LdapAccountStatus.Active,
             "S-1-5-21-1-2-3-2002",
             "S-1-5-21-1-2-3-2001");
 
@@ -106,7 +137,7 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
         const string removedAllowedGroup = "S-1-5-21-1-2-3-2001";
         const string currentGroup = "S-1-5-21-1-2-3-2002";
         var consensus = new LdapDirectorySnapshot(
-            Subject, true, "alice@example.test", "Alice", [currentGroup]);
+            Subject, LdapAccountStatus.Active, "alice@example.test", "Alice", [currentGroup]);
 
         var result = SystemLdapConnectionAdapter.BuildAuthoritativeAuthenticationResult(
             Subject, "55e2d28b-3dee-42c3-902a-24b79334b999", consensus);
@@ -116,11 +147,13 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
         result.GroupSids.Should().NotContain(removedAllowedGroup);
     }
 
-    [Fact]
-    public void PasswordBind_ConsensusDisabled_DeniesLogin()
+    [Theory]
+    [InlineData(LdapAccountStatus.Disabled)]
+    [InlineData(LdapAccountStatus.Unknown)]
+    public void PasswordBind_ConsensusNotActive_DeniesLogin(LdapAccountStatus status)
     {
         var consensus = new LdapDirectorySnapshot(
-            Subject, false, "alice@example.test", "Alice", ["S-1-5-21-1-2-3-2001"]);
+            Subject, status, "alice@example.test", "Alice", ["S-1-5-21-1-2-3-2001"]);
 
         var result = SystemLdapConnectionAdapter.BuildAuthoritativeAuthenticationResult(
             Subject, "55e2d28b-3dee-42c3-902a-24b79334b999", consensus);
@@ -137,11 +170,11 @@ public sealed class SystemLdapConnectionAdapterReconciliationTests
         result.Should().BeNull();
     }
 
-    private static LdapDirectoryLookupResult Found(bool enabled, params string[] groups) =>
+    private static LdapDirectoryLookupResult Found(LdapAccountStatus status, params string[] groups) =>
         new(
             Subject,
             new LdapDirectorySnapshot(
-                Subject, enabled, "alice@example.test", "Alice", groups),
+                Subject, status, "alice@example.test", "Alice", groups),
             null);
 
     private static LdapDirectoryLookupResult NotFound() =>

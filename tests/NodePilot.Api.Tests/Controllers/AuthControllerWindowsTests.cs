@@ -122,7 +122,7 @@ public sealed class AuthControllerWindowsTests : IDisposable
                 ? null
                 : new LdapDirectorySnapshot(
                     sid,
-                    true,
+                    LdapAccountStatus.Active,
                     principal.FindFirstValue(ClaimTypes.Name) ?? "alice@firma.de",
                     principal.FindFirstValue(ClaimTypes.Name) ?? "Alice",
                     authoritativeGroups)),
@@ -252,7 +252,7 @@ public sealed class AuthControllerWindowsTests : IDisposable
         const string currentDirectoryGroup = "S-1-5-21-1-1-1-700";
         var principal = WindowsPrincipal(sid, @"FIRMA\alice", stalePacGroup);
         var (controller, _) = NewController(principal, new LdapDirectorySnapshot(
-            sid, true, "alice@firma.de", "Alice", [currentDirectoryGroup]));
+            sid, LdapAccountStatus.Active, "alice@firma.de", "Alice", [currentDirectoryGroup]));
 
         var result = await controller.WindowsLogin(default);
 
@@ -261,6 +261,27 @@ public sealed class AuthControllerWindowsTests : IDisposable
         (await _db.DirectoryMemberships.Where(x => x.UserId == user.Id)
                 .Select(x => x.GroupKey).ToListAsync())
             .Should().Equal(currentDirectoryGroup);
+    }
+
+    [Theory]
+    [InlineData(LdapAccountStatus.Unknown)]
+    [InlineData(LdapAccountStatus.Disabled)]
+    public async Task WindowsLogin_DirectoryAccountNotActive_RefusesWithoutProvisioning(
+        LdapAccountStatus status)
+    {
+        const string sid = "S-1-5-21-1-1-1-1001";
+        const string group = "S-1-5-21-1-1-1-700";
+        var (controller, audit) = NewController(WindowsPrincipal(sid, @"FIRMA\alice", group),
+            new LdapDirectorySnapshot(sid, status, "alice@firma.de", "Alice", [group]));
+
+        var result = await controller.WindowsLogin(default);
+
+        result.Result.Should().BeOfType<UnauthorizedObjectResult>();
+        controller.Response.Headers.SetCookie.ToString().Should().NotContain("np_auth=");
+        (await _db.Users.AnyAsync(u => u.Provider == AuthProvider.Windows)).Should().BeFalse();
+        audit.Calls.Should().Contain(c => c.Action == "LOGIN_FAILED"
+            && c.Details != null
+            && c.Details.Contains("windows_directory_account_disabled_or_missing"));
     }
 
     [Fact]

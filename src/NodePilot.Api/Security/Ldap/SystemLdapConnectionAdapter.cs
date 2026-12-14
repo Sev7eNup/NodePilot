@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.DirectoryServices.Protocols;
+using System.Globalization;
 using System.Net;
 using System.Security.Principal;
 using Microsoft.Extensions.Options;
@@ -226,7 +227,7 @@ internal sealed class SystemLdapConnectionAdapter : ILdapConnectionAdapter
         var baselineGroups = baseline.GroupSids.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var snapshot in snapshots.Skip(1).Select(snapshot => snapshot!))
         {
-            if (snapshot.IsEnabled != baseline.IsEnabled)
+            if (snapshot.AccountStatus != baseline.AccountStatus)
                 throw new LdapInfrastructureException(
                     $"Directory state for subject '{subject}' is ambiguous: configured DCs disagree on account enabled state.");
             if (!baselineGroups.SetEquals(snapshot.GroupSids))
@@ -254,12 +255,22 @@ internal sealed class SystemLdapConnectionAdapter : ILdapConnectionAdapter
             return null;
 
         var entry = response.Entries[0];
-        var accountControlText = GetFirstString(entry, "userAccountControl") ?? "0";
-        _ = int.TryParse(accountControlText, out var accountControl);
+        var accountControlText = GetFirstString(entry, "userAccountControl");
+        var accountStatus = ParseAccountStatus(accountControlText);
+        if (accountStatus == LdapAccountStatus.Unknown)
+        {
+            // AD omits attributes the service account may not read, so "missing" points at permissions.
+            _logger.LogWarning(
+                "Account status of directory subject {Subject} is unknown: {Reason}. The account is not treated as active.",
+                subject,
+                accountControlText is null
+                    ? "userAccountControl is missing; check that the service account can read it"
+                    : "userAccountControl is not a valid integer");
+        }
         var groups = ReadTokenGroups(connection, entry.DistinguishedName, subject);
         return new LdapDirectorySnapshot(
             subject,
-            IsEnabled: (accountControl & 0x2) == 0,
+            AccountStatus: accountStatus,
             Upn: GetFirstString(entry, "userPrincipalName") ?? subject,
             DisplayName: GetFirstString(entry, "displayName")
                 ?? GetFirstString(entry, "cn")
@@ -367,6 +378,19 @@ internal sealed class SystemLdapConnectionAdapter : ILdapConnectionAdapter
             }
         }
         return groups;
+    }
+
+    /// <summary>
+    /// Maps <c>userAccountControl</c> to an account status. A missing or non-integer value is
+    /// <see cref="LdapAccountStatus.Unknown"/>, never active, so it cannot extend authorization.
+    /// </summary>
+    internal static LdapAccountStatus ParseAccountStatus(string? userAccountControl)
+    {
+        const int accountDisable = 0x2;
+        if (!int.TryParse(userAccountControl, NumberStyles.Integer, CultureInfo.InvariantCulture,
+                out var flags))
+            return LdapAccountStatus.Unknown;
+        return (flags & accountDisable) == 0 ? LdapAccountStatus.Active : LdapAccountStatus.Disabled;
     }
 
     internal static string SidToFilterValue(string subject)
@@ -576,7 +600,8 @@ internal sealed class SystemLdapConnectionAdapter : ILdapConnectionAdapter
         string legacyExternalId,
         LdapDirectorySnapshot? authoritativeSnapshot)
     {
-        if (authoritativeSnapshot is null || !authoritativeSnapshot.IsEnabled)
+        if (authoritativeSnapshot is null
+            || authoritativeSnapshot.AccountStatus != LdapAccountStatus.Active)
             return null;
         if (!string.Equals(
                 authoritativeSnapshot.Subject, subject, StringComparison.OrdinalIgnoreCase))

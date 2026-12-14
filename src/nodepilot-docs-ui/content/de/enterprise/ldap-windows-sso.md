@@ -171,6 +171,7 @@ OIDC-Correlation, Nonce und serverseitige Tickets werden mit ASP.NET Core Data P
 - Eine lokal durch einen Admin gesetzte Deaktivierung ist sticky: weder ein gesunder AD-Snapshot noch SCIM `active=true` reaktiviert das Konto automatisch. Dafür ist die explizite Admin-Reaktivierung erforderlich.
 - Gelöschte externe Identitäten bleiben als Tombstone erhalten und können nur explizit durch einen Admin reaktiviert werden.
 - Ein All-Not-Found-Sync für sämtliche bekannten AD-Identitäten wird als fehlerhafte `BaseDn`/Search-Berechtigung verworfen und erzeugt keine Massen-Tombstones. Access bleibt nach dem Freshness-Limit trotzdem fail-closed.
+- Kann das Dienstkonto `userAccountControl` eines Kontos nicht lesen oder ist der Wert ungültig, gilt der Kontostatus als unbekannt, nie als aktiv. Der Sync markiert den Benutzer mit `AccountStatusUnknown`, schreibt eine Warnung ins Log und verlängert die zuletzt bestätigte Autorisierung nicht; der Zugriff endet fail-closed mit dem Freshness-Limit. Logins dieses Kontos werden abgelehnt. Behebung: dem Dienstkonto Leserecht auf `userAccountControl` geben.
 - Bei aktivem LDAP, Windows, OIDC oder SCIM startet eine bestehende Datenbank nur mit einem aktiven lokalen Break-Glass-Admin. Eine leere Installation bleibt für den einmaligen lokalen Bootstrap startfähig.
 
 ## Kerberos und HAProxy

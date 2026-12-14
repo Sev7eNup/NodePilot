@@ -1056,7 +1056,7 @@ public class AuthController : ControllerBase
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { message = "Windows authentication cannot verify current directory authorization." });
         }
-        if (snapshot is null || !snapshot.IsEnabled
+        if (snapshot is null || snapshot.AccountStatus != LdapAccountStatus.Active
             || !string.Equals(snapshot.Subject, sid, StringComparison.OrdinalIgnoreCase))
         {
             await _audit.LogAsync(AuditActions.LoginFailed, "User", null,

@@ -140,8 +140,14 @@ public sealed class DirectorySynchronizationService(
             if (result.Skipped) continue;
             if (result.FailedLookup)
             {
-                logger.LogWarning(lookup?.Error,
-                    "Directory sync failed for user {UserId}", result.UserId);
+                if (lookup?.Snapshot is { AccountStatus: LdapAccountStatus.Unknown })
+                    logger.LogWarning(
+                        "Directory sync could not verify the AD account status of user {UserId}; " +
+                        "authorization is not extended. Verify the service account can read userAccountControl.",
+                        result.UserId);
+                else
+                    logger.LogWarning(lookup?.Error,
+                        "Directory sync failed for user {UserId}", result.UserId);
                 continue;
             }
             if (result.SecurityChanged)
@@ -199,6 +205,15 @@ public sealed class DirectorySynchronizationService(
         }
 
         var snapshot = state.Lookup.Snapshot;
+        // An unverified account status must not extend the last verified authorization:
+        // keep the freshness timestamp so access expires fail-closed at the staleness ceiling.
+        if (snapshot is { AccountStatus: LdapAccountStatus.Unknown })
+        {
+            user.DirectorySyncStatus = "AccountStatusUnknown";
+            await db.SaveChangesAsync(ct);
+            return new SyncAttemptResult(
+                false, false, true, user.Id, false, [], null);
+        }
         var oldGroups = await db.DirectoryMemberships
             .Where(membership => membership.UserId == user.Id
                               && membership.Authority == ExternalIdentity.ActiveDirectoryAuthority)
@@ -213,7 +228,7 @@ public sealed class DirectorySynchronizationService(
             .Where(group => !string.IsNullOrWhiteSpace(group))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var assigned = allowedGroups.Count > 0 && desiredGroups.Overlaps(allowedGroups);
-        var directoryAllowsAccess = snapshot is { IsEnabled: true } && assigned;
+        var directoryAllowsAccess = snapshot is { AccountStatus: LdapAccountStatus.Active } && assigned;
         var locallySuspended = !user.IsActive && directoryAllowsAccess;
         var desiredActive = user.IsActive && directoryAllowsAccess;
         var desiredTombstone = snapshot is null;
@@ -234,7 +249,7 @@ public sealed class DirectorySynchronizationService(
         user.LastDirectorySyncAt = state.AttemptTime;
         user.DirectorySyncStatus = snapshot is null
             ? "Missing"
-            : !snapshot.IsEnabled
+            : snapshot.AccountStatus == LdapAccountStatus.Disabled
                 ? "Disabled"
                 : !assigned
                     ? "AccessRevoked"
@@ -310,6 +325,8 @@ public sealed class DirectorySynchronizationService(
         if (user is null || user.IsTombstoned) return true;
         if (state.Lookup is null || state.Lookup.Error is not null || state.RejectNotFound)
             return user.DirectorySyncStatus == "Failed";
+        if (state.Lookup.Snapshot is { AccountStatus: LdapAccountStatus.Unknown })
+            return user.DirectorySyncStatus == "AccountStatusUnknown";
         return user.LastDirectorySyncAt == state.AttemptTime;
     }
 

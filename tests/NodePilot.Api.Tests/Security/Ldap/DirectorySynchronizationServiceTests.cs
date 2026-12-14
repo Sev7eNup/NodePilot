@@ -55,7 +55,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         await _db.SaveChangesAsync();
         var adapter = new FakeLdapConnectionAdapter
         {
-            Snapshot = new LdapDirectorySnapshot(subject, true, user.Username, user.Username, [newGroup]),
+            Snapshot = new LdapDirectorySnapshot(subject, LdapAccountStatus.Active, user.Username, user.Username, [newGroup]),
         };
         var options = Options(newGroup, (newGroup, UserRole.Operator));
 
@@ -99,7 +99,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
                 {
                     [subject] = null,
                     [canarySubject] = new LdapDirectorySnapshot(
-                        canarySubject, true, canary.Username, canary.Username,
+                        canarySubject, LdapAccountStatus.Active, canary.Username, canary.Username,
                         ["S-1-5-21-1-2-3-2001"]),
                 },
             }, Options("S-1-5-21-1-2-3-2001"))
@@ -161,6 +161,75 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Sync_UnknownAccountStatus_DoesNotExtendAuthorization()
+    {
+        const string subject = "S-1-5-21-1-2-3-1001";
+        const string oldGroup = "S-1-5-21-1-2-3-2001";
+        const string newGroup = "S-1-5-21-1-2-3-2002";
+        var previous = DateTime.UtcNow.AddMinutes(-10);
+        var user = ExternalUser(subject, UserRole.Admin);
+        user.LastDirectorySyncAt = previous;
+        var session = ActiveSession(user);
+        _db.AddRange(user, new ExternalIdentity
+        {
+            Id = Guid.NewGuid(), UserId = user.Id,
+            Authority = ExternalIdentity.ActiveDirectoryAuthority, Subject = subject,
+        }, new DirectoryMembership
+        {
+            UserId = user.Id, Authority = ExternalIdentity.ActiveDirectoryAuthority,
+            GroupKey = oldGroup, LastSeenAt = previous,
+        }, session);
+        await _db.SaveChangesAsync();
+        var adapter = new FakeLdapConnectionAdapter
+        {
+            Snapshot = new LdapDirectorySnapshot(
+                subject, LdapAccountStatus.Unknown, user.Username, user.Username, [newGroup]),
+        };
+
+        (await Service(adapter, Options(newGroup, (newGroup, UserRole.Operator)))
+            .SyncOnceAsync(default)).Should().Be(0);
+
+        _db.ChangeTracker.Clear();
+        var persisted = await _db.Users.SingleAsync(u => u.Id == user.Id);
+        persisted.LastDirectorySyncAt.Should().Be(previous);
+        persisted.DirectorySyncStatus.Should().Be("AccountStatusUnknown");
+        persisted.Role.Should().Be(UserRole.Admin);
+        persisted.SecurityStamp.Should().Be(0);
+        (await _db.DirectoryMemberships.SingleAsync(m => m.UserId == user.Id))
+            .Should().Match<DirectoryMembership>(m => m.GroupKey == oldGroup && m.LastSeenAt == previous);
+        (await _db.AuthSessions.SingleAsync(s => s.Id == session.Id)).RevokedAt.Should().BeNull();
+        (await _db.AuditLog.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Sync_DisabledAccount_DeactivatesUserAndRevokesSessions()
+    {
+        const string subject = "S-1-5-21-1-2-3-1001";
+        const string allowedGroup = "S-1-5-21-1-2-3-2001";
+        var user = ExternalUser(subject, UserRole.Operator);
+        var session = ActiveSession(user);
+        _db.AddRange(user, new ExternalIdentity
+        {
+            Id = Guid.NewGuid(), UserId = user.Id,
+            Authority = ExternalIdentity.ActiveDirectoryAuthority, Subject = subject,
+        }, session);
+        await _db.SaveChangesAsync();
+        var adapter = new FakeLdapConnectionAdapter
+        {
+            Snapshot = new LdapDirectorySnapshot(
+                subject, LdapAccountStatus.Disabled, user.Username, user.Username, [allowedGroup]),
+        };
+
+        await Service(adapter, Options(allowedGroup)).SyncOnceAsync(default);
+
+        _db.ChangeTracker.Clear();
+        var persisted = await _db.Users.SingleAsync(u => u.Id == user.Id);
+        persisted.IsActive.Should().BeFalse();
+        persisted.DirectorySyncStatus.Should().Be("Disabled");
+        (await _db.AuthSessions.SingleAsync(s => s.Id == session.Id)).RevokedAt.Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Sync_HealthyDirectory_DoesNotUndoExplicitLocalSuspension()
     {
         const string subject = "S-1-5-21-1-2-3-1001";
@@ -176,7 +245,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var adapter = new FakeLdapConnectionAdapter
         {
             Snapshot = new LdapDirectorySnapshot(
-                subject, true, user.Username, user.Username, [allowedGroup]),
+                subject, LdapAccountStatus.Active, user.Username, user.Username, [allowedGroup]),
         };
 
         await Service(adapter, Options(allowedGroup)).SyncOnceAsync(default);
@@ -305,7 +374,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var cluster = new MutableCluster { IsLeader = true, LeaseEpoch = 7 };
         var adapter = new FakeLdapConnectionAdapter
         {
-            Snapshot = new LdapDirectorySnapshot(subject, true, user.Username, user.Username, [group]),
+            Snapshot = new LdapDirectorySnapshot(subject, LdapAccountStatus.Active, user.Username, user.Username, [group]),
             OnLookup = () => { cluster.IsLeader = false; cluster.LeaseEpoch = 8; },
         };
 
@@ -340,7 +409,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var adapter = new FakeLdapConnectionAdapter
         {
             Snapshot = new LdapDirectorySnapshot(
-                subject, true, user.Username, user.Username, [group]),
+                subject, LdapAccountStatus.Active, user.Username, user.Username, [group]),
             OnLookup = () => _db.ClusterLeaders
                 .Where(lease => lease.Resource == "primary")
                 .ExecuteUpdate(setters => setters
@@ -398,7 +467,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
             });
         var adapter = new FakeLdapConnectionAdapter
         {
-            Snapshot = new LdapDirectorySnapshot(subject, true, user.Username, user.Username, [group]),
+            Snapshot = new LdapDirectorySnapshot(subject, LdapAccountStatus.Active, user.Username, user.Username, [group]),
         };
 
         (await Service(
@@ -447,7 +516,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var adapter = new FakeLdapConnectionAdapter
         {
             Snapshot = new LdapDirectorySnapshot(
-                subject, true, user.Username, user.Username, [newGroup]),
+                subject, LdapAccountStatus.Active, user.Username, user.Username, [newGroup]),
         };
         var engine = new Mock<IWorkflowEngine>();
         engine.Setup(candidate => candidate.CancelAsync(

@@ -1,8 +1,17 @@
 namespace NodePilot.Api.Security.Ldap;
 
+/// <summary>AD account state read from <c>userAccountControl</c>.</summary>
+public enum LdapAccountStatus
+{
+    /// <summary>The attribute was missing or not an integer; the state is not verified.</summary>
+    Unknown = 0,
+    Active,
+    Disabled,
+}
+
 public sealed record LdapDirectorySnapshot(
     string Subject,
-    bool IsEnabled,
+    LdapAccountStatus AccountStatus,
     string Upn,
     string DisplayName,
     IReadOnlyList<string> GroupSids);
