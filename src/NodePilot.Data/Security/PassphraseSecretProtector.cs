@@ -13,16 +13,16 @@ namespace NodePilot.Data.Security;
 ///
 /// <para>
 /// Key separation (ADR 0001 item K14): the passphrase goes through PBKDF2-SHA256 into a single
-/// 256-bit master secret, then splits via HKDF-Expand into three independent subkeys:
-/// <c>encKey</c> (AES-256-GCM for the per-field <c>$enc</c> blobs), <c>macKey</c> (whole-file
-/// HMAC-SHA256 over the canonical JSON), and <c>verifierKey</c> (encrypts a known token so a
-/// wrong passphrase is detected before any write). Each PBKDF2 output serves only one purpose.
+/// 256-bit master secret, then splits via HKDF-Expand into two independent subkeys:
+/// <c>encKey</c> (AES-256-GCM for the payload, the <c>$enc</c> fields and the
+/// <c>$encDefinition</c> envelopes) and <c>verifierKey</c> (encrypts a known token so a wrong
+/// passphrase is detected before any write). Each PBKDF2 output serves only one purpose.
 /// </para>
 ///
 /// <para>
 /// The <see cref="ISecretProtector"/> surface (<see cref="Protect"/> / <see cref="Unprotect"/>)
-/// covers only per-field encryption with <c>encKey</c>; the MAC and verifier are exposed as
-/// concrete members since they have no meaning for the generic at-rest abstraction. Wire format
+/// covers only encryption with <c>encKey</c>; the verifier is exposed as concrete members since
+/// it has no meaning for the generic at-rest abstraction. Wire format
 /// of a field blob matches <see cref="AesGcmSecretProtector"/>:
 /// <c>[1 byte version=0x01] [12 byte nonce] [N byte ciphertext] [16 byte tag]</c>.
 /// </para>
@@ -35,9 +35,8 @@ public sealed class PassphraseSecretProtector : ISecretProtector
 
     private const int KeySize = 32;     // 256-bit subkeys
 
-    // Distinct HKDF info labels keep the three derived subkeys cryptographically independent.
+    // Distinct HKDF info labels keep the derived subkeys cryptographically independent.
     private static readonly byte[] EncInfo = "nodepilot-backup/v1/enc"u8.ToArray();
-    private static readonly byte[] MacInfo = "nodepilot-backup/v1/mac"u8.ToArray();
     private static readonly byte[] VerifierInfo = "nodepilot-backup/v1/verifier"u8.ToArray();
 
     // A fixed token encrypted under verifierKey. Restore decrypts it before touching the DB;
@@ -45,15 +44,13 @@ public sealed class PassphraseSecretProtector : ISecretProtector
     private static readonly byte[] VerifierToken = "nodepilot-system-backup/v1/verifier-ok"u8.ToArray();
 
     private readonly byte[] _encKey;
-    private readonly byte[] _macKey;
     private readonly byte[] _verifierKey;
 
     public string ProviderName => "PassphraseAesGcm";
 
-    private PassphraseSecretProtector(byte[] encKey, byte[] macKey, byte[] verifierKey)
+    private PassphraseSecretProtector(byte[] encKey, byte[] verifierKey)
     {
         _encKey = encKey;
-        _macKey = macKey;
         _verifierKey = verifierKey;
     }
 
@@ -61,7 +58,7 @@ public sealed class PassphraseSecretProtector : ISecretProtector
     public static byte[] GenerateSalt() => RandomNumberGenerator.GetBytes(SaltSize);
 
     /// <summary>
-    /// Derives the three subkeys from <paramref name="passphrase"/> + <paramref name="salt"/>.
+    /// Derives the subkeys from <paramref name="passphrase"/> + <paramref name="salt"/>.
     /// Both export (fresh salt) and restore (salt read from the file header) call this.
     /// </summary>
     public static PassphraseSecretProtector Derive(string passphrase, byte[] salt, int iterations = DefaultIterations)
@@ -80,9 +77,8 @@ public sealed class PassphraseSecretProtector : ISecretProtector
         {
             // master is already random, so HKDF-Expand (no extract salt) suffices.
             var enc = HKDF.Expand(HashAlgorithmName.SHA256, master, KeySize, EncInfo);
-            var mac = HKDF.Expand(HashAlgorithmName.SHA256, master, KeySize, MacInfo);
             var ver = HKDF.Expand(HashAlgorithmName.SHA256, master, KeySize, VerifierInfo);
-            return new PassphraseSecretProtector(enc, mac, ver);
+            return new PassphraseSecretProtector(enc, ver);
         }
         finally
         {
@@ -100,23 +96,6 @@ public sealed class PassphraseSecretProtector : ISecretProtector
     {
         var plain = DecryptGcm(_encKey, blob);
         return Encoding.UTF8.GetString(plain);
-    }
-
-    /// <summary>
-    /// HMAC-SHA256 over the canonical file bytes using the dedicated <c>macKey</c> (ADR 0001 K5).
-    /// </summary>
-    public byte[] ComputeMac(byte[] canonicalBytes)
-    {
-        ArgumentNullException.ThrowIfNull(canonicalBytes);
-        return HMACSHA256.HashData(_macKey, canonicalBytes);
-    }
-
-    /// <summary>Constant-time comparison of a recomputed MAC against the stored one.</summary>
-    public bool VerifyMac(byte[] canonicalBytes, byte[] expectedMac)
-    {
-        ArgumentNullException.ThrowIfNull(expectedMac);
-        var actual = ComputeMac(canonicalBytes);
-        return CryptographicOperations.FixedTimeEquals(actual, expectedMac);
     }
 
     /// <summary>

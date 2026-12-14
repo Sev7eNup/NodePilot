@@ -1,6 +1,7 @@
 # ADR 0008 - Modular System-Alert Sources, Observations & Policies
 
-**Status:** Accepted — 2026-07-10
+**Status:** Accepted — 2026-07-10 · Amended — 2026-11-29 (custom rules keep the static event-field
+catalog and its name parity test)
 **Scope:** Alerting subsystem — how NodePilot models the built-in alert producers (backlog, machine
 health, execution results, …) and how operators configure alerting on top of them.
 

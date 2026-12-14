@@ -3,10 +3,11 @@
   Judges the NodePilot test suite against suite-manifest.json.
 
 .DESCRIPTION
-  The suite has two contracts and they cannot be judged the same way:
+  The suite has three contracts, and positive and negative cannot be judged the same way:
 
     positive  every step succeeds, so the execution must end Succeeded. The assertions
               live inside the workflow: a mismatched value throws in the assert node.
+    invasive  judged like positive; these workflows only exist on hosts that enabled them.
     negative  the workflow deliberately fails, so the execution must end Failed AND the
               set of failed step ids must be exactly the set the manifest declares. A run
               that fails for some other reason is a suite defect, not a passing negative.

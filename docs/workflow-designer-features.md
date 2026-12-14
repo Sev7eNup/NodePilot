@@ -126,23 +126,53 @@ Applying a proposal changes the canvas, followed by the normal save and publish 
 The script editor also supports AI generation. Configuration and data sharing are
 described under [AI features](ai-features.md).
 
-## Common shortcuts
+## Keyboard shortcuts
+
+`Ctrl` is `Cmd` on macOS. While a text field has focus, only `Esc`, `Ctrl+S`, `Ctrl+Shift+S`,
+`Ctrl+F`, `Ctrl+H`, `Ctrl+P`, `Ctrl+Shift+P` and `Ctrl+Alt+P` stay active.
 
 | Shortcut | Action |
 |---|---|
+| `?` / `Esc` | Toggle the help overlay; close overlays or cancel a detached edge end. |
 | `Ctrl+S` | Save. |
 | `Ctrl+E` / `Ctrl+U` | Acquire or release the edit lock. Releasing asks before it discards unsaved changes. |
 | `Ctrl+Shift+S` | Publish, enable or disable, depending on state. |
 | `Ctrl+Enter` | Run. |
-| `Ctrl+Shift+Enter` | Debug run, Expert mode. |
 | `Ctrl+Shift+X` | Cancel run. |
 | `Ctrl+F` / `Ctrl+Shift+P` | Search nodes or open the command palette. |
 | `Ctrl+P` | Switch workflows. |
+| `Ctrl+A` | Select all. |
 | `Ctrl+C` / `Ctrl+V` / `Ctrl+D` | Copy, paste or duplicate. |
-| `Ctrl+Z` / `Ctrl+Y` | Undo or redo. |
+| `Delete` / `Backspace` | Delete the selection, with write permission. |
+| `Ctrl+Z` / `Ctrl+Y` or `Ctrl+Shift+Z` | Undo or redo. |
 | `Ctrl+Shift+T` | Tidy the layout. |
-| `Ctrl+Shift+L` | Open lint findings. |
+| `Ctrl+Shift+L` | Show or hide the lint panel. |
+| `Ctrl+Alt+P` | Export the canvas as PNG. |
 | `Home` / `F11` | Fit all nodes or toggle fullscreen. |
 
-Left-drag selects an area, middle/right-drag pans, and Shift-click extends the selection.
-The help overlay provides the full shortcut reference.
+Expert mode adds:
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Shift+Enter` | Debug run. |
+| `Ctrl+Shift+U` | Force-release another user's lock, Admin only. |
+| `Ctrl+G` | Group the selection. |
+| `Ctrl+H` | Find and replace. |
+| `Ctrl+Shift+E` | Zoom to the selection. |
+| `Tab` / `Shift+Tab` | Select the next or previous connected node. |
+| Arrow keys / `Shift`+arrow keys | Move the selected nodes by 10 px or 1 px. |
+| `Ctrl+Shift+O` | Restore the original layout. |
+| `Ctrl+Shift+D` | Compare with a version. |
+| `Ctrl+Shift+R` | Run or clear the simulation. |
+| `Ctrl+Alt+X` | Clear the activity-type filter. |
+| `A` / `R` / `G` | Toggle edge animation, cycle edge routing or toggle snap-to-grid. |
+| `M` / `H` / `C` | Toggle machine colouring, the failure heatmap or the critical path. |
+| `D` / `B` | Toggle disabled or breakpoint on the selected activities. |
+| `Ctrl+Shift+N` | Switch between the classic and card node view. |
+| `Ctrl+]` / `Ctrl+[` | Increase or decrease the edge width. |
+| `Ctrl+Shift+>` / `Ctrl+Shift+<` | Increase or decrease the node size. |
+| `Ctrl+Alt+.` / `Ctrl+Alt+,` | Increase or decrease the label font size. |
+| `Ctrl+Shift+J` | Export as JSON. |
+| `Ctrl+Shift+1` … `Ctrl+Shift+5` | Open Workflows, Executions, Machines, Global Variables or Audit. |
+
+Left-drag selects an area, middle/right-drag pans, and Shift- or Ctrl-click extends the selection.
