@@ -57,6 +57,12 @@ public sealed class FakeLdapConnectionAdapter : ILdapConnectionAdapter
     /// <summary>Hook invoked on every lookup to inject leadership changes mid-sync.</summary>
     public Action? OnLookup { get; set; }
 
+    /// <summary>
+    /// Async hook awaited on every lookup, after the sync pass started and before its
+    /// snapshot is applied (e.g. a sign-in that commits a newer observation).
+    /// </summary>
+    public Func<Task>? OnLookupAsync { get; set; }
+
     public Task<LdapAuthResult?> AuthenticateAsync(string upn, string password, CancellationToken ct)
     {
         Calls++;
@@ -70,13 +76,13 @@ public sealed class FakeLdapConnectionAdapter : ILdapConnectionAdapter
         return Task.FromResult(Result);
     }
 
-    public Task<LdapDirectorySnapshot?> LookupBySubjectAsync(string subject, CancellationToken ct)
+    public async Task<LdapDirectorySnapshot?> LookupBySubjectAsync(string subject, CancellationToken ct)
     {
         OnLookup?.Invoke();
+        if (OnLookupAsync is not null) await OnLookupAsync();
         if (ThrowInfrastructureOnLookup) throw new LdapInfrastructureException("offline");
-        return Task.FromResult(
-            Snapshots is not null && Snapshots.TryGetValue(subject, out var snapshot)
-                ? snapshot
-                : Snapshot);
+        return Snapshots is not null && Snapshots.TryGetValue(subject, out var snapshot)
+            ? snapshot
+            : Snapshot;
     }
 }

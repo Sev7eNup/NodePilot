@@ -165,6 +165,7 @@ OIDC correlation, nonce and server-side tickets are protected with ASP.NET Core 
 - Groups exist as server-side membership snapshots and are not written into the JWT or the cookie. Folder group permissions use those snapshots.
 - Folder group permissions are namespaced with `PrincipalAuthority` + `PrincipalKey`. AD SIDs and identically named OIDC/SCIM group IDs therefore cannot inherit permissions across providers.
 - The AD sync runs every five minutes by default. A group revocation, a deactivation or a tombstone revokes sessions and also blocks scheduled jobs and triggers, at the latest after the maximum authorization staleness of 15 minutes.
+- If a user signs in after a sync pass has read the directory, that pass skips the user, so its older read cannot restore a group or role the sign-in already removed. The next pass catches up.
 - A deactivation set locally by an admin is sticky: neither a healthy AD snapshot nor SCIM `active=true` reactivates the account automatically. Explicit admin reactivation is required for that.
 - Deleted external identities are retained as a tombstone and can only be reactivated explicitly by an admin.
 - An all-not-found sync across every known AD identity is discarded as a broken `BaseDn`/search permission and creates no mass tombstones. Access still remains fail-closed after the freshness limit.

@@ -167,6 +167,7 @@ OIDC-Correlation, Nonce und serverseitige Tickets werden mit ASP.NET Core Data P
 - Gruppen liegen als serverseitige Membership-Snapshots vor und werden nicht in JWT oder Cookie geschrieben. Folder-Gruppenrechte nutzen diese Snapshots.
 - Folder-Gruppenrechte sind mit `PrincipalAuthority` + `PrincipalKey` namespaced. AD-SIDs und gleichlautende OIDC-/SCIM-Gruppen-IDs können dadurch keine Rechte zwischen Providern erben.
 - Der AD-Sync läuft standardmäßig alle fünf Minuten. Ein Gruppenentzug, eine Deaktivierung oder ein Tombstone widerruft Sessions und blockiert auch geplante Jobs und Trigger spätestens nach der maximalen Autorisierungs-Staleness von 15 Minuten.
+- Meldet sich ein Benutzer an, nachdem ein Sync-Pass das Verzeichnis gelesen hat, überspringt dieser Pass den Benutzer. Sein älterer Stand kann so keine Gruppe und keine Rolle wiederherstellen, die die Anmeldung bereits entfernt hat. Der nächste Pass holt den Stand nach.
 - Eine lokal durch einen Admin gesetzte Deaktivierung ist sticky: weder ein gesunder AD-Snapshot noch SCIM `active=true` reaktiviert das Konto automatisch. Dafür ist die explizite Admin-Reaktivierung erforderlich.
 - Gelöschte externe Identitäten bleiben als Tombstone erhalten und können nur explizit durch einen Admin reaktiviert werden.
 - Ein All-Not-Found-Sync für sämtliche bekannten AD-Identitäten wird als fehlerhafte `BaseDn`/Search-Berechtigung verworfen und erzeugt keine Massen-Tombstones. Access bleibt nach dem Freshness-Limit trotzdem fail-closed.
