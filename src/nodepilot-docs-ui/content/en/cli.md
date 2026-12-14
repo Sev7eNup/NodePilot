@@ -427,7 +427,7 @@ np settings test smtp --file ./smtp-probe.json
 np settings test llm --file ./llm-probe.json
 ```
 
-`smtp-probe.json` (an envelope whose inner `settings` is the server-side `SmtpSettingsDto`; `********` or `__unchanged__` keeps the stored password):
+`smtp-probe.json` (an envelope whose inner `settings` is the server-side `SmtpSettingsDto`; `********` or `__unchanged__` keeps the stored password, but only for the saved host and port — another server needs the password in plain text, otherwise `400 STORED_SECRET_DESTINATION_CHANGED`; the same applies to a stored LLM key and the profile's saved base URL):
 
 ```json
 { "settings": { "Host": "smtp.internal", "Port": 587, "Username": "alerts", "Password": "********",

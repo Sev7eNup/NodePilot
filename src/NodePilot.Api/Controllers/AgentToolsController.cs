@@ -50,8 +50,10 @@ public sealed class AgentToolsController(NodePilotDbContext db, ISecretProtector
             return BadRequest(new { message = "MCP arguments or secret values exceed their limits." });
         var row = await db.AgentMcpServers.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (row is not null && request.UpdatedAt != row.UpdatedAt) return Conflict(new { message = "MCP server was changed. Reload before saving." });
+        // Kept secrets stay bound to their destination; for stdio the arguments decide what the command runs.
         if (row?.ProtectedSecrets is not null && request.Secrets is null
-            && (row.Endpoint != request.Endpoint || row.Command != request.Command || row.Transport != request.Transport))
+            && (row.Endpoint != request.Endpoint || row.Command != request.Command || row.Transport != request.Transport
+                || !(JsonSerializer.Deserialize<string[]>(row.ArgumentsJson) ?? []).SequenceEqual(request.Arguments)))
             return BadRequest(new { message = "Supply credentials again, or clear them, when changing the MCP destination." });
         if (row is null) { row = new AgentMcpServer { Id = id }; db.AgentMcpServers.Add(row); }
         row.Name = request.Name.Trim(); row.Enabled = request.Enabled; row.Transport = request.Transport;

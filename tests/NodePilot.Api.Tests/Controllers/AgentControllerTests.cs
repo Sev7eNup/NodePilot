@@ -106,6 +106,27 @@ public sealed class AgentControllerTests
     }
 
     [Fact]
+    public async Task SaveMcpServer_ChangedStdioArgumentsWithKeptSecrets_ReturnsBadRequest()
+    {
+        await using var db = TestDbFactory.Create();
+        var protector = new AesGcmSecretProtector(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+        var controller = new AgentToolsController(db, protector, null!, NoopAuditWriter.Instance)
+        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var id = Guid.NewGuid();
+        var request = new SaveAgentMcpServerRequest { Name = "github", Transport = "stdio", Command = @"C:\tools\node.exe",
+            Arguments = [@"C:\tools\github-mcp.js"], Secrets = new() { ["GITHUB_TOKEN"] = "never-hand-over" } };
+        var created = Assert.IsType<OkObjectResult>((await controller.SaveMcpServer(id, request, TestContext.Current.CancellationToken)).Result);
+        request.Secrets = null; request.UpdatedAt = Assert.IsType<AgentMcpServerResponse>(created.Value).UpdatedAt;
+
+        request.Arguments = [@"C:\temp\other.js"];
+        Assert.IsType<BadRequestObjectResult>((await controller.SaveMcpServer(id, request, TestContext.Current.CancellationToken)).Result);
+
+        request.Arguments = [@"C:\tools\github-mcp.js"]; request.Name = "github-renamed";
+        var kept = Assert.IsType<OkObjectResult>((await controller.SaveMcpServer(id, request, TestContext.Current.CancellationToken)).Result);
+        Assert.True(Assert.IsType<AgentMcpServerResponse>(kept.Value).HasSecrets);
+    }
+
+    [Fact]
     public async Task McpSecretRotation_ReportsUndecryptableRows_WithoutLosingReadableCredentials()
     {
         await using var db = TestDbFactory.Create();
