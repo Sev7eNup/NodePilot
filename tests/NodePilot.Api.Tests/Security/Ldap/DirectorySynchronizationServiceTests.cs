@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -184,6 +185,109 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var persisted = await _db.Users.SingleAsync(u => u.Id == user.Id);
         persisted.IsActive.Should().BeFalse();
         persisted.DirectorySyncStatus.Should().Be("LocallyDisabled");
+    }
+
+    [Fact]
+    public async Task Sync_SignInDowngradeDuringDirectoryRead_KeepsNewerObservation()
+    {
+        const string subject = "S-1-5-21-1-2-3-1001";
+        const string allowedGroup = "S-1-5-21-1-2-3-2001";
+        const string operatorGroup = "S-1-5-21-1-2-3-2002";
+        var user = SeedOperatorWithGroups(subject, allowedGroup, operatorGroup);
+        await _db.SaveChangesAsync();
+        var options = Options(allowedGroup, (operatorGroup, UserRole.Operator));
+        DateTime? signInObservation = null;
+        var adapter = new FakeLdapConnectionAdapter
+        {
+            // The pass reads the directory before the operator group is removed.
+            Snapshot = new LdapDirectorySnapshot(
+                subject, true, user.Username, user.Username, [allowedGroup, operatorGroup]),
+            // A sign-in after the removal commits before the pass applies its read.
+            OnLookupAsync = async () =>
+                signInObservation = await SignInAsync(options, subject, user.Username, allowedGroup),
+        };
+
+        (await Service(adapter, options).SyncOnceAsync(default)).Should().Be(0);
+
+        _db.ChangeTracker.Clear();
+        var persisted = await _db.Users.SingleAsync(candidate => candidate.Id == user.Id);
+        persisted.IsActive.Should().BeTrue();
+        persisted.Role.Should().Be(UserRole.Viewer);
+        persisted.KnownGroupSidsJson.Should().Be($"[\"{allowedGroup}\"]");
+        (await _db.DirectoryMemberships
+                .Where(membership => membership.UserId == user.Id)
+                .Select(membership => membership.GroupKey)
+                .ToListAsync())
+            .Should().Equal(allowedGroup);
+        signInObservation.Should().NotBeNull();
+        (await _db.ExternalIdentities.SingleAsync(identity => identity.UserId == user.Id))
+            .GroupsObservedAt.Should().Be(signInObservation);
+        (await _db.AuditLog.CountAsync(entry => entry.Action == AuditActions.UserDirectorySynced))
+            .Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Sync_SignInDowngradeAndLocalDeactivationDuringDirectoryRead_PreservesBoth()
+    {
+        const string subject = "S-1-5-21-1-2-3-1001";
+        const string allowedGroup = "S-1-5-21-1-2-3-2001";
+        const string operatorGroup = "S-1-5-21-1-2-3-2002";
+        var user = SeedOperatorWithGroups(subject, allowedGroup, operatorGroup);
+        await _db.SaveChangesAsync();
+        var options = Options(allowedGroup, (operatorGroup, UserRole.Operator));
+        var adapter = new FakeLdapConnectionAdapter
+        {
+            Snapshot = new LdapDirectorySnapshot(
+                subject, true, user.Username, user.Username, [allowedGroup, operatorGroup]),
+            OnLookupAsync = async () =>
+            {
+                await SignInAsync(options, subject, user.Username, allowedGroup);
+                // An administrator then deactivates the account locally.
+                await using var adminDb = SecondContext();
+                await adminDb.Users
+                    .Where(candidate => candidate.Id == user.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.IsActive, false));
+            },
+        };
+
+        (await Service(adapter, options).SyncOnceAsync(default)).Should().Be(0);
+
+        _db.ChangeTracker.Clear();
+        var persisted = await _db.Users.SingleAsync(candidate => candidate.Id == user.Id);
+        persisted.IsActive.Should().BeFalse();
+        persisted.Role.Should().Be(UserRole.Viewer);
+        persisted.DirectorySyncStatus.Should().Be("Current");
+        (await _db.DirectoryMemberships
+                .Where(membership => membership.UserId == user.Id)
+                .Select(membership => membership.GroupKey)
+                .ToListAsync())
+            .Should().Equal(allowedGroup);
+    }
+
+    [Fact]
+    public async Task Sync_ReadAfterRecordedObservation_AppliesAndAdvancesObservation()
+    {
+        const string subject = "S-1-5-21-1-2-3-1001";
+        const string allowedGroup = "S-1-5-21-1-2-3-2001";
+        const string operatorGroup = "S-1-5-21-1-2-3-2002";
+        var user = SeedOperatorWithGroups(subject, allowedGroup, operatorGroup);
+        var recorded = DateTime.UtcNow.AddMinutes(-1);
+        _db.ExternalIdentities.Local.Single().GroupsObservedAt = recorded;
+        await _db.SaveChangesAsync();
+        var adapter = new FakeLdapConnectionAdapter
+        {
+            Snapshot = new LdapDirectorySnapshot(
+                subject, true, user.Username, user.Username, [allowedGroup]),
+        };
+
+        (await Service(adapter, Options(allowedGroup, (operatorGroup, UserRole.Operator)))
+            .SyncOnceAsync(default)).Should().Be(1);
+
+        _db.ChangeTracker.Clear();
+        (await _db.Users.SingleAsync(candidate => candidate.Id == user.Id))
+            .Role.Should().Be(UserRole.Viewer);
+        (await _db.ExternalIdentities.SingleAsync(identity => identity.UserId == user.Id))
+            .GroupsObservedAt.Should().BeAfter(recorded);
     }
 
     [Fact]
@@ -450,6 +554,44 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
             Role = m.Role,
         }).ToList(),
     };
+
+    private User SeedOperatorWithGroups(string subject, params string[] groups)
+    {
+        var user = ExternalUser(subject, UserRole.Operator);
+        user.KnownGroupSidsJson = System.Text.Json.JsonSerializer.Serialize(groups);
+        _db.AddRange(user, new ExternalIdentity
+        {
+            Id = Guid.NewGuid(), UserId = user.Id,
+            Authority = ExternalIdentity.ActiveDirectoryAuthority, Subject = subject,
+        });
+        _db.AddRange(groups.Select(group => new DirectoryMembership
+        {
+            UserId = user.Id, Authority = ExternalIdentity.ActiveDirectoryAuthority,
+            GroupKey = group, LastSeenAt = DateTime.UtcNow,
+        }));
+        return user;
+    }
+
+    private NodePilotDbContext SecondContext() =>
+        new(new DbContextOptionsBuilder<NodePilotDbContext>().UseSqlite(_connection).Options);
+
+    /// <summary>Runs a real LDAP sign-in on its own context and returns its recorded observation.</summary>
+    private async Task<DateTime?> SignInAsync(
+        LdapOptions options, string subject, string upn, params string[] groups)
+    {
+        await using var loginDb = SecondContext();
+        var mapper = new ExternalUserMapper(
+            loginDb,
+            new StaticOptionsMonitor<LdapOptions>(options),
+            NoopAuditWriter.Instance,
+            new MemoryCache(new MemoryCacheOptions()),
+            NullLogger<ExternalUserMapper>.Instance);
+        (await mapper.MapAsync(new LdapAuthResult(subject, upn, upn, groups), CancellationToken.None))
+            .Result.Should().Be(ExternalUserMapResult.Mapped);
+        return (await loginDb.ExternalIdentities.AsNoTracking()
+                .SingleAsync(identity => identity.Subject == subject))
+            .GroupsObservedAt;
+    }
 
     private static User ExternalUser(string subject, UserRole role) => new()
     {

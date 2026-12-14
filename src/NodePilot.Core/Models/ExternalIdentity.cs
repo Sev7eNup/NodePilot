@@ -35,6 +35,8 @@ public sealed class ExternalIdentity
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime LastSeenAt { get; set; } = DateTime.UtcNow;
 
-    /// <summary>Latest accepted OIDC or SCIM group observation for this authority.</summary>
+    /// <summary>
+    /// Latest accepted group observation for this authority (OIDC, SCIM, AD sign-in or AD sync).
+    /// </summary>
     public DateTime? GroupsObservedAt { get; set; }
 }

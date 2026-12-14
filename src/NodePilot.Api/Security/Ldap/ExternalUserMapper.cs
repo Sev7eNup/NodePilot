@@ -475,7 +475,14 @@ public sealed class ExternalUserMapper
                 current.ExternalId = ldapResult.Subject;
             }
             if (identity is not null)
-                identity.LastSeenAt = DateTime.UtcNow;
+            {
+                var observedAt = DateTime.UtcNow;
+                identity.LastSeenAt = observedAt;
+                // The directory read finished before this point, so a sync pass that started
+                // earlier cannot overwrite the groups persisted below.
+                if (identity.GroupsObservedAt is null || identity.GroupsObservedAt < observedAt)
+                    identity.GroupsObservedAt = observedAt;
+            }
 
             var coreResult = await MapExistingCoreAsync(
                 current, ldapResult, resolvedRole, newGroupSids, newGroupSidsJson,
@@ -649,6 +656,8 @@ public sealed class ExternalUserMapper
             user.DirectorySyncStatus = "AccessRevoked";
             user.KnownGroupSidsJson = JsonSerializer.Serialize(observedGroupSids);
             identity.LastSeenAt = now;
+            if (identity.GroupsObservedAt is null || identity.GroupsObservedAt < now)
+                identity.GroupsObservedAt = now;
             await ReplaceDirectoryMembershipsAsync(user.Id, observedGroupSids, ct);
             if (stateChanged)
                 UserSessionInvalidation.BumpSecurityStamp(user);
@@ -767,6 +776,7 @@ public sealed class ExternalUserMapper
             Subject = subject,
             CreatedAt = now,
             LastSeenAt = now,
+            GroupsObservedAt = now,
         };
     }
 
