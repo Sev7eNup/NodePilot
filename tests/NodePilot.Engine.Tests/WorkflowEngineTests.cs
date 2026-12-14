@@ -131,7 +131,7 @@ public class WorkflowEngineTests
                     new DbContextOptionsBuilder<NodePilotDbContext>().UseSqlite(_connection).Options);
 recovered = await NodePilot.Engine.Execution.StartupRecovery.RecoverOrphanedExecutionsAsync(
                     recoveryDb, NullLogger.Instance, token, node, leaseEpoch: 1);
-                return new GlobalVariableResolutionResult(new Dictionary<string, string> { ["Greeting"] = "hello" }, new HashSet<string>());
+                return new GlobalVariableResolutionResult(new Dictionary<string, string> { ["Greeting"] = "hello" }, new HashSet<string>(), new HashSet<string>());
             });
         var services = new ServiceCollection();
         services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(_connection));
