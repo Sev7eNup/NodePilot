@@ -24,6 +24,8 @@ namespace NodePilot.Mcp.Tools;
 ///   whole-row serializer over a table that holds a secret column (to_json/row_to_json/::text/
 ///   FOR JSON — these carry the row past the two name-based layers). Use list_db_tables for the
 ///   safe schema.
+/// - Workflow definitions in a result are redacted here with <see cref="DefinitionRedactor"/>,
+///   the same contract as get_workflow_definition.
 /// </summary>
 [McpServerToolType]
 public sealed class DbAdminMcpTools
@@ -89,7 +91,7 @@ public sealed class DbAdminMcpTools
     }
 
     [McpServerTool(Name = "run_readonly_sql", ReadOnly = true)]
-    [Description("Run a single read-only SQL statement against the NodePilot App-DB and return columns + rows. Only SELECT/WITH/EXPLAIN/SHOW/VALUES/TABLE first-keyword statements are accepted (server-enforced); the transaction is read-only and rolled back. Use list_db_tables first for the schema. Secret columns (PasswordHash, EncryptedPassword, GlobalVariable.Value) are unreachable: naming one rejects the query, a wildcard select returns them as \"***\", and serializing a whole row of such a table (to_json/row_to_json/::text/FOR JSON) is rejected too — select the columns you need explicitly. Results are capped (max 200 rows / 4 KB). Admin-only.")]
+    [Description("Run a single read-only SQL statement against the NodePilot App-DB and return columns + rows. Only SELECT/WITH/EXPLAIN/SHOW/VALUES/TABLE first-keyword statements are accepted (server-enforced); the transaction is read-only and rolled back. Use list_db_tables first for the schema. Secret columns (PasswordHash, EncryptedPassword, GlobalVariable.Value) are unreachable: naming one rejects the query, a wildcard select returns them as \"***\", and serializing a whole row of such a table (to_json/row_to_json/::text/FOR JSON) is rejected too — select the columns you need explicitly. Workflow definitions in the result are secret-redacted like get_workflow_definition, and a cut-off definition is masked whole as \"***\". Results are capped (max 200 rows / 4 KB). Admin-only.")]
     public async Task<object> RunReadonlySql(
         [Description("A single read-only SQL statement (SELECT/WITH/EXPLAIN/SHOW/VALUES/TABLE).")] string sql,
         CancellationToken cancellationToken = default)
@@ -103,6 +105,9 @@ public sealed class DbAdminMcpTools
             rows = rows.Take(MaxResultRows).ToList();
             truncated = true;
         }
+
+        // The API returns DefinitionJson raw to admins; apply the workflow tools' redaction here.
+        rows = rows.Select(row => row.Select(DefinitionRedactor.RedactSqlCell).ToList()).ToList();
 
         // Keep the whole tool response inside a sane byte budget — if the serialized form still
         // overruns after the row cap, drop the rows and return a hint to narrow the query.

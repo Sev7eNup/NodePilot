@@ -1,6 +1,8 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FluentAssertions;
 using ModelContextProtocol;
+using NodePilot.Mcp.Mapping;
 using NodePilot.Mcp.Tests.Infra;
 using NodePilot.Mcp.Tools;
 using WireMock.RequestBuilders;
@@ -165,6 +167,98 @@ public sealed class DbAdminMcpToolsTests
         var json = JsonSerializer.Serialize(await tools.RunReadonlySql("SELECT x FROM t"));
 
         json.Should().Contain("\"truncated\":true");
+    }
+
+    // Workflows.DefinitionJson holds the current definition raw, inline secrets included.
+    private const string StoredDefinition = """{"nodes":[{"id":"n1","type":"activity","data":{"activityType":"webhookTrigger","config":{"secret":"super-secret-value","method":"POST"}}},{"id":"n2","type":"activity","data":{"activityType":"restApi","config":{"apiKey":"sk-live-123","url":"https://example.com/hook","password":"hunter2"}}},{"id":"n3","type":"activity","data":{"activityType":"runScript","config":{"script":"Get-PSDrive C"}}}],"edges":[{"id":"e1","source":"n1","target":"n2","data":{"conditionExpression":{"type":"comparison","left":{"kind":"variable","value":"n1.output"},"operator":"==","right":{"kind":"literal","value":"literal-operand"}}}}]}""";
+
+    private static readonly string[] DefinitionSecrets =
+        ["super-secret-value", "sk-live-123", "hunter2", "Get-PSDrive C", "https://example.com/hook", "literal-operand"];
+
+    private static void RespondWithQuery(TestApi api, object[] columns, object[] rows)
+        => api.Server.Given(Request.Create().WithPath("/api/dbadmin/query").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBodyAsJson(new
+            {
+                columns, rows, rowsAffected = (int?)null, durationMs = 1L, truncated = false, mode = "read",
+            }));
+
+    [Fact]
+    public async Task RunReadonlySql_CurrentWorkflowDefinition_IsRedactedLikeGetWorkflowDefinition()
+    {
+        using var api = new TestApi();
+        RespondWithQuery(api,
+            [new { name = "Name", type = "string" }, new { name = "DefinitionJson", type = "string" }],
+            [new object[] { "Hook", StoredDefinition }]);
+
+        var tools = new DbAdminMcpTools(api.Client());
+        var json = JsonSerializer.Serialize(
+            await tools.RunReadonlySql("SELECT \"Name\", \"DefinitionJson\" FROM \"Workflows\""));
+
+        foreach (var secret in DefinitionSecrets)
+            json.Should().NotContain(secret);
+        using var output = JsonDocument.Parse(json);
+        var row = output.RootElement.GetProperty("rows")[0];
+        row[0].GetString().Should().Be("Hook");
+        using var stored = JsonDocument.Parse(StoredDefinition);
+        JsonNode.DeepEquals(JsonNode.Parse(row[1].GetString() ?? ""), DefinitionRedactor.Redact(stored.RootElement))
+            .Should().BeTrue("the SQL projection must apply the workflow tools' redaction");
+    }
+
+    [Fact]
+    public async Task RunReadonlySql_AliasedOrAggregatedDefinitions_AreRedacted()
+    {
+        using var api = new TestApi();
+        RespondWithQuery(api,
+            [new { name = "d", type = "string" }, new { name = "defs", type = "string[]" }, new { name = "agg", type = "string" }],
+            [new object[] { StoredDefinition, new[] { StoredDefinition }, $"[{StoredDefinition}]" }]);
+
+        var tools = new DbAdminMcpTools(api.Client());
+        var json = JsonSerializer.Serialize(await tools.RunReadonlySql(
+            "SELECT \"DefinitionJson\" AS d, array_agg(\"DefinitionJson\") AS defs, json_agg(\"DefinitionJson\"::json) AS agg FROM \"Workflows\""));
+
+        foreach (var secret in DefinitionSecrets)
+            json.Should().NotContain(secret);
+        json.Should().Contain("***");
+    }
+
+    [Fact]
+    public async Task RunReadonlySql_CutOffDefinition_IsMaskedWhole()
+    {
+        var prefix = StoredDefinition[..StoredDefinition.IndexOf("\"method\"", StringComparison.Ordinal)];
+        using var api = new TestApi();
+        RespondWithQuery(api, [new { name = "part", type = "string" }], [new object[] { prefix }]);
+
+        var tools = new DbAdminMcpTools(api.Client());
+        var json = JsonSerializer.Serialize(await tools.RunReadonlySql(
+            "SELECT left(\"DefinitionJson\", 120) AS part FROM \"Workflows\""));
+
+        json.Should().NotContain("super-secret-value");
+        using var output = JsonDocument.Parse(json);
+        output.RootElement.GetProperty("rows")[0][0].GetString().Should().Be("***");
+    }
+
+    [Fact]
+    public async Task RunReadonlySql_OrdinaryResult_IsReturnedUnchanged()
+    {
+        // JSON that is not a workflow definition (an alert filter with a literal operand, trigger
+        // types) and plain text must pass through untouched.
+        object[] rows =
+        [
+            new object?[]
+            {
+                "8d0c7f5e-2a7b-4c1e-9f4a-1b2c3d4e5f60", "Nightly backup", 42, true, null,
+                "[\"scheduleTrigger\"]",
+                "{\"type\":\"comparison\",\"left\":{\"kind\":\"variable\",\"value\":\"status\"},\"operator\":\"==\",\"right\":{\"kind\":\"literal\",\"value\":\"Failed\"}}",
+                "Rotate the password weekly", new[] { "a", "b" },
+            },
+        ];
+        using var api = new TestApi();
+        RespondWithQuery(api, [new { name = "Id", type = "guid" }], rows);
+
+        var tools = new DbAdminMcpTools(api.Client());
+        var json = JsonSerializer.Serialize(await tools.RunReadonlySql("SELECT * FROM \"NotificationRules\""));
+
+        JsonNode.DeepEquals(JsonNode.Parse(json)?["rows"], JsonSerializer.SerializeToNode(rows)).Should().BeTrue();
     }
 
     [Fact]

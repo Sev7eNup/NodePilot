@@ -102,7 +102,8 @@ before retrying a start whose response was lost.
 - Workflow definitions are **redacted** before they reach the agent. Named secret keys plus opaque
   executable/runtime payloads (scripts, bodies, headers, arguments, queries, prompts, condition
   literals and Custom-Activity string inputs) are masked to `***`. The API only redacts by role;
-  MCP re-applies the shared `WorkflowSecretRedactor` for everyone.
+  MCP re-applies the shared `WorkflowSecretRedactor` for everyone, including definitions in
+  `run_readonly_sql` results.
 - Calling-contract input defaults are also masked as `***`, including for editors. The input
   names, types and required flags remain visible. Never send the mask as an execution parameter;
   omit that parameter to use the real default stored on the server.
@@ -187,8 +188,17 @@ guard.
 
 `Workflows`, `WorkflowVersions` and the custom-activity tables are **deliberately not** blocked: the
 tools are admin-only, and an admin reads the same rows through DbAdmin anyway. Blocking them would
-only have made inventory questions ("which workflows exist?") unanswerable. For definitions including
-secret redaction, `get_workflow_definition` remains the more convenient route.
+only have made inventory questions ("which workflows exist?") unanswerable. Every workflow definition
+in a `run_readonly_sql` result is redacted on the MCP side exactly like `get_workflow_definition`.
+Detection is by content (a JSON object with a `nodes` or `edges` array), so it applies under any
+column alias and inside aggregates such as `array_agg`/`json_agg`; a cut-off definition that no longer
+parses (`left(...)`, `string_agg`) is masked whole as `***`. Other cells are returned unchanged. For a
+whole definition, `get_workflow_definition` remains the more convenient route.
+
+Blocking `DefinitionJson` on the model-facing SQL paths (MCP and the AI chat) was considered and
+rejected, because SQL analysis of workflows must keep working there. The accepted limit: a value a
+query extracts from inside a definition (JSON path, substring) is no longer a recognisable
+definition and is not redacted.
 
 For the remaining secret columns, the following server-side layers apply in the `DbAdminSecretColumns`
 contract:
