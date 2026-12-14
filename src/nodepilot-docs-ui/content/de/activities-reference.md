@@ -213,6 +213,7 @@ Mit `force` schreiben beide Operationen in eine temporäre Datei neben dem Ziel 
 
 - **Config:** `url`, `method`, `body`, `headers` (bei einem Request mit Body wandert ein hier gesetzter `Content-Type` auf die Entity — kein zweites, widersprüchliches Feld auf der Leitung; ein unparsbarer Wert bleibt unbeachtet und der Body geht weiter als `application/json` raus. Ein Request ohne Body und jedes GET/HEAD hat keine Entity, ein dort gesetzter `Content-Type` fällt weg), `timeoutSeconds`, `proxyMode` (`default`/`direct`/`custom`), `proxyAddress`, `noProxy`
 - **Outputs:** `param.statusCode` (Response-Body in `output` als `HTTP {code} {status}\n{body}`; Headers nicht als `param`)
+- **OAuth-Tokens:** Die Werte von `access_token`, `refresh_token` und `id_token` in einer JSON-Antwort (auch verschachtelt, auch als `accessToken`/`AccessToken`) erscheinen in der Schrittausgabe der Live-Ansicht und der Ausführungshistorie als `***`, für diesen Schritt und jeden nachfolgenden Schritt. Der Datenbus reicht den Rohwert weiter, ein Folgeaufruf kann ihn also verwenden.
 
 ## `sql`
 

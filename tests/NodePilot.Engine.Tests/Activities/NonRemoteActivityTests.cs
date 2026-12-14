@@ -219,6 +219,81 @@ public class RestApiActivityTests
     }
 
     [Fact]
+    public async Task RestApi_OpaqueOAuthTokens_AreMaskedInRedactedResult()
+    {
+        // Opaque (non-JWT) values match no output pattern, so only the reported literal masks them.
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"access_token\":\"opaqueAccess7Q2\",\"token_type\":\"Bearer\",\"expires_in\":3600," +
+                "\"refresh_token\":\"opaqueRefresh9X\",\"id_token\":\"opaqueId4K\",\"scope\":\"read\"}"),
+        };
+        var (activity, _) = CreateActivity(response);
+        var config = ParseConfig("{\"url\": \"https://192.0.2.10/token\", \"method\": \"POST\"}");
+
+        var result = await activity.ExecuteAsync(CreateContext(), config, CancellationToken.None);
+        var redacted = new OutputRedactor().Redact(result);
+
+        redacted.Output.Should().NotContain("opaqueAccess7Q2")
+            .And.NotContain("opaqueRefresh9X")
+            .And.NotContain("opaqueId4K");
+        redacted.Output.Should().Contain("\"token_type\":\"Bearer\"")
+            .And.Contain("\"expires_in\":3600")
+            .And.Contain("\"scope\":\"read\"");
+        result.Output.Should().Contain("opaqueAccess7Q2", "downstream steps still receive the raw token");
+    }
+
+    [Fact]
+    public async Task RestApi_WrappedCamelCaseTokenWithJsonEscape_IsReportedInBothSpellings()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"AuthenticationResult\":{\"AccessToken\":\"opaque\\/Access+7Q2\",\"TokenType\":\"Bearer\"}}"),
+        };
+        var (activity, _) = CreateActivity(response);
+        var config = ParseConfig("{\"url\": \"https://192.0.2.10/auth\", \"method\": \"POST\"}");
+
+        var result = await activity.ExecuteAsync(CreateContext(), config, CancellationToken.None);
+
+        result.ConfidentialValues.Should().BeEquivalentTo(["opaque/Access+7Q2", "opaque\\/Access+7Q2"]);
+        new OutputRedactor().Redact(result).Output.Should().NotContain("Access+7Q2")
+            .And.Contain("\"TokenType\":\"Bearer\"");
+    }
+
+    [Fact]
+    public async Task RestApi_MoreTokensThanTheCap_MasksTheWholeBody()
+    {
+        var items = Enumerable.Range(0, 40).Select(i => $"{{\"access_token\":\"opaqueTok{i:D2}\"}}");
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("[" + string.Join(",", items) + "]"),
+        };
+        var (activity, _) = CreateActivity(response);
+        var config = ParseConfig("{\"url\": \"https://192.0.2.10/tokens\", \"method\": \"GET\"}");
+
+        var result = await activity.ExecuteAsync(CreateContext(), config, CancellationToken.None);
+
+        new OutputRedactor().Redact(result).Output.Should().Be("HTTP 200 OK\n***");
+    }
+
+    [Fact]
+    public async Task RestApi_TokenThatIsNotValidUtf16_MasksTheWholeBodyWithoutFailingTheStep()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{\"access_token\":\"\\uD800opaqueAccess7Q2\"}"),
+        };
+        var (activity, _) = CreateActivity(response);
+        var config = ParseConfig("{\"url\": \"https://192.0.2.10/token\", \"method\": \"POST\"}");
+
+        var result = await activity.ExecuteAsync(CreateContext(), config, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        new OutputRedactor().Redact(result).Output.Should().Be("HTTP 200 OK\n***");
+    }
+
+    [Fact]
     public async Task RestApi_OversizedBodyFailure_StillReturnsStatusCodeParameter()
     {
         var response = new HttpResponseMessage(HttpStatusCode.RequestEntityTooLarge)

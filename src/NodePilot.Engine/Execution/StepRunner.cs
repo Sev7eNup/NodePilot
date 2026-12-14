@@ -310,7 +310,7 @@ internal sealed class StepRunner
                 node, executor, context, configForExecution, resolvedTargetMachine, retryPolicies,
                 stepExecution, ct);
 
-            var sanitized = _redactor.Redact(result);
+            var sanitized = _redactor.Redact(result, UpstreamConfidentialValues(previousResults));
             stepExecution.Status = result.Success ? ExecutionStatus.Succeeded : ExecutionStatus.Failed;
             stepExecution.Output = TruncateForPersist(sanitized.Output);
             stepExecution.ErrorOutput = TruncateForPersist(sanitized.ErrorOutput);
@@ -459,7 +459,8 @@ internal sealed class StepRunner
             // Describe, not ex.Message: wrapper exceptions carry the diagnosis one level down.
             // A DbUpdateException persisted only "See the inner exception for details", which
             // forced a server-log dive to learn that it was a primary-key violation.
-            var sanitizedError = _redactor.Redact(ExceptionDetail.Describe(ex));
+            var sanitizedError = _redactor.Redact(
+                ExceptionDetail.Describe(ex), UpstreamConfidentialValues(previousResults));
             stepExecution.Status = ExecutionStatus.Failed;
             stepExecution.ErrorOutput = TruncateForPersist(sanitizedError);
             stepExecution.CompletedAt = DateTime.UtcNow;
@@ -795,6 +796,12 @@ internal sealed class StepRunner
                 reason);
         }
     }
+
+    // Only ancestors can hand a value to this step through the data bus, so their confidential
+    // values are the ones that may reappear in its output.
+    private static IEnumerable<string> UpstreamConfidentialValues(
+        IReadOnlyDictionary<string, ActivityResult> previousResults)
+        => previousResults.Values.SelectMany(static r => r.ConfidentialValues);
 
     private string? TruncateForPersist(string? value)
     {

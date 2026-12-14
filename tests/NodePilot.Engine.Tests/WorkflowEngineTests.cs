@@ -395,6 +395,73 @@ recovered = await NodePilot.Engine.Execution.StartupRecovery.RecoverOrphanedExec
     }
 
     [Fact]
+    public async Task ExecuteAsync_ConfidentialValueFromUpstream_IsMaskedInLiveAndPersistedOutputDownstream()
+    {
+        const string token = "opaqueAccess7Q2";
+        string? rawSeenDownstream = null;
+        _mockExecutor.Setup(e => e.ExecuteAsync(
+                It.IsAny<StepExecutionContext>(),
+                It.IsAny<JsonElement>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((StepExecutionContext ctx, JsonElement _, CancellationToken _) =>
+            {
+                switch (ctx.StepId)
+                {
+                    case "step-1":
+                        return new ActivityResult
+                        {
+                            Success = true,
+                            Output = $$"""HTTP 200 OK{{"\n"}}{"access_token":"{{token}}","token_type":"Bearer"}""",
+                            ConfidentialValues = [token],
+                        };
+                    case "step-2":
+                        rawSeenDownstream = ctx.PreviousResults!["step-1"].Output;
+                        return new ActivityResult
+                        {
+                            Success = true,
+                            Output = token,
+                            OutputParameters = new() { ["result"] = token },
+                        };
+                    default:
+                        throw new InvalidOperationException($"Rejected value {token}");
+                }
+            });
+        var notifier = new Mock<IExecutionNotifier>();
+        var live = new List<(string? Output, string? Error, IReadOnlyDictionary<string, string>? Params)>();
+        notifier.Setup(n => n.StepCompletedAsync(
+                It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(),
+                It.IsAny<ExecutionStatus>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<DateTime>(),
+                It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<string?>(), It.IsAny<string?>(),
+                It.IsAny<DateTime?>(), It.IsAny<string?>()))
+            .Callback((Guid _, Guid _, string _, string? _, ExecutionStatus _, string? output, string? error,
+                DateTime _, IReadOnlyDictionary<string, string>? parameters, string? _, string? _,
+                DateTime? _, string? _) => live.Add((output, error, parameters)))
+            .Returns(Task.CompletedTask);
+        var engine = new WorkflowEngine(_db, NullLogger<WorkflowEngine>.Instance, _serviceProvider, notifier.Object);
+
+        var workflow = CreateWorkflow(BuildLinearWorkflow());
+        _db.Workflows.Add(workflow);
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        var execution = await engine.ExecuteAsync(workflow, "u", CancellationToken.None);
+        var steps = _db.StepExecutions.Where(s => s.WorkflowExecutionId == execution.Id).ToList();
+
+        rawSeenDownstream.Should().Contain(token, "the data bus still hands the raw value downstream");
+        steps.Should().HaveCount(4);
+        steps.Should().OnlyContain(s => !(s.Output ?? "").Contains(token)
+            && !(s.ErrorOutput ?? "").Contains(token)
+            && !(s.OutputParametersJson ?? "").Contains(token));
+        steps.Single(s => s.StepId == "step-1").Output.Should().Contain("\"token_type\":\"Bearer\"");
+        steps.Single(s => s.StepId == "step-2").OutputParametersJson.Should().Contain("\"result\":\"***\"");
+        steps.Single(s => s.StepId == "step-3").ErrorOutput.Should().Contain("Rejected value ***");
+        execution.ErrorMessage.Should().NotContain(token);
+        live.Should().HaveCount(4);
+        live.Should().OnlyContain(n => !(n.Output ?? "").Contains(token)
+            && !(n.Error ?? "").Contains(token)
+            && (n.Params == null || !n.Params.Values.Contains(token)));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_NoOutputParameters_PersistsNullJson()
     {
         _mockExecutor.Setup(e => e.ExecuteAsync(

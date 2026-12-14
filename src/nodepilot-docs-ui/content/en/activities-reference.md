@@ -208,6 +208,7 @@ With `force`, both operations write to a temporary file next to the target and r
 
 - **Config:** `url`, `method`, `body`, `headers` (on a request that carries a body, a `Content-Type` set here moves onto the entity — no second, conflicting field on the wire; an unparsable value is left alone and the body still goes out as `application/json`. A request without a body, and every GET/HEAD, has no entity, so a `Content-Type` set there is dropped), `timeoutSeconds`, `proxyMode` (`default`/`direct`/`custom`), `proxyAddress`, `noProxy`
 - **Outputs:** `param.statusCode` (the response body in `output` as `HTTP {code} {status}\n{body}`; headers are not exposed as `param`)
+- **OAuth tokens:** the values of `access_token`, `refresh_token` and `id_token` in a JSON response (also nested, also spelled `accessToken`/`AccessToken`) show as `***` in the step output of the live view and the execution history, for this step and every step downstream of it. The data bus still passes the raw value on, so a follow-up call can use it.
 
 ## `sql`
 
