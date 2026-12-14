@@ -166,7 +166,7 @@ public class StartWorkflowActivity : IActivityExecutor
         // permissions can be revoked between publish and run, and a trigger-driven run may
         // execute under a different principal than the publishing user. The effective principal
         // is parentExec.StartedByUserId for a manual run, otherwise the parent workflow's
-        // PublishedByUserId. Without a principal the cross-folder call is refused.
+        // PublishedByUserId. Without a principal the call is refused.
         var blocked = await SubWorkflowInvocation.GetAuthorizationBlockAsync(
             _subWorkflowAuthz, parentExec, childWorkflow, ct);
         if (blocked is not null)
