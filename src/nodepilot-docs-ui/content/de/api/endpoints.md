@@ -17,7 +17,10 @@
 Ereignisse werden vor der Live-Meldung gespeichert und enthalten eine laufbezogene
 Sequenz sowie optional eine Mitglieds-ID. Nach Reconnect über `after` nachladen. MCP-
 Änderungen nehmen `secrets` nur schreibend entgegen und benötigen beim Bearbeiten das
-aktuelle `updatedAt`. Skillversionen sind unveränderlich.
+aktuelle `updatedAt`. Streamable HTTP sendet `secrets` nur über HTTPS oder über einfaches
+HTTP an einen wörtlichen localhost-/Loopback-Endpunkt ohne REST-API-Proxy; andere Ziele
+werden beim Speichern mit `400` abgelehnt und vor dem Verbindungsaufbau verweigert.
+Skillversionen sind unveränderlich.
 
 ## Allgemeines
 

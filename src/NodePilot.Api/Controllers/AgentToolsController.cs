@@ -45,6 +45,9 @@ public sealed class AgentToolsController(NodePilotDbContext db, ISecretProtector
         if (request.Transport == "streamableHttp" && (!Uri.TryCreate(request.Endpoint, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0))
             return BadRequest(new { message = "MCP HTTP requires an HTTP(S) endpoint without embedded credentials." });
+        if (request.Transport == "streamableHttp" && request.Secrets is { Count: > 0 }
+            && !AgentMcpClientFactory.AllowsCredentials(new Uri(request.Endpoint!, UriKind.Absolute)))
+            return BadRequest(new { message = AgentMcpClientFactory.UnprotectedCredentialsMessage });
         if (request.Arguments.Any(x => x is null || x.Length > 4096) || request.Secrets?.Count > 32
             || request.Secrets?.Any(x => string.IsNullOrWhiteSpace(x.Key) || x.Key.Length > 128 || x.Value is null || x.Value.Length > 8192) == true)
             return BadRequest(new { message = "MCP arguments or secret values exceed their limits." });

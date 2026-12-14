@@ -105,6 +105,32 @@ public sealed class AgentControllerTests
         Assert.IsType<ConflictObjectResult>((await controller.SaveMcpServer(id, request, TestContext.Current.CancellationToken)).Result);
     }
 
+    [Theory]
+    [InlineData("http://mcp.example.test/mcp", false)]
+    [InlineData("http://localhost.example.test/mcp", false)]
+    [InlineData("http://127.0.0.1:8080/mcp", true)]
+    [InlineData("http://localhost:8080/mcp", true)]
+    [InlineData("https://mcp.example.test/mcp", true)]
+    public async Task SaveMcpServer_CredentialsForHttpEndpoint_RequireHttpsOrLiteralLoopback(string endpoint, bool accepted)
+    {
+        await using var db = TestDbFactory.Create();
+        var protector = new AesGcmSecretProtector(Enumerable.Range(1, 32).Select(i => (byte)i).ToArray());
+        var controller = new AgentToolsController(db, protector, null!, NoopAuditWriter.Instance)
+        { ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() } };
+        var request = new SaveAgentMcpServerRequest { Name = "test", Transport = "streamableHttp", Endpoint = endpoint,
+            Secrets = new() { ["Authorization"] = "Bearer secret" } };
+        var result = (await controller.SaveMcpServer(Guid.NewGuid(), request, TestContext.Current.CancellationToken)).Result;
+        if (accepted)
+        {
+            Assert.IsType<OkObjectResult>(result);
+            return;
+        }
+        Assert.Contains("require HTTPS", System.Text.Json.JsonSerializer.Serialize(Assert.IsType<BadRequestObjectResult>(result).Value));
+        Assert.False(await db.AgentMcpServers.AnyAsync(TestContext.Current.CancellationToken));
+        request.Secrets = new();
+        Assert.IsType<OkObjectResult>((await controller.SaveMcpServer(Guid.NewGuid(), request, TestContext.Current.CancellationToken)).Result);
+    }
+
     [Fact]
     public async Task SaveMcpServer_ChangedStdioArgumentsWithKeptSecrets_ReturnsBadRequest()
     {

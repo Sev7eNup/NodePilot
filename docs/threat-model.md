@@ -50,6 +50,7 @@ Supporting decisions: [security findings](security-findings.md),
 | Agent selects an unknown target, omits credentials, or keeps using revoked service identity | Rejected without a target fallback or new execution | `AgentTargetTests` |
 | Prompt/tool output requests shell mutation, dynamic execution, write HTTP or a writing child workflow | Denied by host policy before external execution | `AgentPermissionPolicyTests`, `AgentReadCallsTests`, `AgentReadWorkflowTests` |
 | MCP server revision/contract changes after approval | Invocation rejected until administrator re-approval | `AgentMcpTests`, `AgentReadCallsTests` |
+| MCP credentials configured for plain HTTP to a remote host, or to loopback through a forward proxy | Save rejected; connect refused before the credentials are decrypted | `AgentControllerTests`, `AgentMcpTests` |
 | WinRM setup disables required TLS or puts connection-error secrets in spans | Rejected / sanitized | `WinRmSessionFactoryGuardTests`, `WinRmSessionSpanRedactionTests` |
 | Admin connection test reuses a stored secret for an unsaved destination | Rejected unless the SMTP host/port, LLM base URL or every LDAP endpoint matches the saved value. Accepted by design: the SMTP test applies the draft's `EnableSsl` to the stored password, because saving `EnableSsl=false` would send it the same way with every mail | `AdminSettingsControllerSectionTests` (`TestSmtp_*`, `TestLlm_*`), `SettingsTestProbeTests` |
 
