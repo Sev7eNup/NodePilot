@@ -270,7 +270,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         {
             // The pass reads the directory before the operator group is removed.
             Snapshot = new LdapDirectorySnapshot(
-                subject, true, user.Username, user.Username, [allowedGroup, operatorGroup]),
+                subject, LdapAccountStatus.Active, user.Username, user.Username, [allowedGroup, operatorGroup]),
             // A sign-in after the removal commits before the pass applies its read.
             OnLookupAsync = async () =>
                 signInObservation = await SignInAsync(options, subject, user.Username, allowedGroup),
@@ -307,7 +307,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var adapter = new FakeLdapConnectionAdapter
         {
             Snapshot = new LdapDirectorySnapshot(
-                subject, true, user.Username, user.Username, [allowedGroup, operatorGroup]),
+                subject, LdapAccountStatus.Active, user.Username, user.Username, [allowedGroup, operatorGroup]),
             OnLookupAsync = async () =>
             {
                 await SignInAsync(options, subject, user.Username, allowedGroup);
@@ -346,7 +346,7 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
         var adapter = new FakeLdapConnectionAdapter
         {
             Snapshot = new LdapDirectorySnapshot(
-                subject, true, user.Username, user.Username, [allowedGroup]),
+                subject, LdapAccountStatus.Active, user.Username, user.Username, [allowedGroup]),
         };
 
         (await Service(adapter, Options(allowedGroup, (operatorGroup, UserRole.Operator)))
