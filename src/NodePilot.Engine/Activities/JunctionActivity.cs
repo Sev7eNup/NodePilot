@@ -56,7 +56,7 @@ public class JunctionActivity : IActivityExecutor
             Success = true,
             Output = outputJson,
             OutputParameters = aggregated,
-            ConfidentialValues = confidential,
+            ConfidentialValues = [.. confidential],
         });
     }
 }
