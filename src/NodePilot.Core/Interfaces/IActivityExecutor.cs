@@ -31,6 +31,13 @@ public class ActivityResult
     /// this field through.
     /// </summary>
     public CustomActivityProvenance? CustomActivity { get; set; }
+
+    /// <summary>
+    /// Values in this result that later steps may use but nobody may read back, such as a
+    /// generated password. Downstream steps get the raw result; <c>OutputRedactor.Redact</c>
+    /// replaces these values with <c>***</c> before persistence, live updates and logs.
+    /// </summary>
+    public IReadOnlyCollection<string> ConfidentialValues { get; set; } = [];
 }
 
 public class StepExecutionContext

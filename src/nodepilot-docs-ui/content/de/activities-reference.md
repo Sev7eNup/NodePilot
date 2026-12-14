@@ -306,7 +306,7 @@ Die JSONPath-Bibliothek wird im Speicher bereitgestellt; auf dem Ziel ist keine 
 
 ## `generateText`
 
-**Engine-local.** Entropie aus `RandomNumberGenerator`, rejection-sampled (kein Modulo-Bias). Generierter Wert wird **nicht** redigiert.
+**Engine-local.** Entropie aus `RandomNumberGenerator`, rejection-sampled (kein Modulo-Bias). Im Modus `password` ist der generierte Wert vertraulich: Ausführungshistorie, Live-Ausgabe, Logs und Step-Tests zeigen `***` (auch dort, wo eine `junction` ihn weiterreicht), spätere Steps erhalten über `{{step.output}}` und `{{step.param.text}}` den echten Wert. Gibt ein späterer Step den Wert selbst aus, greift dort nur die normale Output-Redaction. In allen anderen Modi wird der Wert **nicht** redigiert.
 
 - **Config:** `mode` (`alphanumeric` default /`alphabetic`/`numeric`/`hex`/`guid`/`password`/`custom`), `length` (1–1024, default 16; ignoriert für `guid`), `customCharset` (required für `mode=custom`), `excludeAmbiguous` (entfernt verwechslungsfähige Zeichen 0/O, 1/l/I …). `password` = nur Charset-Preset (keine Policy-Garantie).
 - **Outputs:** `output` (generierter String), `param.text`, `param.length`

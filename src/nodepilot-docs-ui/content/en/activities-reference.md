@@ -301,7 +301,7 @@ The JSONPath library is supplied in memory; no additional installation is needed
 
 ## `generateText`
 
-**Engine-local.** Entropy from `RandomNumberGenerator`, rejection-sampled (no modulo bias). The generated value is **not** redacted.
+**Engine-local.** Entropy from `RandomNumberGenerator`, rejection-sampled (no modulo bias). In `password` mode the generated value is confidential: run history, live output, logs and step tests show `***` (also where a `junction` passes it on), while later steps receive the real value through `{{step.output}}` and `{{step.param.text}}`. A later step that prints the value itself is only covered by the regular output redaction. In every other mode the value is **not** redacted.
 
 - **Config:** `mode` (`alphanumeric` default /`alphabetic`/`numeric`/`hex`/`guid`/`password`/`custom`), `length` (1–1024, default 16; ignored for `guid`), `customCharset` (required for `mode=custom`), `excludeAmbiguous` (removes easily confused characters 0/O, 1/l/I …). `password` is only a charset preset (it guarantees no policy).
 - **Outputs:** `output` (the generated string), `param.text`, `param.length`

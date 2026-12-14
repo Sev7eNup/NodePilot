@@ -468,9 +468,13 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
     /// <summary>
     /// Redacts both <c>Output</c> and <c>ErrorOutput</c>. Returns a copy; leaves the input
     /// result untouched so callers can still access the raw value for metrics/cancellation.
+    /// Values the activity declared in <see cref="ActivityResult.ConfidentialValues"/> are
+    /// masked wherever they occur.
     /// </summary>
     public ActivityResult Redact(ActivityResult result)
     {
+        var confidential = result.ConfidentialValues;
+
         // Also run OutputParameters through the redactor. Auto-capture in runScript exposes
         // every user-declared variable as a param; a careless `$apiKey = "..."` would otherwise
         // land in the DB and downstream variables unmasked.
@@ -479,25 +483,41 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
         {
             redactedParams = new Dictionary<string, string>(result.OutputParameters.Count);
             foreach (var (k, v) in result.OutputParameters)
-                redactedParams[k] = RedactNamedValue(k, v) ?? v;
+                redactedParams[k] = RedactNamedValue(k, MaskConfidential(v, confidential)) ?? v;
         }
 
         return new ActivityResult
         {
             Success = result.Success,
-            Output = Redact(result.Output),
-            ErrorOutput = Redact(result.ErrorOutput),
+            Output = Redact(MaskConfidential(result.Output, confidential)),
+            ErrorOutput = Redact(MaskConfidential(result.ErrorOutput, confidential)),
             Duration = result.Duration,
             OutputParameters = redactedParams,
             // Transcript captures full command echoes + their outputs — exactly the surface
             // where careless `Write-Host "pwd=$secret"` or `Get-Content secrets.json` lands
             // verbatim. Same redaction pass as Output/ErrorOutput so the tracing channel
             // can't be a side door around the existing protection.
-            TraceOutput = Redact(result.TraceOutput),
+            TraceOutput = Redact(MaskConfidential(result.TraceOutput, confidential)),
             // Provenance is engine metadata (definition key/version/hash), not user output — carry
             // it through unchanged. Rebuilding the result would otherwise drop the custom-activity
             // reproducibility snapshot before StepRunner persists it.
             CustomActivity = result.CustomActivity,
         };
+    }
+
+    // Runs before the regex passes so a pattern cannot alter the value first. Longest first, so
+    // a value that contains another is masked whole. The JSON-escaped form covers aggregate
+    // JSON output such as a junction's.
+    private string? MaskConfidential(string? input, IReadOnlyCollection<string> values)
+    {
+        if (!_enabled || values.Count == 0 || string.IsNullOrEmpty(input)) return input;
+        foreach (var value in values.Where(v => v.Length > 0).OrderByDescending(v => v.Length))
+        {
+            input = input.Replace(value, Placeholder, StringComparison.Ordinal);
+            var escaped = JsonEncodedText.Encode(value).Value;
+            if (escaped != value)
+                input = input.Replace(escaped, Placeholder, StringComparison.Ordinal);
+        }
+        return input;
     }
 }

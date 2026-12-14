@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using NodePilot.Core.Interfaces;
@@ -222,6 +223,65 @@ public class OutputRedactorTests
         sanitized.OutputParameters["promptTokens"].Should().Be("42");
         raw.OutputParameters["dbPassword"].Should().Be("hunter2",
             "the engine must retain the raw result for explicit downstream workflow data flow");
+    }
+
+    [Fact]
+    public void Redact_ActivityResult_ConfidentialValueMaskedEverywhereButRawResultUnchanged()
+    {
+        const string generated = "Qx7#mV2$pL9";
+        var raw = new ActivityResult
+        {
+            Success = true,
+            Output = generated,
+            ErrorOutput = $"warning near {generated}",
+            TraceOutput = $"echo {generated}",
+            OutputParameters = new Dictionary<string, string>
+            {
+                ["text"] = generated,
+                ["length"] = "11",
+            },
+            ConfidentialValues = [generated],
+        };
+
+        var sanitized = Default().Redact(raw);
+
+        sanitized.Output.Should().Be(OutputRedactor.Placeholder);
+        sanitized.ErrorOutput.Should().Be("warning near ***");
+        sanitized.TraceOutput.Should().Be("echo ***");
+        sanitized.OutputParameters["text"].Should().Be(OutputRedactor.Placeholder);
+        sanitized.OutputParameters["length"].Should().Be("11");
+        raw.Output.Should().Be(generated, "downstream steps read the raw result");
+        raw.OutputParameters["text"].Should().Be(generated);
+    }
+
+    [Fact]
+    public void Redact_ActivityResult_ConfidentialValueInJsonOutput_MasksEscapedForm()
+    {
+        // The default JSON encoder escapes '+' and '<', as in a junction's aggregate output.
+        const string generated = "ab+cd<ef";
+        var raw = new ActivityResult
+        {
+            Success = true,
+            Output = JsonSerializer.Serialize(new { values = new { text = generated } }),
+            ConfidentialValues = [generated],
+        };
+
+        var sanitized = Default().Redact(raw);
+
+        sanitized.Output.Should().Be("""{"values":{"text":"***"}}""");
+    }
+
+    [Fact]
+    public void Redact_ActivityResult_OverlappingConfidentialValues_MasksLongestWhole()
+    {
+        var raw = new ActivityResult
+        {
+            Success = true,
+            Output = "xabcx and abc",
+            ConfidentialValues = ["abc", "xabcx"],
+        };
+
+        Default().Redact(raw).Output.Should().Be("*** and ***");
     }
 
     [Fact]
