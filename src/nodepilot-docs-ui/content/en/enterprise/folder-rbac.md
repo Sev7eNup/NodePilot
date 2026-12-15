@@ -17,7 +17,7 @@ Folder RBAC is active by default. Existing users receive a permission on the roo
 - **A global admin** bypasses everything; global operators/viewers are **capped** by their `UserRole` — a viewer with FolderAdmin gets no run/edit/admin rights, and an operator with FolderAdmin gets no admin rights (managing permissions stays with global admins).
 - **Existence hiding:** unreadable workflows return `404` instead of `403`, so their existence is not revealed.
 - **Capabilities per workflow** (`canRead`, `canRun`, `canEdit`, `canAdmin`) in list/detail responses — the UI only shows buttons where the user can actually use them.
-- **Sub-workflow authorization at runtime:** when workflow A starts workflow B, the effective principal needs the global role Operator or Admin; an operator additionally needs at least `FolderOperator` on B's folder chain, even when B lives in the same folder as A. The check runs again before every child start, including each `forEach` iteration, so a grant revoked while A is running stops further children.
+- **Sub-workflow authorization at runtime:** when workflow A starts workflow B, the effective principal needs the global role Operator or Admin; if B lives in a different folder, an operator additionally needs at least `FolderOperator` on B's folder chain.
 - **SignalR group routing:** execution events only reach the hub groups of users who may read the workflow.
 - **Authority-scoped groups:** `PrincipalType=Group` stores `PrincipalAuthority` plus `PrincipalKey`. AD uses the canonical AD authority and a Windows SID; OIDC/SCIM uses the exact HTTPS issuer and the opaque group ID. Groups are evaluated exclusively with server-side membership snapshots, never from JWT claims.
 

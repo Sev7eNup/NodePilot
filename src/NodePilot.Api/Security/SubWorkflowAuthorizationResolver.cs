@@ -9,7 +9,7 @@ namespace NodePilot.Api.Security;
 
 /// <summary>
 /// Resolves the effective principal of a workflow run and checks whether they may invoke
-/// a sub-workflow, in the same folder or another one. Defense-in-Depth backstop for the publish-time
+/// a sub-workflow in a different folder. Defense-in-Depth backstop for the publish-time
 /// PrePublishChecklist check — folder permissions can change between publish and run, and
 /// trigger-driven runs need a fresh check at fire time.
 /// <para>
@@ -46,12 +46,13 @@ public sealed class SubWorkflowAuthorizationResolver : ISubWorkflowAuthorization
         var parentWorkflow = await _db.Workflows.AsNoTracking()
             .FirstOrDefaultAsync(w => w.Id == parentExecution.WorkflowId, ct);
         if (parentWorkflow is null) return null;
+        var sameFolder = parentWorkflow.FolderId == childWorkflow.FolderId;
 
         // Resolve the effective principal user.
         var effectiveUserId = parentExecution.StartedByUserId
             ?? parentWorkflow.PublishedByUserId;
         if (effectiveUserId is null)
-            return $"sub-workflow call to '{childWorkflow.Name}' requires an effective principal — none could be resolved (no StartedByUserId on the run and no PublishedByUserId on the parent workflow; publish it once, or disable and re-enable it)";
+            return $"sub-workflow call to '{childWorkflow.Name}' in a different folder requires an effective principal — none could be resolved (no StartedByUserId on the run and no PublishedByUserId on the parent workflow; publish it once, or disable and re-enable it)";
 
         // Apply the same account-state and global-role cap as the HTTP authorization
         // service. A retained folder grant must never outlive deactivation or a global
@@ -76,9 +77,10 @@ public sealed class SubWorkflowAuthorizationResolver : ISubWorkflowAuthorization
         if (user.Role == UserRole.Admin) return null;
         if (user.Role != UserRole.Operator)
             return $"effective principal '{user.Username}' has global role '{user.Role}' — sub-workflow calls require global role 'Operator' or 'Admin'";
+        // Same-folder calls skip the folder grant lookup, but account state and the global
+        // role cap still apply to their effective principal.
+        if (sameFolder) return null;
 
-        // Same-folder calls need the grant too: it may have been revoked after the parent
-        // started, and a synchronous child bypasses the dispatch admission check.
         // Walk the folder ancestry of the child to find the highest grant for this user.
         var allFolders = await _db.SharedWorkflowFolders.AsNoTracking().ToListAsync(ct);
         var byId = allFolders.ToDictionary(f => f.Id);

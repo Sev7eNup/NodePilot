@@ -329,8 +329,7 @@ Delivered so far (foundation phase, non-destructive — the custom rules above a
 - REST under `/api/alerting/system` (Admin/Operator read; Admin-only mutate — audited
   `SYSTEM_ALERT_POLICY_*`): `GET /catalog`, `GET/POST /policies`, `GET/PUT/DELETE /policies/{id}`,
   `POST /policies/{id}/enable|disable`, `POST /preview` (stateless — samples the source now and reports which
-  current instances match; rate-limited `alerting-heavy`; rows tied to a workflow are limited to the caller's
-  readable folders before the 100-row cap), `POST /policies/{id}/test-fire` (route delivery
+  current instances match; rate-limited `alerting-heavy`), `POST /policies/{id}/test-fire` (route delivery
   test, writes `IsTest` attempts; rate-limited). Kind isolation is enforced both ways: the custom
   `/api/alerting/rules` endpoints only see/mutate `Kind=Custom`, the system endpoints only `Kind=System`.
 - A strict alert-specific AST validator (`SystemAlertConditionValidator`) gates a policy's condition at save:

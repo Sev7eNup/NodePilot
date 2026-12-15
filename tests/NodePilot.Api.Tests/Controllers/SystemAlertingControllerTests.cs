@@ -7,7 +7,6 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Api.Controllers;
 using NodePilot.Api.Dtos;
-using NodePilot.Api.Security;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
@@ -35,8 +34,7 @@ public class SystemAlertingControllerTests
         var catalog = new SystemAlertCatalog([new BacklogSource(), new MachineUnreachableSource(), new ExecutionResultSource(), new AuditEventSource()]);
         var store = new NotificationRuleStore(db, new AesGcmSecretProtector(Key()));
         var sink = new RecordingSink(NotificationChannel.Email);
-        var ctrl = new SystemAlertingController(catalog, db, store, NoopAuditWriter.Instance,
-            new ResourceAuthorizationService(db), [sink], NullLogger<SystemAlertingController>.Instance);
+        var ctrl = new SystemAlertingController(catalog, db, store, NoopAuditWriter.Instance, [sink], NullLogger<SystemAlertingController>.Instance);
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Role, "Admin"), new Claim(ClaimTypes.Name, "admin")], "test"));
         ctrl.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext { User = principal } };
@@ -239,76 +237,6 @@ public class SystemAlertingControllerTests
         (await ctrl.Preview(auditRequest, CancellationToken.None)).Result.Should().BeOfType<ForbidResult>();
         (await ctrl.Preview(backlogRequest, CancellationToken.None)).Result.Should().BeOfType<OkObjectResult>();
     }
-
-    [Fact]
-    public async Task Preview_OperatorWithFolderGrant_SamplesOnlyReadableFoldersBeforeCap()
-    {
-        await using var db = TestDbFactory.Create();
-        var (ctrl, _, _) = Build(db);
-        var operatorId = Guid.NewGuid();
-        var (financeWf, salesWf) = SeedFolders(db, operatorId);
-        // More unreadable rows than the preview cap, all older than the readable one: a filter
-        // applied after the cap would return nothing.
-        for (var i = 0; i < 101; i++)
-            db.WorkflowExecutions.Add(CompletedExecution(salesWf, DateTime.UtcNow.AddSeconds(-120 + i)));
-        var financeExec = CompletedExecution(financeWf, DateTime.UtcNow.AddSeconds(-5));
-        db.WorkflowExecutions.Add(financeExec);
-        await db.SaveChangesAsync();
-        ctrl.ControllerContext.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim(ClaimTypes.NameIdentifier, operatorId.ToString()), new Claim(ClaimTypes.Role, "Operator")], "test"));
-
-        var resp = await PreviewExecutions(ctrl);
-
-        resp.Available.Should().BeTrue();
-        resp.Matches.Should().ContainSingle().Which.InstanceKey.Should().Be(financeExec.Id.ToString("N"));
-    }
-
-    [Fact]
-    public async Task Preview_Admin_SamplesExecutionsAcrossAllFolders()
-    {
-        await using var db = TestDbFactory.Create();
-        var (ctrl, _, _) = Build(db);
-        var (financeWf, salesWf) = SeedFolders(db, Guid.NewGuid());
-        var financeExec = CompletedExecution(financeWf, DateTime.UtcNow.AddSeconds(-10));
-        var salesExec = CompletedExecution(salesWf, DateTime.UtcNow.AddSeconds(-5));
-        db.WorkflowExecutions.AddRange(financeExec, salesExec);
-        await db.SaveChangesAsync();
-
-        var resp = await PreviewExecutions(ctrl);
-
-        resp.Matches.Select(m => m.InstanceKey).Should()
-            .BeEquivalentTo([financeExec.Id.ToString("N"), salesExec.Id.ToString("N")]);
-    }
-
-    private static (Workflow finance, Workflow sales) SeedFolders(NodePilotDbContext db, Guid financeViewerId)
-    {
-        var financeId = Guid.NewGuid();
-        var salesId = Guid.NewGuid();
-        db.SharedWorkflowFolders.AddRange(
-            new SharedWorkflowFolder { Id = financeId, ParentFolderId = SharedWorkflowFolder.RootFolderId, Name = "Finance", Path = "/Finance", Depth = 1 },
-            new SharedWorkflowFolder { Id = salesId, ParentFolderId = SharedWorkflowFolder.RootFolderId, Name = "Sales", Path = "/Sales", Depth = 1 });
-        db.SharedFolderPermissions.Add(new SharedFolderPermission
-        {
-            Id = Guid.NewGuid(), FolderId = financeId,
-            PrincipalType = FolderPrincipalType.User, PrincipalKey = financeViewerId.ToString("D"),
-            Role = SharedFolderRole.FolderViewer,
-        });
-        var finance = new Workflow { Id = Guid.NewGuid(), Name = "finance-wf", DefinitionJson = "{}", FolderId = financeId };
-        var sales = new Workflow { Id = Guid.NewGuid(), Name = "sales-wf", DefinitionJson = "{}", FolderId = salesId };
-        db.Workflows.AddRange(finance, sales);
-        return (finance, sales);
-    }
-
-    private static WorkflowExecution CompletedExecution(Workflow wf, DateTime completedAt) => new()
-    {
-        Id = Guid.NewGuid(), WorkflowId = wf.Id, Status = ExecutionStatus.Failed,
-        StartedAt = completedAt.AddSeconds(-1), CompletedAt = completedAt,
-    };
-
-    private static async Task<SystemAlertPreviewResponse> PreviewExecutions(SystemAlertingController ctrl)
-        => (await ctrl.Preview(new SystemAlertPreviewRequest("execution-result", null, null), CancellationToken.None))
-            .Result.Should().BeOfType<OkObjectResult>()
-            .Subject.Value.Should().BeOfType<SystemAlertPreviewResponse>().Subject;
 
     [Fact]
     public async Task TestFire_SendsThroughRoutes_AndRecordsIsTestAttempt()

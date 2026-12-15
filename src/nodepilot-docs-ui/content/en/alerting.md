@@ -146,6 +146,5 @@ Failed deliveries are retried with growing pauses (30 seconds, 2, 10 and 30 minu
 - Webhook destinations are subject to the configured rules for outbound connections.
 - Changes and test firings are recorded in the audit log.
 - The preview ("check current values") of the **Audit event** source is admin-only because it returns audit rows — the same boundary as the audit log itself.
-- For other sources the preview shows workflow-related rows (executions, triggers, schedules) only from folders the caller can read; admins see every folder.
 
 Alerting currently sends no automatic all-clear when a state returns to normal.
