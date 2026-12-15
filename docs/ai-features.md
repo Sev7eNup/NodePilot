@@ -26,8 +26,7 @@ The connection test sends a small inference request with the draft model and key
 at most 16 output tokens per attempt. It verifies inference access rather than public
 model-list availability; compatibility retries can issue another small request. A reply
 without text passes: at that budget a reasoning model returns none, and the endpoint has
-still shown it accepts the key. The stored key is only sent to the profile's saved base URL;
-testing a changed URL needs the key typed again (`400 STORED_SECRET_DESTINATION_CHANGED`).
+still shown it accepts the key.
 `Llm:Enabled=true` enables the features, `Llm:ActiveProfileId` selects the profile in use.
 If this selection is missing or points to no existing profile, AI responds with
 `503 LLM_NO_ACTIVE_PROFILE`. The service still starts.

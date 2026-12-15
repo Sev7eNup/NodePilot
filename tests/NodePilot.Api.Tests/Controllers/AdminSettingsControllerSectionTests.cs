@@ -106,10 +106,10 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
     [Theory]
     [InlineData("__unchanged__")]
     [InlineData("********")]
-    public async Task TestLlm_StoredKeyForTheSavedEndpoint_PreservesTheUnsavedModel(string marker)
+    public async Task TestLlm_StoredKey_PreservesTheUnsavedModelAndEndpoint(string marker)
     {
         var factory = new FakeLlmClientFactory(new FakeLlmClient().EnqueueContent("OK"));
-        var options = LlmTestOptions.WithProfile(id: "stored", baseUrl: "http://localhost:1234/v1/responses");
+        var options = LlmTestOptions.WithProfile(id: "stored");
         options.Profiles["stored"].ApiKey = "stored-key";
         var (controller, _, audit, _) = NewController(initialLlm: options, llmFactory: factory);
 
@@ -130,49 +130,6 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
         profile.TimeoutSeconds.Should().Be(18, "the client timeout sits one second past the probe deadline");
         profile.MaxTokens.Should().Be(16);
         audit.Calls.Should().ContainSingle().Which.Details.Should().NotContain("stored-key");
-    }
-
-    [Theory]
-    [InlineData("__unchanged__")]
-    [InlineData("********")]
-    public async Task TestLlm_StoredKeyForAChangedEndpoint_ReturnsBadRequestWithoutCallingIt(string marker)
-    {
-        var factory = new FakeLlmClientFactory(new FakeLlmClient().EnqueueContent("OK"));
-        var options = LlmTestOptions.WithProfile(id: "stored", baseUrl: "https://api.openai.com/v1");
-        options.Profiles["stored"].ApiKey = "stored-key";
-        var (controller, _, _, _) = NewController(initialLlm: options, llmFactory: factory);
-
-        var result = await controller.TestLlm(new LlmTestProbeRequest("stored", new LlmProfileProbeDto
-        {
-            BaseUrl = "https://llm.other.test/v1",
-            ApiKey = marker,
-            Model = "gpt-4o-mini",
-        }), TestContext.Current.CancellationToken);
-
-        var bad = result.Result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        JsonSerializer.Serialize(bad.Value).Should().Contain("STORED_SECRET_DESTINATION_CHANGED");
-        factory.Profiles.Should().BeEmpty("the stored key must never reach an endpoint it was not saved for");
-    }
-
-    [Fact]
-    public async Task TestLlm_TypedKeyForAChangedEndpoint_RunsTheProbeWithThatKey()
-    {
-        var factory = new FakeLlmClientFactory(new FakeLlmClient().EnqueueContent("OK"));
-        var options = LlmTestOptions.WithProfile(id: "stored", baseUrl: "https://api.openai.com/v1");
-        options.Profiles["stored"].ApiKey = "stored-key";
-        var (controller, _, _, _) = NewController(initialLlm: options, llmFactory: factory);
-
-        var result = await controller.TestLlm(new LlmTestProbeRequest("stored", new LlmProfileProbeDto
-        {
-            BaseUrl = "http://localhost:1234/v1",
-            ApiKey = "typed-key",
-            Model = "gpt-4o-mini",
-        }), TestContext.Current.CancellationToken);
-
-        result.Result.Should().BeOfType<OkObjectResult>();
-        var profile = factory.Profiles.Should().ContainSingle().Subject;
-        profile.BaseUrl.Should().Be("http://localhost:1234/v1");
-        profile.ApiKey.Should().Be("typed-key");
     }
 
     private static JsonElement OpenTelemetryPayload(string headers, string serviceName = "np-test")
@@ -1888,36 +1845,6 @@ public sealed class AdminSettingsControllerSectionTests : IDisposable
 
         var session = await smtp.AwaitSessionAsync(TimeSpan.FromSeconds(5));
         session.DataReceived.Should().BeTrue();
-    }
-
-    [Theory]
-    [InlineData("smtp.saved.test", 1)]
-    [InlineData("127.0.0.1", 25)]
-    public async Task TestSmtp_StoredPasswordForAChangedServer_ReturnsBadRequest(string savedHost, int savedPort)
-    {
-        var (controller, _, _, _) = NewController(new SmtpOptions
-        {
-            Host = savedHost,
-            Port = savedPort,
-            Username = "alerts",
-            From = "sender@example.com",
-            Password = "stored-secret",
-        });
-
-        // Nothing listens on loopback port 1, so a missing guard fails the assertion without leaving the machine.
-        var response = await controller.TestSmtp(new SmtpTestProbeRequest(
-            new SmtpSettingsDto
-            {
-                Host = "127.0.0.1",
-                Port = 1,
-                Username = "alerts",
-                From = "sender@example.com",
-                Password = SettingsSchema.MaskedSecretDisplay,
-            },
-            "recipient@example.com"), CancellationToken.None);
-
-        var bad = response.Result.Should().BeOfType<BadRequestObjectResult>().Subject;
-        JsonSerializer.Serialize(bad.Value).Should().Contain("STORED_SECRET_DESTINATION_CHANGED");
     }
 
     [Theory]

@@ -111,7 +111,7 @@ The shipped configuration keeps all external paths disabled. The following examp
 
 When Windows SSO is enabled without password-based LDAP login, the `Ldap` directory settings are still required. Windows supplies the initial SID, while LDAPS supplies authoritative background refresh, group removal and account deactivation.
 
-Use the Admin settings connection test before restarting. Secrets returned to the UI are masked and are preserved when the unchanged placeholder is submitted. The test sends the stored service password only to the saved endpoints; a draft with a new endpoint needs the password typed again.
+Use the Admin settings connection test before restarting. Secrets returned to the UI are masked and are preserved when the unchanged placeholder is submitted.
 
 ## Identity and migration behavior
 

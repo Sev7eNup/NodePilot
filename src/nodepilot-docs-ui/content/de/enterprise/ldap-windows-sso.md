@@ -136,7 +136,7 @@ Viewer.
 - Windows-SSO ist Kerberos-only. `AllowNtlmFallback=true` wird abgelehnt; `NtlmDisabledByPolicy=true` ist bei aktiviertem Windows-SSO Pflicht (sonst bricht der Boot ab) und bestätigt die zusätzlich umgesetzte Host-/Domain-Policy.
 - Secrets gehören in Umgebungsvariablen oder den Secret-Provider, nicht in eine eingecheckte Datei.
 
-Die komplette `Authentication`-Sektion ist boot-fest. Gespeicherte Änderungen werden erst nach einem Service-Neustart aktiv. Der LDAP-Verbindungstest in den Admin-Einstellungen prüft den noch nicht gespeicherten Entwurf gegen TLS-Vertrauen, Service-Bind und Search Base. Das gespeicherte Service-Passwort sendet er nur an die gespeicherten Endpunkte; ein Entwurf mit neuem Endpunkt braucht das Passwort erneut.
+Die komplette `Authentication`-Sektion ist boot-fest. Gespeicherte Änderungen werden erst nach einem Service-Neustart aktiv. Der LDAP-Verbindungstest in den Admin-Einstellungen prüft den noch nicht gespeicherten Entwurf gegen TLS-Vertrauen, Service-Bind und Search Base.
 
 Im Cluster ist Authentication **Config-as-Code**. `PUT /api/admin/settings/Authentication` liefert `409 CLUSTER_CONFIG_AS_CODE_REQUIRED`; identische Konfiguration und Secrets müssen auf jeden Node ausgerollt und durch einen Cluster-Neustart aktiviert werden.
 
