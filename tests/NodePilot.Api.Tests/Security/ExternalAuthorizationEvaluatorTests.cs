@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Options;
 using NodePilot.Api.Security;
+using NodePilot.Api.Security.Ldap;
 using NodePilot.Api.Security.Oidc;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Models;
@@ -67,9 +68,77 @@ public sealed class ExternalAuthorizationEvaluatorTests
         result.ValidUntil.Should().Be(oldest.AddMinutes(15));
     }
 
-    private static ExternalAuthorizationEvaluator Evaluator(NodePilot.Data.NodePilotDbContext db) => new(
+    [Fact]
+    public async Task EvaluateAsync_AdSyncPassDueForEveryAcceptedConfiguration_IsCurrent()
+    {
+        await using var db = TestDbFactory.Create();
+        var syncedAt = DateTime.UtcNow;
+        for (var syncIntervalMinutes = 1; syncIntervalMinutes <= 5; syncIntervalMinutes++)
+        {
+            for (var stalenessMinutes = 1; stalenessMinutes <= 15; stalenessMinutes++)
+            {
+                // What the staleness sweep checks when the next healthy pass is due right now.
+                var sweepCheckAt = syncedAt.AddMinutes(syncIntervalMinutes)
+                    + ExternalAuthorizationStalenessService.DeadlineSafetyMargin;
+
+                var result = await Evaluator(db, stalenessMinutes, syncIntervalMinutes)
+                    .EvaluateAsync(AdUser(syncedAt), sweepCheckAt, default);
+
+                result.IsCurrent.Should().BeTrue(
+                    $"staleness {stalenessMinutes} min and sync interval {syncIntervalMinutes} min are both accepted");
+            }
+        }
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_AdSnapshotOlderThanTwoSyncIntervals_IsStale()
+    {
+        await using var db = TestDbFactory.Create();
+        var syncedAt = DateTime.UtcNow;
+
+        var result = await Evaluator(db, stalenessMinutes: 1, syncIntervalMinutes: 5)
+            .EvaluateAsync(AdUser(syncedAt), syncedAt.AddMinutes(10), default);
+
+        result.IsCurrent.Should().BeFalse();
+        result.ValidUntil.Should().Be(syncedAt.AddMinutes(10));
+        result.Reason.Should().Be("ad_snapshot_stale");
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_StalenessAboveTwoSyncIntervals_KeepsConfiguredAdWindow()
+    {
+        await using var db = TestDbFactory.Create();
+        var syncedAt = DateTime.UtcNow;
+
+        var result = await Evaluator(db, stalenessMinutes: 15, syncIntervalMinutes: 5)
+            .EvaluateAsync(AdUser(syncedAt), syncedAt.AddMinutes(14), default);
+
+        result.IsCurrent.Should().BeTrue();
+        result.ValidUntil.Should().Be(syncedAt.AddMinutes(15));
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_OidcMembershipOlderThanStaleness_IgnoresAdSyncInterval()
+    {
+        await using var db = TestDbFactory.Create();
+        var now = DateTime.UtcNow;
+        var user = OidcUser(UserRole.Viewer);
+        db.AddRange(user, Identity(user), Membership(user, AllowedGroup, now.AddMinutes(-2)));
+        await db.SaveChangesAsync();
+
+        var result = await Evaluator(db, stalenessMinutes: 1, syncIntervalMinutes: 5)
+            .EvaluateAsync(user, now, default);
+
+        result.IsCurrent.Should().BeFalse();
+        result.Reason.Should().Be("oidc_allowed_membership_stale_or_missing");
+    }
+
+    private static ExternalAuthorizationEvaluator Evaluator(
+        NodePilot.Data.NodePilotDbContext db,
+        int stalenessMinutes = 15,
+        int syncIntervalMinutes = 5) => new(
         db,
-        Options.Create(new AuthenticationPolicyOptions { MaxAuthorizationStalenessMinutes = 15 }),
+        Options.Create(new AuthenticationPolicyOptions { MaxAuthorizationStalenessMinutes = stalenessMinutes }),
         Options.Create(new EnterpriseOidcOptions
         {
             Enabled = true,
@@ -79,7 +148,16 @@ public sealed class ExternalAuthorizationEvaluatorTests
             [
                 new OidcRoleMapping { GroupId = "nodepilot-admins", Role = UserRole.Admin },
             ],
-        }));
+        }),
+        new ActiveDirectoryAuthenticationConfiguration(
+            new LdapOptions { DirectorySyncIntervalMinutes = syncIntervalMinutes },
+            new WindowsAuthOptions()));
+
+    private static User AdUser(DateTime lastDirectorySyncAt) => new()
+    {
+        Id = Guid.NewGuid(), Username = "bob@example.test", Provider = AuthProvider.Ldap,
+        Role = UserRole.Operator, IsActive = true, LastDirectorySyncAt = lastDirectorySyncAt,
+    };
 
     private static User OidcUser(UserRole role) => new()
     {

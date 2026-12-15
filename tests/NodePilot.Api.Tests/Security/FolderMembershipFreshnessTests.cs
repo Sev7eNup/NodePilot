@@ -3,6 +3,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using NodePilot.Api.Security;
+using NodePilot.Api.Security.Ldap;
 using NodePilot.Api.Security.Oidc;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
@@ -62,7 +63,7 @@ public sealed class FolderMembershipFreshnessTests
         {
             Enabled = true, Authority = authority, AllowedGroupIds = ["admission-operators"],
             GlobalRoleMappings = [new OidcRoleMapping { GroupId = "admission-operators", Role = UserRole.Operator }],
-        }));
+        }), new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         (await evaluator.EvaluateAsync(user, DateTime.UtcNow, default)).IsCurrent.Should().BeTrue(
             "SCIM can refresh admission independently of a folder-only group's observation");
 
