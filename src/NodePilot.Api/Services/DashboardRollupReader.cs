@@ -114,10 +114,11 @@ internal sealed class DashboardRollupReader(NodePilotDbContext db)
 
     /// <summary>
     /// Top failure causes for the window from buckets, merged the same way the live path merges
-    /// them. Null if the window is not covered.
+    /// them. Null if the window is not covered. <paramref name="normalize"/> is applied to every
+    /// stored message, so redaction rules added after a bucket was written still take effect.
     /// </summary>
     public async Task<FailureCausesResponse?> ReadFailureCausesAsync(
-        AccessibleFolderSet accessible, int windowHours, CancellationToken ct)
+        AccessibleFolderSet accessible, int windowHours, Func<string?, string?> normalize, CancellationToken ct)
     {
         if (windowHours < MinimumWindowHours) return null;
         var now = DateTime.UtcNow;
@@ -135,19 +136,26 @@ internal sealed class DashboardRollupReader(NodePilotDbContext db)
             .Select(s => new { s.MessageHash, s.Message, s.Count, s.LatestExecutionId, s.LatestStartedAt })
             .ToListAsync(ct);
 
-        // Merge across hours and workflows by the hash of the normalised message — the same identity
-        // the live path arrives at after normalising, so the resulting groups are identical.
+        // Merge across hours and workflows by the message after normalising it again with the
+        // current rules, keyed like the live path. Buckets whose texts become identical under a
+        // newer redaction rule merge into one group. Each distinct stored text is normalised once.
+        var normalizedByHash = new Dictionary<string, string>(StringComparer.Ordinal);
         var merged = new Dictionary<string, FailureCause>(StringComparer.Ordinal);
         var total = 0;
         foreach (var r in rows)
         {
             total += r.Count;
-            if (merged.TryGetValue(r.MessageHash, out var existing))
+            if (!normalizedByHash.TryGetValue(r.MessageHash, out var key))
+            {
+                key = normalize(r.Message) ?? "";
+                normalizedByHash[r.MessageHash] = key;
+            }
+            if (merged.TryGetValue(key, out var existing))
             {
                 var newer = r.LatestStartedAt > existing.LatestStartedAt
                     || (r.LatestStartedAt == existing.LatestStartedAt
                         && r.LatestExecutionId.CompareTo(existing.LatestExecutionId) > 0);
-                merged[r.MessageHash] = existing with
+                merged[key] = existing with
                 {
                     Count = existing.Count + r.Count,
                     LatestExecutionId = newer ? r.LatestExecutionId : existing.LatestExecutionId,
@@ -156,9 +164,8 @@ internal sealed class DashboardRollupReader(NodePilotDbContext db)
             }
             else
             {
-                merged[r.MessageHash] = new FailureCause(
-                    string.IsNullOrEmpty(r.Message) ? null : r.Message,
-                    r.Count, r.LatestExecutionId, r.LatestStartedAt);
+                merged[key] = new FailureCause(
+                    key.Length == 0 ? null : key, r.Count, r.LatestExecutionId, r.LatestStartedAt);
             }
         }
 

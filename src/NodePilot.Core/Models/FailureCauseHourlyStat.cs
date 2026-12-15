@@ -29,15 +29,12 @@ public class FailureCauseHourlyStat
     /// <summary>The workflow the failures belong to. Part of the composite key.</summary>
     public Guid WorkflowId { get; set; }
 
-    /// <summary>
-    /// SHA-256 (hex) of the normalised message. Part of the composite key, and the identity used
-    /// when merging buckets across hours and workflows — the same identity the live path arrives at
-    /// after normalising.
-    /// </summary>
+    /// <summary>SHA-256 (hex) of the normalised message. Part of the composite key.</summary>
     public string MessageHash { get; set; } = string.Empty;
 
     /// <summary>
-    /// The normalised message, stored in full because it is returned verbatim in the API response.
+    /// The normalised message, stored in full because the API response returns it. The reader
+    /// normalises it again with the current redaction rules and merges buckets by the result.
     /// Null/empty means the run failed without any recorded message — a legitimate group the live
     /// path also produces.
     /// </summary>

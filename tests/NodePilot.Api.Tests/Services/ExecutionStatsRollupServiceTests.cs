@@ -96,6 +96,8 @@ public sealed class ExecutionStatsRollupServiceTests : IDisposable
     private async Task RollUpAsync(DateTime hour)
         => await NewService().RollUpHourAsync(_db, _redactor, hour, TestContext.Current.CancellationToken);
 
+    private string? Normalize(string? message) => new DashboardFailureCauses(_db, _redactor).Normalize(message);
+
     [Fact]
     public async Task RollUpHour_CountsEachStatus()
     {
@@ -308,7 +310,7 @@ public sealed class ExecutionStatsRollupServiceTests : IDisposable
         var reader = new DashboardRollupReader(_db);
         (await reader.ReadWindowAggregatesAsync(AccessibleFolderSet.Unrestricted, 24, TestContext.Current.CancellationToken))
             .Should().BeNull();
-        (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, 24, TestContext.Current.CancellationToken))
+        (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, 24, Normalize, TestContext.Current.CancellationToken))
             .Should().BeNull();
         (await reader.ReadDurationBucketsAsync(AccessibleFolderSet.Unrestricted, 24, null, DateTime.UtcNow, TestContext.Current.CancellationToken))
             .Should().BeNull();
@@ -337,7 +339,7 @@ public sealed class ExecutionStatsRollupServiceTests : IDisposable
         var reader = new DashboardRollupReader(_db);
         (await reader.ReadWindowAggregatesAsync(AccessibleFolderSet.Unrestricted, 24, TestContext.Current.CancellationToken))
             .Should().BeNull();
-        (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, 24, TestContext.Current.CancellationToken))
+        (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, 24, Normalize, TestContext.Current.CancellationToken))
             .Should().BeNull();
     }
 
@@ -422,7 +424,7 @@ public sealed class ExecutionStatsRollupServiceTests : IDisposable
             var aggregates = await reader.ReadWindowAggregatesAsync(AccessibleFolderSet.Unrestricted, windowHours, ct);
             aggregates.Should().NotBeNull($"a finished backfill covers the {windowHours} h window");
             aggregates!.Slots.Sum(s => s.Total).Should().Be(2);
-            (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, windowHours, ct))!
+            (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, windowHours, Normalize, ct))!
                 .TotalFailed.Should().Be(1);
         }
     }
@@ -588,7 +590,7 @@ public sealed class ExecutionStatsRollupServiceTests : IDisposable
 
         (await reader.ReadWindowAggregatesAsync(AccessibleFolderSet.Unrestricted, windowHours, TestContext.Current.CancellationToken))
             .Should().BeNull("hourly buckets would add up to an hour of runs from before the window");
-        (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, windowHours, TestContext.Current.CancellationToken))
+        (await reader.ReadFailureCausesAsync(AccessibleFolderSet.Unrestricted, windowHours, Normalize, TestContext.Current.CancellationToken))
             .Should().BeNull();
         (await reader.ReadDurationBucketsAsync(AccessibleFolderSet.Unrestricted, windowHours, null, now, TestContext.Current.CancellationToken))
             .Should().BeNull();
@@ -716,15 +718,53 @@ public sealed class ExecutionStatsRollupServiceTests : IDisposable
             IsUnrestricted = false, FolderIds = [SharedWorkflowFolder.RootFolderId],
         };
 
-        var restricted = await reader.ReadFailureCausesAsync(scoped, 24, TestContext.Current.CancellationToken);
+        var restricted = await reader.ReadFailureCausesAsync(scoped, 24, Normalize, TestContext.Current.CancellationToken);
         restricted.Should().NotBeNull();
         restricted!.TotalFailed.Should().Be(0);
         restricted.Groups.Should().BeEmpty();
 
         // Sanity: an unrestricted caller does see it, so the test proves scoping, not emptiness.
         var unrestricted = await reader.ReadFailureCausesAsync(
-            AccessibleFolderSet.Unrestricted, 24, TestContext.Current.CancellationToken);
+            AccessibleFolderSet.Unrestricted, 24, Normalize, TestContext.Current.CancellationToken);
         unrestricted!.TotalFailed.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReadWindow_RedactionPatternAddedAfterRollup_RedactsAndMergesStoredCauses()
+    {
+        // Buckets written before an operator added a redaction pattern must not keep showing what
+        // the pattern masks, and causes that become identical under it are one group.
+        var ct = TestContext.Current.CancellationToken;
+        var wf = AddWorkflow();
+        var hour = ExecutionStatsRollupService.Truncate(DateTime.UtcNow).AddHours(-2);
+        AddExecution(wf, ExecutionStatus.Failed, hour.AddMinutes(5), hour.AddMinutes(6), "login rejected for ticket-1111");
+        var newest = AddExecution(wf, ExecutionStatus.Failed, hour.AddMinutes(7), hour.AddMinutes(8), "login rejected for ticket-2222");
+        await _db.SaveChangesAsync(ct);
+        await RollUpAsync(hour);
+        _db.ExecutionStatsRollupStates.Add(new ExecutionStatsRollupState
+        {
+            Id = ExecutionStatsRollupService.StateRowId,
+            CoverageStartUtc = hour.AddHours(-24),
+            CoverageEndUtc = ExecutionStatsRollupService.Truncate(DateTime.UtcNow),
+            BackfillComplete = true,
+            UpdatedAt = DateTime.UtcNow,
+        });
+        await _db.SaveChangesAsync(ct);
+        (await _db.FailureCauseHourlyStats.CountAsync(ct)).Should().Be(2, "the rollup's redactor did not mask the ticket numbers");
+        (await new DashboardRollupReader(_db).CoversAsync(hour, ct)).Should().BeTrue("the answer must come from the buckets");
+
+        var stricter = new OutputRedactor(new ConfigurationBuilder()
+            .AddInMemoryCollection([new("Logging:Redaction:Patterns:0", @"(ticket-)\d+")])
+            .Build());
+        var result = await new DashboardFailureCauses(_db, stricter)
+            .ReadWindowAsync(AccessibleFolderSet.Unrestricted, 24, ct);
+
+        result.TotalFailed.Should().Be(2);
+        var group = result.Groups.Should().ContainSingle().Subject;
+        group.Message.Should().Be("login rejected for ticket-***");
+        group.Count.Should().Be(2);
+        group.LatestExecutionId.Should().Be(newest);
+        result.RemainingCount.Should().Be(0);
     }
 
     [Fact]

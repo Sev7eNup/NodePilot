@@ -176,6 +176,59 @@ public class ExecutionRetentionServiceTests
         finally { conn.Dispose(); }
     }
 
+    [Fact]
+    public async Task PurgeOnceAsync_FailureCauseBucketsOfPurgedRuns_AreDeletedWithThem()
+    {
+        // Dashboard failure-cause buckets carry error text; it must not outlive its executions.
+        var (db, factory, conn) = CreateEnvironment();
+        try
+        {
+            var wf = SeedWorkflow(db);
+            var now = DateTime.UtcNow;
+            var purged = SeedExecution(db, wf.Id, ExecutionStatus.Failed, now.AddDays(-10));
+            var retained = SeedExecution(db, wf.Id, ExecutionStatus.Failed, now.AddDays(-2));
+            var edge = SeedExecution(db, wf.Id, ExecutionStatus.Failed, now.AddDays(-7).AddMinutes(1));
+            SeedFailureBucket(db, wf.Id, HourOf(purged.StartedAt), purged, "purged failure");
+            SeedFailureBucket(db, wf.Id, HourOf(retained.StartedAt), retained, "retained failure");
+            // Its hour began before the cutoff, but its newest run is still retained.
+            SeedFailureBucket(db, wf.Id, HourOf(now.AddDays(-7)), edge, "edge failure");
+            // Hourly status counts carry no text and keep the dashboard charts' history.
+            db.ExecutionHourlyStats.Add(new ExecutionHourlyStat
+            {
+                HourUtc = HourOf(purged.StartedAt), WorkflowId = wf.Id, TotalCount = 1, FailedCount = 1, IsFinal = true,
+            });
+            await db.SaveChangesAsync();
+
+            var service = new ExecutionRetentionService(factory,
+                new StaticOptionsMonitor<NodePilot.Scheduler.Options.RetentionOptions>(new NodePilot.Scheduler.Options.RetentionOptions()),
+                new NodePilot.Engine.Cluster.SingleNodeClusterStateProvider(),
+                NullLogger<ExecutionRetentionService>.Instance,
+                NodePilot.TestCommons.TestDatabaseAvailability.Available);
+
+            var deleted = await service.PurgeOnceAsync(maxAgeDays: 7, batchSize: 100, CancellationToken.None);
+
+            deleted.Should().Be(1);
+            (await db.FailureCauseHourlyStats.AsNoTracking().Select(s => s.Message).ToListAsync())
+                .Should().BeEquivalentTo("retained failure", "edge failure");
+            (await db.ExecutionHourlyStats.CountAsync()).Should().Be(1);
+        }
+        finally { conn.Dispose(); }
+    }
+
+    private static DateTime HourOf(DateTime value)
+        => new(value.Year, value.Month, value.Day, value.Hour, 0, 0, DateTimeKind.Utc);
+
+    private static void SeedFailureBucket(
+        NodePilotDbContext db, Guid wfId, DateTime hourUtc, WorkflowExecution latest, string message)
+    {
+        db.FailureCauseHourlyStats.Add(new FailureCauseHourlyStat
+        {
+            HourUtc = hourUtc, WorkflowId = wfId, MessageHash = message,
+            Message = message, Count = 1, LatestExecutionId = latest.Id, LatestStartedAt = latest.StartedAt,
+            IsFinal = true, ComputedAt = DateTime.UtcNow,
+        });
+    }
+
     /// <summary>
     /// With ArchivePath configured, a purge must append the deleted rows to a per-UTC-day
     /// NDJSON file BEFORE removing them (cold-storage hand-off). Exercises ValidateArchivePath

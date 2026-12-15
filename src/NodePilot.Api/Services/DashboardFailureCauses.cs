@@ -99,7 +99,7 @@ internal sealed class DashboardFailureCauses(NodePilotDbContext db, OutputRedact
         // groups on an unbounded text column. Null means the rollup does not cover the window yet;
         // then the live path below runs, which is slow but correct.
         var fromBuckets = await new DashboardRollupReader(db)
-            .ReadFailureCausesAsync(accessible, windowHours, ct);
+            .ReadFailureCausesAsync(accessible, windowHours, Normalize, ct);
         if (fromBuckets is not null) return fromBuckets;
 
         var executions = db.WorkflowExecutions.AsNoTracking()

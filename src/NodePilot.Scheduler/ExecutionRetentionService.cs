@@ -15,7 +15,8 @@ namespace NodePilot.Scheduler;
 /// <summary>
 /// Periodically deletes old terminal <see cref="NodePilot.Core.Models.WorkflowExecution"/>
 /// rows (and their <c>StepExecution</c> children via FK cascade) so a continuously
-/// scheduled workflow does not grow the DB unbounded.
+/// scheduled workflow does not grow the DB unbounded. Also deletes the dashboard
+/// failure-cause buckets whose source executions are all past the cutoff.
 ///
 /// Config (appsettings.json):
 ///   "Retention": {
@@ -141,6 +142,12 @@ public class ExecutionRetentionService : LeaderGatedRetentionService
 
             if (batchIds.Count < batchSize) break;
         }
+
+        // Dashboard failure-cause buckets hold the error text of their failed executions. When the
+        // newest one is past the cutoff, every source run has been purged, so the text goes too.
+        await db.FailureCauseHourlyStats
+            .Where(s => s.LatestStartedAt < cutoff)
+            .ExecuteDeleteAsync(ct);
 
         return totalDeleted;
     }
