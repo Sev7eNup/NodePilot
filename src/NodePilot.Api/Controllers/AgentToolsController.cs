@@ -45,13 +45,18 @@ public sealed class AgentToolsController(NodePilotDbContext db, ISecretProtector
         if (request.Transport == "streamableHttp" && (!Uri.TryCreate(request.Endpoint, UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0))
             return BadRequest(new { message = "MCP HTTP requires an HTTP(S) endpoint without embedded credentials." });
+        if (request.Transport == "streamableHttp" && request.Secrets is { Count: > 0 }
+            && !AgentMcpClientFactory.AllowsCredentials(new Uri(request.Endpoint!, UriKind.Absolute)))
+            return BadRequest(new { message = AgentMcpClientFactory.UnprotectedCredentialsMessage });
         if (request.Arguments.Any(x => x is null || x.Length > 4096) || request.Secrets?.Count > 32
             || request.Secrets?.Any(x => string.IsNullOrWhiteSpace(x.Key) || x.Key.Length > 128 || x.Value is null || x.Value.Length > 8192) == true)
             return BadRequest(new { message = "MCP arguments or secret values exceed their limits." });
         var row = await db.AgentMcpServers.SingleOrDefaultAsync(x => x.Id == id, ct);
         if (row is not null && request.UpdatedAt != row.UpdatedAt) return Conflict(new { message = "MCP server was changed. Reload before saving." });
+        // Kept secrets stay bound to their destination; for stdio the arguments decide what the command runs.
         if (row?.ProtectedSecrets is not null && request.Secrets is null
-            && (row.Endpoint != request.Endpoint || row.Command != request.Command || row.Transport != request.Transport))
+            && (row.Endpoint != request.Endpoint || row.Command != request.Command || row.Transport != request.Transport
+                || !(JsonSerializer.Deserialize<string[]>(row.ArgumentsJson) ?? []).SequenceEqual(request.Arguments)))
             return BadRequest(new { message = "Supply credentials again, or clear them, when changing the MCP destination." });
         if (row is null) { row = new AgentMcpServer { Id = id }; db.AgentMcpServers.Add(row); }
         row.Name = request.Name.Trim(); row.Enabled = request.Enabled; row.Transport = request.Transport;

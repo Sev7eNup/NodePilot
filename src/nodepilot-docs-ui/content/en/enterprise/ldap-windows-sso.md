@@ -134,7 +134,7 @@ suffix itself. A missing role mapping is not an error — the user is created as
 - Windows SSO is Kerberos only. `AllowNtlmFallback=true` is rejected; `NtlmDisabledByPolicy=true` is mandatory when Windows SSO is enabled (otherwise the boot fails) and attests the host/domain policy you have additionally implemented.
 - Secrets belong in environment variables or the secret provider, not in a checked-in file.
 
-The entire `Authentication` section is fixed at boot. Saved changes only take effect after a service restart. The LDAP connection test in the admin settings checks the not-yet-saved draft against TLS trust, the service bind and the search base.
+The entire `Authentication` section is fixed at boot. Saved changes only take effect after a service restart. The LDAP connection test in the admin settings checks the not-yet-saved draft against TLS trust, the service bind and the search base. It sends the stored service password only to the saved endpoints; a draft with a new endpoint needs the password typed again.
 
 In a cluster, authentication is **config-as-code**. `PUT /api/admin/settings/Authentication` returns `409 CLUSTER_CONFIG_AS_CODE_REQUIRED`; identical configuration and secrets have to be rolled out to every node and activated by a cluster restart.
 
