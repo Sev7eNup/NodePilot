@@ -655,6 +655,114 @@ public sealed class ScimProvisioningReadPatchTests : IDisposable
         result.Value!.Members.Select(x => x.Value).Should().Equal(bob.ToString("D"));
     }
 
+    [Theory]
+    [InlineData("add")]
+    [InlineData("remove")]
+    [InlineData("rename")]
+    public async Task PatchGroupAsync_UnrelatedChange_KeepsUntouchedMemberExpiry(string change)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var alice = await SeedUserAsync("subject-1", "alice@example.test");
+        var bob = await SeedUserAsync("subject-2", "bob@example.test");
+        var groupId = change == "remove"
+            ? await SeedGroupAsync("nodepilot-users", "NodePilot Users", alice, bob)
+            : await SeedGroupAsync("nodepilot-users", "NodePilot Users", alice);
+        var observedAt = DateTime.UtcNow.AddMinutes(-10);
+        await AgeObservationAsync(alice, "nodepilot-users", observedAt);
+        var stamp = (await _db.Users.AsNoTracking().SingleAsync(x => x.Id == alice, ct)).SecurityStamp;
+        var operation = change switch
+        {
+            "add" => new ScimPatchOperation
+            {
+                Op = "add", Path = "members", Value = El($$"""[{"value":"{{bob:D}}"}]"""),
+            },
+            "remove" => new ScimPatchOperation { Op = "remove", Path = $"members[value eq \"{bob:D}\"]" },
+            _ => Replace("displayName", "\"Renamed Users\""),
+        };
+
+        var result = await Service().PatchGroupAsync(groupId, Patch(operation), BaseUrl, ct);
+
+        result.Succeeded.Should().BeTrue();
+        _db.ChangeTracker.Clear();
+        (await _db.DirectoryMemberships.SingleAsync(
+                x => x.UserId == alice && x.GroupKey == "nodepilot-users", ct)).LastSeenAt
+            .Should().BeCloseTo(observedAt, TimeSpan.FromSeconds(1));
+        (await _db.ExternalIdentities.SingleAsync(x => x.UserId == alice, ct)).GroupsObservedAt
+            .Should().BeCloseTo(observedAt, TimeSpan.FromSeconds(1));
+        var user = await _db.Users.SingleAsync(x => x.Id == alice, ct);
+        user.LastDirectorySyncAt.Should().BeCloseTo(observedAt, TimeSpan.FromSeconds(1));
+        user.SecurityStamp.Should().Be(stamp);
+        var evaluation = await Evaluator().EvaluateAsync(user, DateTime.UtcNow, ct);
+        evaluation.IsCurrent.Should().BeTrue();
+        evaluation.ValidUntil.Should().BeCloseTo(observedAt.AddMinutes(15), TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task PatchGroupAsync_AddExistingMember_RefreshesOnlyThatMember()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var alice = await SeedUserAsync("subject-1", "alice@example.test");
+        var bob = await SeedUserAsync("subject-2", "bob@example.test");
+        var groupId = await SeedGroupAsync("nodepilot-users", "NodePilot Users", alice, bob);
+        var observedAt = DateTime.UtcNow.AddMinutes(-10);
+        await AgeObservationAsync(alice, "nodepilot-users", observedAt);
+        await AgeObservationAsync(bob, "nodepilot-users", observedAt);
+
+        var result = await Service().PatchGroupAsync(
+            groupId,
+            Patch(new ScimPatchOperation
+            {
+                Op = "add", Path = "members", Value = El($$"""[{"value":"{{alice:D}}"}]"""),
+            }),
+            BaseUrl,
+            ct);
+
+        result.Succeeded.Should().BeTrue();
+        _db.ChangeTracker.Clear();
+        (await _db.DirectoryMemberships.SingleAsync(x => x.UserId == alice, ct)).LastSeenAt
+            .Should().BeAfter(observedAt.AddMinutes(9));
+        (await _db.DirectoryMemberships.SingleAsync(x => x.UserId == bob, ct)).LastSeenAt
+            .Should().BeCloseTo(observedAt, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task PatchGroupAsync_AddOtherAdmin_DoesNotRestoreRoleFromStaleMembership()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var alice = await SeedUserAsync("subject-1", "alice@example.test");
+        var bob = await SeedUserAsync("subject-2", "bob@example.test");
+        await SeedGroupAsync("nodepilot-users", "NodePilot Users", alice, bob);
+        var admins = await SeedGroupAsync("nodepilot-admins", "NodePilot Administrators", alice);
+        var staleAt = DateTime.UtcNow.AddMinutes(-30);
+        await AgeObservationAsync(alice, "nodepilot-admins", staleAt);
+        var user = await _db.Users.SingleAsync(x => x.Id == alice, ct);
+        user.Role = UserRole.Viewer;
+        await _db.SaveChangesAsync(ct);
+        _db.ChangeTracker.Clear();
+        var stamp = user.SecurityStamp;
+
+        var result = await Service().PatchGroupAsync(
+            admins,
+            Patch(new ScimPatchOperation
+            {
+                Op = "add", Path = "members", Value = El($$"""[{"value":"{{bob:D}}"}]"""),
+            }),
+            BaseUrl,
+            ct);
+
+        result.Succeeded.Should().BeTrue();
+        _db.ChangeTracker.Clear();
+        (await _db.Users.SingleAsync(x => x.Id == bob, ct)).Role.Should().Be(UserRole.Admin);
+        user = await _db.Users.SingleAsync(x => x.Id == alice, ct);
+        user.Role.Should().Be(UserRole.Viewer);
+        user.SecurityStamp.Should().Be(stamp);
+        (await _db.DirectoryMemberships.SingleAsync(
+                x => x.UserId == alice && x.GroupKey == "nodepilot-admins", ct)).LastSeenAt
+            .Should().BeCloseTo(staleAt, TimeSpan.FromSeconds(1));
+        (await Evaluator().EvaluateAsync(user, DateTime.UtcNow, ct)).EffectiveRole
+            .Should().Be(UserRole.Viewer);
+    }
+
     [Fact]
     public async Task PatchGroupAsync_MalformedMembersValue_Returns400InvalidValue()
     {
@@ -721,6 +829,31 @@ public sealed class ScimProvisioningReadPatchTests : IDisposable
         created.Succeeded.Should().BeTrue();
         return Guid.Parse(created.Value!.Id);
     }
+
+    private async Task AgeObservationAsync(Guid userId, string groupKey, DateTime observedAt)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        (await _db.DirectoryMemberships.SingleAsync(
+            x => x.UserId == userId && x.GroupKey == groupKey, ct)).LastSeenAt = observedAt;
+        (await _db.ExternalIdentities.SingleAsync(x => x.UserId == userId, ct)).GroupsObservedAt = observedAt;
+        (await _db.Users.SingleAsync(x => x.Id == userId, ct)).LastDirectorySyncAt = observedAt;
+        await _db.SaveChangesAsync(ct);
+        _db.ChangeTracker.Clear();
+    }
+
+    private ExternalAuthorizationEvaluator Evaluator() => new(
+        _db,
+        Options.Create(new AuthenticationPolicyOptions { MaxAuthorizationStalenessMinutes = 15 }),
+        Options.Create(new EnterpriseOidcOptions
+        {
+            Enabled = true,
+            Authority = Authority,
+            AllowedGroupIds = ["nodepilot-users"],
+            GlobalRoleMappings =
+            [
+                new OidcRoleMapping { GroupId = "nodepilot-admins", Role = UserRole.Admin },
+            ],
+        }));
 
     private static JsonElement El(string json) => JsonDocument.Parse(json).RootElement.Clone();
 

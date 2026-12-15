@@ -198,7 +198,7 @@ Groups from an OIDC token only count if its `iat` is present, at most one minute
 
 SCIM provides `ServiceProviderConfig`, `ResourceTypes`, `Schemas`, `/api/scim/v2/Users` and `/api/scim/v2/Groups`. Bearer tokens have to be 32–4096 characters long. For an uninterrupted rotation, the old value stays briefly under `PreviousBearerToken` until the IdP uses the new `BearerToken`; the old slot is then deleted. `Authentication:Scim:Authority` has to match the OIDC authority or falls back to it. When creating a user, `externalId` is mandatory and has to match the OIDC `sub` **exactly and case-sensitively**; it is immutable afterwards.
 
-A SCIM user update confirms no groups and therefore does not renew authorization freshness. For group overage, the IdP has to deliver a complete group snapshot — or a semantically equivalent membership heartbeat that also refreshes unchanged memberships — at least every 15 minutes. That behaviour is part of the SCIM release gate.
+A SCIM user update confirms no groups and therefore does not renew authorization freshness. A group `PATCH` renews freshness only for the members its `add` or `replace` operations name; renaming the group or changing another member leaves the other memberships' expiry unchanged. For group overage, the IdP has to deliver a complete group snapshot — or a semantically equivalent membership heartbeat that also refreshes unchanged memberships — at least every 15 minutes. That behaviour is part of the SCIM release gate.
 
 OIDC and SCIM stay release-gated until real provider, parallel-JIT, group-overage and offboarding tests have been run. SAML is not part of this target picture.
 

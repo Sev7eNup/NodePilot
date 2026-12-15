@@ -336,7 +336,8 @@ public sealed partial class ScimProvisioningService(
             if (existing.IsTombstoned)
                 return ScimServiceResult<ScimGroupResource>.Fail(409,
                     "The group is tombstoned; an administrator must reactivate it through /api/admin/scim-groups before provisioning can resume.", "uniqueness");
-            var replace = await ReplaceGroupMembersAsync(existing, request.DisplayName!, request.Members ?? [], ct);
+            var replace = await ReplaceGroupMembersAsync(
+                existing, request.DisplayName!, request.Members ?? [], observedMemberIds: null, ct);
             return replace is not null
                 ? ScimServiceResult<ScimGroupResource>.Fail(400, replace, "invalidValue")
                 : ScimServiceResult<ScimGroupResource>.Ok(await ToGroupResourceAsync(existing, baseUrl, ct));
@@ -353,7 +354,8 @@ public sealed partial class ScimProvisioningService(
             UpdatedAt = now,
         };
         db.ScimGroups.Add(group);
-        var memberError = await ReplaceGroupMembersAsync(group, group.DisplayName, request.Members ?? [], ct);
+        var memberError = await ReplaceGroupMembersAsync(
+            group, group.DisplayName, request.Members ?? [], observedMemberIds: null, ct);
         if (memberError is not null)
             return ScimServiceResult<ScimGroupResource>.Fail(400, memberError, "invalidValue");
         try
@@ -439,7 +441,8 @@ public sealed partial class ScimProvisioningService(
             return ScimServiceResult<ScimGroupResource>.Fail(400,
                 "externalId is immutable.", "mutability");
         }
-        var error = await ReplaceGroupMembersAsync(group, request.DisplayName!, request.Members ?? [], ct);
+        var error = await ReplaceGroupMembersAsync(
+            group, request.DisplayName!, request.Members ?? [], observedMemberIds: null, ct);
         return error is not null
             ? ScimServiceResult<ScimGroupResource>.Fail(400, error, "invalidValue")
             : ScimServiceResult<ScimGroupResource>.Ok(await ToGroupResourceAsync(group, baseUrl, ct));
@@ -467,6 +470,8 @@ public sealed partial class ScimProvisioningService(
 
         var currentMembers = await GetGroupMemberIdsAsync(group, ct);
         var desiredMembers = currentMembers.ToHashSet();
+        // Only members named by an add or replace are observed; the rest keep their timestamps.
+        var observedMembers = new HashSet<Guid>();
         var displayName = group.DisplayName;
         foreach (var operation in request.Operations)
         {
@@ -486,13 +491,25 @@ public sealed partial class ScimProvisioningService(
                 : ReadMembers(operation.Value);
             if (parsedMembers is null)
                 return ScimServiceResult<ScimGroupResource>.Fail(400, "Invalid members value.", "invalidValue");
-            if (op == "replace") desiredMembers = parsedMembers.ToHashSet();
-            else if (op == "add") desiredMembers.UnionWith(parsedMembers);
-            else desiredMembers.ExceptWith(parsedMembers);
+            if (op == "replace")
+            {
+                desiredMembers = parsedMembers.ToHashSet();
+                observedMembers = parsedMembers.ToHashSet();
+            }
+            else if (op == "add")
+            {
+                desiredMembers.UnionWith(parsedMembers);
+                observedMembers.UnionWith(parsedMembers);
+            }
+            else
+            {
+                desiredMembers.ExceptWith(parsedMembers);
+                observedMembers.ExceptWith(parsedMembers);
+            }
         }
 
         var members = desiredMembers.Select(x => new ScimMember { Value = x.ToString("D") }).ToList();
-        var error = await ReplaceGroupMembersAsync(group, displayName, members, ct);
+        var error = await ReplaceGroupMembersAsync(group, displayName, members, observedMembers, ct);
         return error is not null
             ? ScimServiceResult<ScimGroupResource>.Fail(400, error, "invalidValue")
             : ScimServiceResult<ScimGroupResource>.Ok(await ToGroupResourceAsync(group, baseUrl, ct));
@@ -523,7 +540,7 @@ public sealed partial class ScimProvisioningService(
             .ToListAsync(ct);
         db.DirectoryMemberships.RemoveRange(memberships);
         var authorizationError = await UpdateAuthorizationAsync(
-            affected, group.ExternalId, affected.ToHashSet(), new HashSet<Guid>(), now, ct);
+            affected, group.ExternalId, affected.ToHashSet(), new HashSet<Guid>(), new HashSet<Guid>(), now, ct);
         if (authorizationError is not null)
             return ScimServiceResult<bool>.Fail(409, authorizationError);
         await db.SaveChangesAsync(ct);
@@ -579,6 +596,7 @@ public sealed partial class ScimProvisioningService(
         ScimGroup group,
         string displayName,
         IReadOnlyCollection<ScimMember> requestedMembers,
+        IReadOnlySet<Guid>? observedMemberIds,
         CancellationToken ct)
     {
         displayName = displayName.Trim();
@@ -614,7 +632,9 @@ public sealed partial class ScimProvisioningService(
                      && x.GroupKey == group.ExternalId
                      && ids.Contains(x.UserId))
             .ToListAsync(ct);
-        foreach (var membership in retainedMemberships)
+        // A full member list (null) observes every member; a PATCH only the members it names.
+        var observedIds = observedMemberIds ?? ids;
+        foreach (var membership in retainedMemberships.Where(x => observedIds.Contains(x.UserId)))
             membership.LastSeenAt = now;
         db.DirectoryMemberships.AddRange(addedIds.Select(userId => new DirectoryMembership
         {
@@ -626,7 +646,7 @@ public sealed partial class ScimProvisioningService(
         group.DisplayName = displayName;
         group.UpdatedAt = now;
         var authorizationError = await UpdateAuthorizationAsync(
-            affected, group.ExternalId, oldIds.ToHashSet(), ids, now, ct);
+            affected, group.ExternalId, oldIds.ToHashSet(), ids, observedIds, now, ct);
         if (authorizationError is not null) return authorizationError;
         await db.SaveChangesAsync(ct);
         if (userStateCache is not null)
@@ -642,6 +662,7 @@ public sealed partial class ScimProvisioningService(
         string changedGroup,
         IReadOnlySet<Guid> previousMemberIds,
         IReadOnlySet<Guid> newMemberIds,
+        IReadOnlySet<Guid> observedMemberIds,
         DateTime now,
         CancellationToken ct)
     {
@@ -671,18 +692,21 @@ public sealed partial class ScimProvisioningService(
             grant => grant.PrincipalType == FolderPrincipalType.Group
                      && grant.PrincipalAuthority == authority
                      && grant.PrincipalKey == changedGroup, ct);
+        var observedUsers = new HashSet<Guid>();
         foreach (var user in users)
         {
             var groups = membershipsBefore.GetValueOrDefault(user.Id) ?? [];
             var hadMembership = groups.Contains(changedGroup);
+            var isMember = newMemberIds.Contains(user.Id);
+            // An unobserved member keeps its timestamp, so it is fresh afterwards only if it was before.
+            var isFreshMember = isMember && (hadMembership || observedMemberIds.Contains(user.Id));
             groups.Remove(changedGroup);
-            if (newMemberIds.Contains(user.Id)) groups.Add(changedGroup);
+            if (isFreshMember) groups.Add(changedGroup);
             var role = OidcIdentityMapper.ResolveRole(groups, oidcOptions.Value.GlobalRoleMappings);
             postRoles[user.Id] = role;
-            var isMember = newMemberIds.Contains(user.Id);
             if (user.Role != role
                 || authorizationGroupChanged
-                   && hadMembership != isMember
+                   && hadMembership != isFreshMember
                 || folderGroupChanged
                    && previousMemberIds.Contains(user.Id) != isMember)
             {
@@ -690,6 +714,9 @@ public sealed partial class ScimProvisioningService(
                 if (role < user.Role || (hadMembership || previousMemberIds.Contains(user.Id)) && !isMember)
                     reducedUsers.Add(user.Id);
             }
+            // A removed member is observed too, so an older OIDC token cannot restore it.
+            if (!isMember || observedMemberIds.Contains(user.Id))
+                observedUsers.Add(user.Id);
         }
 
         var currentAdminCount = await db.Users.CountAsync(x => x.IsActive && x.Role == UserRole.Admin, ct);
@@ -703,7 +730,8 @@ public sealed partial class ScimProvisioningService(
             .ToListAsync(ct);
         foreach (var identity in identities)
         {
-            if (string.Equals(identity.Authority, authority, StringComparison.Ordinal)
+            if (observedUsers.Contains(identity.UserId)
+                && string.Equals(identity.Authority, authority, StringComparison.Ordinal)
                 && (identity.GroupsObservedAt is null || identity.GroupsObservedAt < now))
                 identity.GroupsObservedAt = now;
         }
@@ -715,7 +743,7 @@ public sealed partial class ScimProvisioningService(
                 user.Role = postRoles[user.Id];
                 user.SecurityStamp++;
             }
-            if (authorizationGroupChanged)
+            if (authorizationGroupChanged && observedUsers.Contains(user.Id))
             {
                 // Compatibility/UI watermark only. Enforcement uses the per-membership
                 // authority + LastSeenAt values through ExternalAuthorizationEvaluator.

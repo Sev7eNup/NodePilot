@@ -137,7 +137,7 @@ The directory worker runs at `DirectorySyncIntervalMinutes` (maximum five). Auth
 
 When any external provider or SCIM is enabled, an existing database must contain an active local Admin with a password and `IsBreakGlass=true`. Startup fails before serving SSO traffic if that recovery invariant is missing. An empty database is allowed to start only so the one-shot local bootstrap can create that account.
 
-For OIDC group overage, saved memberships may be used only when the token explicitly signals overage and the issuer-matching snapshot is no older than the authorization ceiling. Missing group claims without an overage signal are denied. A SCIM user update does not refresh group freshness; the IdP must deliver authoritative group membership changes within the same 15-minute bound.
+For OIDC group overage, saved memberships may be used only when the token explicitly signals overage and the issuer-matching snapshot is no older than the authorization ceiling. Missing group claims without an overage signal are denied. A SCIM user update does not refresh group freshness; the IdP must deliver authoritative group membership changes within the same 15-minute bound. A group `PATCH` refreshes only the members its `add` or `replace` operations name; renaming the group or changing another member leaves the other memberships' expiry unchanged.
 
 ## Kerberos and HAProxy
 
