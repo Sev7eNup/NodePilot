@@ -1,8 +1,6 @@
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NodePilot.Core.Enums;
@@ -317,117 +315,6 @@ public class WorkflowEngineDebugTests
 
         var final = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
         final.Status.Should().Be(ExecutionStatus.Cancelled);
-    }
-}
-
-/// <summary>
-/// A pause snapshot carries only the globals the paused step references, masks secret globals by
-/// their classification, and is gone from the execution history once the pause ends.
-/// </summary>
-[Collection("SerialEngineTests")]
-public class WorkflowEngineDebugSnapshotTests
-{
-    private const string Definition =
-        "{\"nodes\":[" +
-        "{\"id\":\"trigger-1\",\"type\":\"activity\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"activityType\":\"manualTrigger\",\"config\":{}}}," +
-        "{\"id\":\"step-2\",\"type\":\"activity\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"activityType\":\"runScript\",\"breakpoint\":true," +
-        "\"config\":{\"script\":\"Invoke-Thing {{globals.REGION}} {{globals.BILLING_KEY}}\"}}}" +
-        "],\"edges\":[{\"id\":\"te\",\"source\":\"trigger-1\",\"target\":\"step-2\"}]}";
-
-    [Theory]
-    [InlineData("continue")]
-    [InlineData("stop")]
-    [InlineData("cancel")]
-    [InlineData("expiry")]
-    public async Task DebugPause_UnrelatedAndSecretGlobals_StayOutOfLiveViewAndHistory(string outcome)
-    {
-        var script = new Mock<IActivityExecutor>();
-        script.Setup(e => e.ActivityType).Returns("runScript");
-        script.Setup(e => e.ExecuteAsync(It.IsAny<StepExecutionContext>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ActivityResult { Success = true, Output = "OK" });
-        var trigger = new Mock<IActivityExecutor>();
-        trigger.Setup(e => e.ActivityType).Returns("manualTrigger");
-        trigger.Setup(e => e.ExecuteAsync(It.IsAny<StepExecutionContext>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ActivityResult { Success = true, Output = "{}" });
-        var registry = new ActivityRegistry(new[] { script.Object, trigger.Object });
-
-        var globals = new StubGlobalVariableStore(
-            ("REGION", "eu-west"),
-            ("BILLING_KEY", "opaque-billing-value"),
-            ("UNRELATED", "opaque-unrelated-value"));
-        globals.SetSecret("BILLING_KEY", true);
-        globals.SetSecret("UNRELATED", true);
-
-        var (db, _, connection) = TestDbContext.CreateWithScopedServices(registry);
-        using var connectionLifetime = connection;
-        await using var dbLifetime = db;
-        // The default test provider has no globals store; this one adds it on the same connection.
-        var services = new ServiceCollection();
-        services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(connection));
-        services.AddScoped(_ => registry);
-        services.AddSingleton<IGlobalVariableStore>(globals);
-        await using var provider = services.BuildServiceProvider();
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Engine:Debug:MaxPauseMinutes"] = outcome == "expiry" ? "0" : "10",
-            })
-            .Build();
-
-        WorkflowEngine? engine = null;
-        IReadOnlyDictionary<string, string>? live = null, polled = null, persisted = null;
-        var notifier = new Mock<IExecutionNotifier>();
-        notifier.Setup(n => n.StepPausedAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), "step-2",
-                It.IsAny<string?>(), It.IsAny<IReadOnlyDictionary<string, string>>(), It.IsAny<DateTime>(), It.IsAny<string>()))
-            .Returns<Guid, Guid, string, string?, IReadOnlyDictionary<string, string>, DateTime, string>(
-                async (executionId, _, stepId, _, values, _, _) =>
-                {
-                    live = new Dictionary<string, string>(values);
-                    // An expiring guard can already have removed the pending pause.
-                    polled = engine!.GetPausedSnapshots(executionId).SingleOrDefault()?.Variables;
-                    var row = db.StepExecutions.AsNoTracking().Single(s => s.WorkflowExecutionId == executionId && s.StepId == stepId);
-                    persisted = JsonSerializer.Deserialize<Dictionary<string, string>>(row.VariablesSnapshot!);
-                    switch (outcome)
-                    {
-                        case "continue": engine.Resume(executionId, stepId, DebugResumeCommand.Continue, null).Should().BeTrue(); break;
-                        case "stop": engine.Resume(executionId, stepId, DebugResumeCommand.Stop, null).Should().BeTrue(); break;
-                        case "cancel": (await engine.CancelAsync(executionId)).Should().BeTrue(); break;
-                    }
-                });
-        engine = new WorkflowEngine(db, NullLogger<WorkflowEngine>.Instance, provider, notifier.Object, configuration);
-
-        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "SnapshotWF", DefinitionJson = Definition };
-        db.Workflows.Add(workflow);
-        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var final = await engine.ExecuteAsync(workflow, "debug", CancellationToken.None, debugEnabled: true)
-            .WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
-
-        var expectedGlobals = new Dictionary<string, string>
-        {
-            ["globals.REGION"] = "eu-west",
-            ["globals.BILLING_KEY"] = NodePilot.Engine.Security.OutputRedactor.Placeholder,
-        };
-        AssertGlobals(persisted, expectedGlobals);
-        AssertGlobals(live, expectedGlobals);
-        // An expiring guard can end the pause before the paused-steps view is read.
-        if (outcome != "expiry") AssertGlobals(polled, expectedGlobals);
-
-        if (outcome == "continue") final.Status.Should().Be(ExecutionStatus.Succeeded);
-        else if (outcome != "expiry") final.Status.Should().Be(ExecutionStatus.Cancelled);
-        var stepRow = await db.StepExecutions.AsNoTracking().SingleAsync(
-            s => s.WorkflowExecutionId == final.Id && s.StepId == "step-2", TestContext.Current.CancellationToken);
-        stepRow.VariablesSnapshot.Should().BeNull("the execution history must not keep the pause snapshot");
-        engine.GetPausedSnapshots(final.Id).Should().BeEmpty();
-    }
-
-    private static void AssertGlobals(IReadOnlyDictionary<string, string>? snapshot, Dictionary<string, string> expected)
-    {
-        snapshot.Should().NotBeNull();
-        snapshot!.Where(entry => entry.Key.StartsWith("globals.", StringComparison.OrdinalIgnoreCase))
-            .ToDictionary(entry => entry.Key, entry => entry.Value)
-            .Should().BeEquivalentTo(expected);
-        snapshot.Values.Should().NotContain(new[] { "opaque-billing-value", "opaque-unrelated-value" });
     }
 }
 

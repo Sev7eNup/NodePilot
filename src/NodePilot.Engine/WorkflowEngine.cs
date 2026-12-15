@@ -244,8 +244,7 @@ public class WorkflowEngine : IWorkflowEngine
         CancellationToken ct)
     {
         var empty = new NodePilot.Core.Interfaces.GlobalVariableResolutionResult(
-            new Dictionary<string, string>(0), new HashSet<string>(StringComparer.Ordinal),
-            new HashSet<string>(StringComparer.Ordinal));
+            new Dictionary<string, string>(0), new HashSet<string>(StringComparer.Ordinal));
 
         // Custom templates and input defaults live outside the workflow definition and can
         // reference globals. Load the run's snapshot for custom nodes as well as both inline
@@ -318,7 +317,7 @@ public class WorkflowEngine : IWorkflowEngine
     /// Names of every <c>{"kind":"variable","source":"global","name":…}</c> operand in the
     /// definition, on edges and in decision rules alike.
     /// </summary>
-    internal static IEnumerable<string> StructuredGlobalOperandNames(string definitionJson)
+    private static IEnumerable<string> StructuredGlobalOperandNames(string definitionJson)
     {
         if (!definitionJson.Contains("\"global\"", StringComparison.OrdinalIgnoreCase)) return [];
 
@@ -596,7 +595,7 @@ public class WorkflowEngine : IWorkflowEngine
             if (await FailIfUnresolvableGlobalsAsync(run, globalsResult.Unresolvable, globalsLoadError))
                 return execution;
 
-            var debug = CreateDebugHandle(debugEnabled, timeoutSeconds, globalsResult.Secret);
+            var debug = CreateDebugHandle(debugEnabled, timeoutSeconds);
 
             // Reserve capacity before starting any workflow steps.
             perUserCounted = CheckCapacityCaps(startedByUserId, callDepth, interactiveRun);
@@ -1075,7 +1074,7 @@ public class WorkflowEngine : IWorkflowEngine
     /// default 10 minutes, as a guard against zombie executions (e.g. the user closing
     /// their browser tab).
     /// </summary>
-    private DebugHandle? CreateDebugHandle(bool debugEnabled, int? timeoutSeconds, IReadOnlySet<string> secretGlobalNames)
+    private DebugHandle? CreateDebugHandle(bool debugEnabled, int? timeoutSeconds)
     {
         if (!debugEnabled) return null;
 
@@ -1092,9 +1091,6 @@ public class WorkflowEngine : IWorkflowEngine
         {
             MaxPauseMinutes = _configuration?.GetValue("Engine:Debug:MaxPauseMinutes", 10) ?? 10,
             OriginalTimeoutSeconds = timeoutSeconds,
-            // Case-insensitive like the step variables dict, so a case variant of a secret
-            // name is masked too.
-            SecretGlobalNames = new HashSet<string>(secretGlobalNames, StringComparer.OrdinalIgnoreCase),
         };
     }
 

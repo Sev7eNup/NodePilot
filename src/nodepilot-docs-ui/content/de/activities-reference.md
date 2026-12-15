@@ -213,7 +213,6 @@ Mit `force` schreiben beide Operationen in eine temporäre Datei neben dem Ziel 
 
 - **Config:** `url`, `method`, `body`, `headers` (bei einem Request mit Body wandert ein hier gesetzter `Content-Type` auf die Entity — kein zweites, widersprüchliches Feld auf der Leitung; ein unparsbarer Wert bleibt unbeachtet und der Body geht weiter als `application/json` raus. Ein Request ohne Body und jedes GET/HEAD hat keine Entity, ein dort gesetzter `Content-Type` fällt weg), `timeoutSeconds`, `proxyMode` (`default`/`direct`/`custom`), `proxyAddress`, `noProxy`
 - **Outputs:** `param.statusCode` (Response-Body in `output` als `HTTP {code} {status}\n{body}`; Headers nicht als `param`)
-- **OAuth-Tokens:** Die Werte von `access_token`, `refresh_token` und `id_token` in einer JSON-Antwort (auch verschachtelt, auch als `accessToken`/`AccessToken`) erscheinen in der Schrittausgabe der Live-Ansicht und der Ausführungshistorie als `***`, für diesen Schritt und jeden nachfolgenden Schritt. Der Datenbus reicht den Rohwert weiter, ein Folgeaufruf kann ihn also verwenden.
 
 ## `sql`
 
@@ -307,7 +306,7 @@ Die JSONPath-Bibliothek wird im Speicher bereitgestellt; auf dem Ziel ist keine 
 
 ## `generateText`
 
-**Engine-local.** Entropie aus `RandomNumberGenerator`, rejection-sampled (kein Modulo-Bias). Im Modus `password` ist der generierte Wert vertraulich: Ausführungshistorie, Live-Ausgabe, Logs und Step-Tests zeigen `***` (auch dort, wo eine `junction` ihn weiterreicht), spätere Steps erhalten über `{{step.output}}` und `{{step.param.text}}` den echten Wert. Gibt ein späterer Step den Wert selbst aus, greift dort nur die normale Output-Redaction. In allen anderen Modi wird der Wert **nicht** redigiert.
+**Engine-local.** Entropie aus `RandomNumberGenerator`, rejection-sampled (kein Modulo-Bias). Generierter Wert wird **nicht** redigiert.
 
 - **Config:** `mode` (`alphanumeric` default /`alphabetic`/`numeric`/`hex`/`guid`/`password`/`custom`), `length` (1–1024, default 16; ignoriert für `guid`), `customCharset` (required für `mode=custom`), `excludeAmbiguous` (entfernt verwechslungsfähige Zeichen 0/O, 1/l/I …). `password` = nur Charset-Preset (keine Policy-Garantie).
 - **Outputs:** `output` (generierter String), `param.text`, `param.length`

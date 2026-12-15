@@ -69,8 +69,7 @@ public class GlobalVariableResolutionTests
                 globals.Setup(g => g.GetAllResolvedDetailedAsync(It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new GlobalVariableResolutionResult(
                         state == "resolved" ? new Dictionary<string, string> { ["GREETING"] = "Grüße von client1" } : new(),
-                        state == "undecryptable" ? new HashSet<string> { "GREETING" } : new(),
-                        new HashSet<string>()));
+                        state == "undecryptable" ? new HashSet<string> { "GREETING" } : new()));
             var services = new ServiceCollection();
             services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(conn));
             services.AddScoped(_ => registry);

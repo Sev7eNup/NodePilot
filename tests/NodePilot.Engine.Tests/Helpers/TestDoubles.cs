@@ -39,8 +39,7 @@ public sealed class StubGlobalVariableStore : IGlobalVariableStore
         => Task.FromResult<IReadOnlyDictionary<string, string>>(_values);
 
     public Task<GlobalVariableResolutionResult> GetAllResolvedDetailedAsync(CancellationToken ct)
-        => Task.FromResult(new GlobalVariableResolutionResult(
-            _values, new HashSet<string>(), new HashSet<string>(_secretNames, StringComparer.Ordinal)));
+        => Task.FromResult(new GlobalVariableResolutionResult(_values, new HashSet<string>()));
 
     public Task<IReadOnlyList<GlobalVariable>> GetAllAsync(CancellationToken ct)
         => Task.FromResult<IReadOnlyList<GlobalVariable>>(
