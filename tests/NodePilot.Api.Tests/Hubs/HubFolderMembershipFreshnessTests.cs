@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NodePilot.Api.Hubs;
 using NodePilot.Api.Security;
+using NodePilot.Api.Security.Ldap;
 using NodePilot.Api.Security.Oidc;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Models;
@@ -92,6 +93,7 @@ public sealed class HubFolderMembershipFreshnessTests : IDisposable
                 Enabled = true, Authority = authority, AllowedGroupIds = ["admission"],
                 GlobalRoleMappings = [new OidcRoleMapping { GroupId = "admission", Role = UserRole.Operator }],
             }))
+            .AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()))
             .AddScoped<ExternalAuthorizationEvaluator>();
         using var provider = services.BuildServiceProvider();
         var sweeper = new HubRevocationSweeper(provider.GetRequiredService<IServiceScopeFactory>(), hub.Object,

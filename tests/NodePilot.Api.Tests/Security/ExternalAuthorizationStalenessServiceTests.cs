@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
 using NodePilot.Api.Security;
+using NodePilot.Api.Security.Ldap;
 using NodePilot.Api.Security.Oidc;
 using NodePilot.Core.Audit;
 using NodePilot.Core.Enums;
@@ -23,12 +24,14 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
 {
     private readonly Microsoft.Data.Sqlite.SqliteConnection _connection;
     private readonly NodePilotDbContext _db;
+    private ServiceProvider? _provider;
 
     public ExternalAuthorizationStalenessServiceTests()
         => (_connection, _db) = TestDbFactory.CreateWithConnection();
 
     public void Dispose()
     {
+        _provider?.Dispose();
         _db.Dispose();
         _connection.Dispose();
     }
@@ -68,6 +71,7 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
             MaxAuthorizationStalenessMinutes = 15,
         }));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         services.AddMemoryCache();
         using var provider = services.BuildServiceProvider();
@@ -148,6 +152,7 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
             MaxAuthorizationStalenessMinutes = 15,
         }));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         services.AddMemoryCache();
         using var provider = services.BuildServiceProvider();
@@ -203,6 +208,7 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
         services.AddSingleton<IAuditWriter>(NoopAuditWriter.Instance);
         services.AddSingleton(Options.Create(new AuthenticationPolicyOptions()));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         services.AddMemoryCache();
         using var provider = services.BuildServiceProvider();
@@ -260,6 +266,7 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
             MaxAuthorizationStalenessMinutes = 15,
         }));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         services.AddMemoryCache();
         using var provider = services.BuildServiceProvider();
@@ -318,6 +325,7 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
             MaxAuthorizationStalenessMinutes = 15,
         }));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         services.AddMemoryCache();
         using var provider = services.BuildServiceProvider();
@@ -345,6 +353,116 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
             .Should().BeNull();
         (await _db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == running.Id)).Status
             .Should().Be(ExecutionStatus.Running);
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(1, 5)]
+    [InlineData(3, 3)]
+    [InlineData(5, 5)]
+    public async Task SweepOnceAsync_AdSyncPassDueNowWithStalenessNotAboveInterval_KeepsSessionAndExecution(
+        int stalenessMinutes, int syncIntervalMinutes)
+    {
+        var now = DateTime.UtcNow;
+        // The last successful pass ran one interval ago; the next one is due now.
+        var user = new User
+        {
+            Id = Guid.NewGuid(), Username = "healthy@example.test", Provider = AuthProvider.Ldap,
+            Role = UserRole.Operator, IsActive = true,
+            LastDirectorySyncAt = now.AddMinutes(-syncIntervalMinutes), DirectorySyncStatus = "Current",
+        };
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "healthy", DefinitionJson = "{}" };
+        var session = new AuthSession
+        {
+            Id = Guid.NewGuid(), UserId = user.Id, AuthenticationMethod = "Ldap",
+            CreatedAt = now.AddHours(-1), LastSeenAt = now,
+            ExpiresAt = now.AddHours(1), CurrentJti = Guid.NewGuid().ToString("N"),
+        };
+        var running = Execution(workflow, user, ExecutionStatus.Running);
+        _db.AddRange(user, workflow, session, running);
+        await _db.SaveChangesAsync();
+
+        var engine = new Mock<IWorkflowEngine>();
+        var service = CreateService(engine.Object, stalenessMinutes, syncIntervalMinutes);
+
+        (await service.SweepOnceAsync(now, default)).Should().Be(0);
+
+        _db.ChangeTracker.Clear();
+        (await _db.AuthSessions.SingleAsync(candidate => candidate.Id == session.Id)).RevokedAt
+            .Should().BeNull();
+        (await _db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == running.Id)).Status
+            .Should().Be(ExecutionStatus.Running);
+        (await _db.Users.SingleAsync(candidate => candidate.Id == user.Id)).DirectorySyncStatus
+            .Should().Be("Current");
+        engine.Verify(candidate => candidate.CancelAsync(
+            It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SweepOnceAsync_AdSnapshotOlderThanTwoSyncIntervals_RevokesSessionAndCancelsExecution()
+    {
+        var now = DateTime.UtcNow;
+        var user = new User
+        {
+            Id = Guid.NewGuid(), Username = "stale@example.test", Provider = AuthProvider.Ldap,
+            Role = UserRole.Operator, IsActive = true,
+            LastDirectorySyncAt = now.AddMinutes(-10), DirectorySyncStatus = "Failed",
+        };
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "stale", DefinitionJson = "{}" };
+        var session = new AuthSession
+        {
+            Id = Guid.NewGuid(), UserId = user.Id, AuthenticationMethod = "Ldap",
+            CreatedAt = now.AddHours(-1), LastSeenAt = now,
+            ExpiresAt = now.AddHours(1), CurrentJti = Guid.NewGuid().ToString("N"),
+        };
+        var running = Execution(workflow, user, ExecutionStatus.Running);
+        _db.AddRange(user, workflow, session, running);
+        await _db.SaveChangesAsync();
+
+        var engine = new Mock<IWorkflowEngine>();
+        engine.Setup(candidate => candidate.CancelAsync(
+                running.Id, "authorization-stale", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var service = CreateService(engine.Object, stalenessMinutes: 1, syncIntervalMinutes: 5);
+
+        (await service.SweepOnceAsync(now, default)).Should().Be(1);
+
+        _db.ChangeTracker.Clear();
+        (await _db.AuthSessions.SingleAsync(candidate => candidate.Id == session.Id)).RevokedAt
+            .Should().Be(now);
+        (await _db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == running.Id)).Status
+            .Should().Be(ExecutionStatus.Cancelled);
+        (await _db.Users.SingleAsync(candidate => candidate.Id == user.Id)).DirectorySyncStatus
+            .Should().Be("Stale");
+    }
+
+    private ExternalAuthorizationStalenessService CreateService(
+        IWorkflowEngine engine, int stalenessMinutes, int syncIntervalMinutes)
+    {
+        var policy = Options.Create(new AuthenticationPolicyOptions
+        {
+            MaxAuthorizationStalenessMinutes = stalenessMinutes,
+        });
+        var services = new ServiceCollection();
+        services.AddSingleton(_db);
+        services.AddSingleton(engine);
+        services.AddSingleton<IAuditWriter>(NoopAuditWriter.Instance);
+        services.AddSingleton(policy);
+        services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(
+            new LdapOptions { DirectorySyncIntervalMinutes = syncIntervalMinutes },
+            new WindowsAuthOptions()));
+        services.AddScoped<ExternalAuthorizationEvaluator>();
+        services.AddMemoryCache();
+        _provider = services.BuildServiceProvider();
+        var cluster = new Mock<IClusterStateProvider>();
+        cluster.SetupGet(candidate => candidate.IsLeader).Returns(true);
+        return new ExternalAuthorizationStalenessService(
+            _provider.GetRequiredService<IServiceScopeFactory>(),
+            policy,
+            cluster.Object,
+            NullLogger<ExternalAuthorizationStalenessService>.Instance,
+            TestDatabaseAvailability.Available);
     }
 
     private static WorkflowExecution Execution(Workflow workflow, User user, ExecutionStatus status) => new()
@@ -399,6 +517,7 @@ public sealed class ExternalAuthorizationStalenessServiceTests : IDisposable
         services.AddSingleton<IAuditWriter>(NoopAuditWriter.Instance);
         services.AddSingleton(Options.Create(new AuthenticationPolicyOptions()));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         services.AddMemoryCache();
         using var provider = services.BuildServiceProvider();

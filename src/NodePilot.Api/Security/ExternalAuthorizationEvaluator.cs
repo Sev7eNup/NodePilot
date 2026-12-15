@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using NodePilot.Api.Security.Ldap;
 using NodePilot.Api.Security.Oidc;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Models;
@@ -22,7 +23,8 @@ public sealed record ExternalAuthorizationEvaluation(
 public sealed class ExternalAuthorizationEvaluator(
     NodePilotDbContext db,
     IOptions<AuthenticationPolicyOptions> policy,
-    IOptions<EnterpriseOidcOptions> oidcOptions)
+    IOptions<EnterpriseOidcOptions> oidcOptions,
+    ActiveDirectoryAuthenticationConfiguration activeDirectory)
 {
     public async Task<ExternalAuthorizationEvaluation> EvaluateAsync(
         User user,
@@ -35,14 +37,18 @@ public sealed class ExternalAuthorizationEvaluator(
         DateTime at,
         CancellationToken ct)
     {
-        var maxStaleness = TimeSpan.FromMinutes(Math.Clamp(
-            policy.Value.MaxAuthorizationStalenessMinutes, 1, 15));
+        var stalenessMinutes = Math.Clamp(policy.Value.MaxAuthorizationStalenessMinutes, 1, 15);
+        var maxStaleness = TimeSpan.FromMinutes(stalenessMinutes);
+        // The AD sync refreshes snapshots once per interval, so an AD snapshot stays valid for
+        // at least two intervals; a shorter window would expire it before a healthy pass.
+        var syncIntervalMinutes = Math.Clamp(activeDirectory.Ldap.DirectorySyncIntervalMinutes, 1, 5);
+        var adMaxStaleness = TimeSpan.FromMinutes(Math.Max(stalenessMinutes, 2 * syncIntervalMinutes));
         var result = new Dictionary<Guid, ExternalAuthorizationEvaluation>(users.Count);
         foreach (var user in users.Where(user => user.Provider == AuthProvider.Local))
             result[user.Id] = new ExternalAuthorizationEvaluation(true, user.Role, null, "local");
         foreach (var user in users.Where(user => user.Provider is AuthProvider.Ldap or AuthProvider.Windows))
         {
-            var adValidUntil = user.LastDirectorySyncAt?.Add(maxStaleness);
+            var adValidUntil = user.LastDirectorySyncAt?.Add(adMaxStaleness);
             result[user.Id] = adValidUntil is not null && adValidUntil > at
                 ? new ExternalAuthorizationEvaluation(true, user.Role, adValidUntil, "ad_snapshot_current")
                 : new ExternalAuthorizationEvaluation(false, user.Role, adValidUntil, "ad_snapshot_stale");

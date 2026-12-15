@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Moq;
 using NodePilot.Api.Hubs;
 using NodePilot.Api.Security;
+using NodePilot.Api.Security.Ldap;
 using NodePilot.Api.Security.Oidc;
 using NodePilot.Core.Models;
 using NodePilot.Data;
@@ -39,6 +40,7 @@ public sealed class HubRevocationSweeperTests : IDisposable
         services.AddSingleton(db);
         services.AddSingleton(Options.Create(new AuthenticationPolicyOptions()));
         services.AddSingleton(Options.Create(new EnterpriseOidcOptions()));
+        services.AddSingleton(new ActiveDirectoryAuthenticationConfiguration(new LdapOptions(), new WindowsAuthOptions()));
         services.AddScoped<ExternalAuthorizationEvaluator>();
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }

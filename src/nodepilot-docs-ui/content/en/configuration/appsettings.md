@@ -32,7 +32,7 @@ Provider connections, timeout budgets and the behaviour during database outages 
 | `Jwt:Key` / `Jwt:Issuer` / `Jwt:Audience` | An auto-generated `jwt-secret.key` if `Jwt:Key` is absent | Identical on all HA nodes |
 | `Authentication:LocalLoginMode` | `BreakGlassOnly` | `Disabled`, `BreakGlassOnly` or `Enabled` |
 | `Authentication:SessionAbsoluteLifetimeHours` | `8` | 1–168; a refresh does not extend the absolute limit |
-| `Authentication:MaxAuthorizationStalenessMinutes` | `15` | 1–15; stale external snapshots are rejected |
+| `Authentication:MaxAuthorizationStalenessMinutes` | `15` | 1–15; stale external snapshots are rejected. AD snapshots stay valid for at least two `DirectorySyncIntervalMinutes` |
 | `Authentication:Ldap:Enabled` | `false` | With `true`: an LDAPS endpoint, base DN, UPN suffix, service bind and allow-list are required |
 | `Authentication:Ldap:Endpoints` | `[]` | An ordered DC list, e.g. `ldaps://dc01:636`; the bind tries them in order, but the lookup afterwards requires **consensus across all DCs** (no login failover — one DC down ⇒ 503) |
 | `Authentication:Ldap:UseSsl` | `true` | Mandatory when LDAP is enabled; certificate validation stays on |
