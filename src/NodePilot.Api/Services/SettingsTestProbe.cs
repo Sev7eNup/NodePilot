@@ -210,12 +210,8 @@ public sealed class SettingsTestProbe
             return SettingsTestProbeResult.Failure("LDAP probe refused: LDAPS is required.", 0, "TlsRequired");
 
         var password = settings.ServicePassword;
-        LdapOptions? stored = null;
         if (password is "********" or "__unchanged__")
-        {
-            stored = _ldapOptions?.CurrentValue;
-            password = stored?.ServicePassword;
-        }
+            password = _ldapOptions?.CurrentValue.ServicePassword;
         if (string.IsNullOrWhiteSpace(settings.ServiceBindDn) || string.IsNullOrWhiteSpace(password))
             return SettingsTestProbeResult.Failure(
                 "LDAP probe requires service-bind credentials so sync/offboarding can be verified.",
@@ -233,20 +229,6 @@ public sealed class SettingsTestProbe
             var endpoints = LdapEndpoint.Resolve(candidate);
             if (endpoints.Count == 0)
                 return SettingsTestProbeResult.Failure("No LDAP endpoint configured.", 0, "Configuration");
-
-            // The stored service password is only sent to the saved endpoints; a new one needs it typed again.
-            if (stored is not null)
-            {
-                var saved = LdapEndpoint.Resolve(stored);
-                if (endpoints.Any(endpoint => !saved.Contains(endpoint)))
-                {
-                    return SettingsTestProbeResult.Failure(
-                        "The stored service password is only sent to the saved LDAP endpoints. "
-                        + "Enter the password to test a different endpoint.",
-                        0,
-                        "StoredSecretDestinationChanged");
-                }
-            }
 
             var successfulEndpoints = new List<string>();
             var failedEndpoints = new List<string>();
@@ -324,8 +306,7 @@ public sealed record SmtpTestProbeRequest(SmtpSettingsDto Settings, string? ToAd
 
 /// <summary>
 /// <paramref name="ProfileId"/> only looks up a stored API key when
-/// <paramref name="Settings"/> sends the unchanged-secret marker, and that key is only used while
-/// <paramref name="Settings"/> keeps the profile's saved base URL; the connection under test comes
+/// <paramref name="Settings"/> sends the unchanged-secret marker; the connection under test comes
 /// entirely from <paramref name="Settings"/>. Keeping the id out of the settings DTO means the two
 /// can't disagree.
 /// </summary>

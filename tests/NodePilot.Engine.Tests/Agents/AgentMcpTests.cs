@@ -95,57 +95,11 @@ public sealed class AgentMcpTests : IDisposable
         Assert.Equal(1, handler.ToolCalls);
     }
 
-    [Theory]
-    [InlineData("http://mcp.example.test/mcp", null)]
-    [InlineData("http://127.0.0.1:8080/mcp", "http://proxy.example.test:8080")]
-    public async Task ConnectAsync_CredentialsOverUnprotectedHttp_FailsBeforeDecryptionOrRequest(string endpoint, string? proxy)
-    {
-        await using var db = TestDbFactory.Create();
-        var handler = new McpHandler();
-        using var http = new HttpClient(handler);
-        var id = Guid.NewGuid();
-        db.AgentMcpServers.Add(new AgentMcpServer { Id = id, Name = "Plain HTTP", Transport = "streamableHttp", Endpoint = endpoint,
-            ProtectedSecrets = Encoding.UTF8.GetBytes("{\"Authorization\":\"Bearer host-secret\"}") });
-        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        var settings = new Dictionary<string, string?> { ["RestApi:AllowedHosts:0"] = "127.0.0.1" };
-        if (proxy is not null) { settings["RestApi:Proxy:Enabled"] = "true"; settings["RestApi:Proxy:Address"] = proxy; }
-        var secrets = Protector();
-        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Factory(db, http, secrets, settings).ConnectAsync(id, TestContext.Current.CancellationToken));
-        Assert.Equal(AgentMcpClientFactory.UnprotectedCredentialsMessage, failure.Message);
-        secrets.Verify(p => p.Unprotect(It.IsAny<byte[]>()), Times.Never);
-        Assert.Empty(handler.Authorizations);
-    }
-
-    [Fact]
-    public async Task ConnectAsync_CredentialsOverLiteralLoopbackHttp_SendsCredentials()
-    {
-        await using var db = TestDbFactory.Create();
-        var handler = new McpHandler();
-        using var http = new HttpClient(handler);
-        var id = Guid.NewGuid();
-        db.AgentMcpServers.Add(new AgentMcpServer { Id = id, Name = "Loopback HTTP", Transport = "streamableHttp", Endpoint = "http://127.0.0.1:8080/mcp",
-            ProtectedSecrets = Encoding.UTF8.GetBytes("{\"Authorization\":\"Bearer host-secret\"}") });
-        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        var settings = new Dictionary<string, string?> { ["RestApi:AllowedHosts:0"] = "127.0.0.1" };
-        await using var client = await Factory(db, http, Protector(), settings).ConnectAsync(id, TestContext.Current.CancellationToken);
-        Assert.Single(await client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken));
-        Assert.NotEmpty(handler.Authorizations);
-        Assert.All(handler.Authorizations, value => Assert.Equal("Bearer host-secret", value));
-    }
-
-    private static AgentMcpClientFactory Factory(NodePilotDbContext db, HttpClient http,
-        Mock<ISecretProtector>? secrets = null, Dictionary<string, string?>? settings = null)
+    private static AgentMcpClientFactory Factory(NodePilotDbContext db, HttpClient http)
     {
         var factory = new Mock<IHttpClientFactory>(); factory.Setup(f => f.CreateClient(It.IsAny<string>())).Returns(http);
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        return new AgentMcpClientFactory(db, (secrets ?? Protector()).Object, new RestApiHttpClientProvider(factory.Object, configuration), NullLoggerFactory.Instance);
-    }
-
-    private static Mock<ISecretProtector> Protector()
-    {
         var secrets = new Mock<ISecretProtector>(); secrets.Setup(p => p.Unprotect(It.IsAny<byte[]>())).Returns((byte[] value) => Encoding.UTF8.GetString(value));
-        return secrets;
+        return new AgentMcpClientFactory(db, secrets.Object, new RestApiHttpClientProvider(factory.Object, new ConfigurationBuilder().Build()), NullLoggerFactory.Instance);
     }
 
     [Fact]

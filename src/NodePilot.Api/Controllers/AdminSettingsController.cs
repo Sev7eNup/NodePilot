@@ -340,28 +340,14 @@ public sealed class AdminSettingsController : ControllerBase
 
         if (SettingsSchema.IsUnchangedSecretValue(request.Settings.Password))
         {
-            // The stored password is only sent to the saved server; another server needs its own.
-            var stored = _smtpOptions.CurrentValue;
-            if (!SameDestination(stored.Host, request.Settings.Host) || stored.Port != request.Settings.Port)
-            {
-                return BadRequest(new
-                {
-                    code = "STORED_SECRET_DESTINATION_CHANGED",
-                    message = "The stored SMTP password is only sent to the saved host and port. "
-                              + "Enter the password to test a different server.",
-                });
-            }
-
             request = new SmtpTestProbeRequest(
                 new SmtpSettingsDto
                 {
                     Host = request.Settings.Host,
                     Port = request.Settings.Port,
                     Username = request.Settings.Username,
-                    Password = stored.Password,
+                    Password = _smtpOptions.CurrentValue.Password,
                     From = request.Settings.From,
-                    // Deliberate: the draft's TLS choice applies to the stored password. An admin
-                    // could save EnableSsl=false and every real mail would send it the same way.
                     EnableSsl = request.Settings.EnableSsl,
                 },
                 request.ToAddress);
@@ -392,17 +378,6 @@ public sealed class AdminSettingsController : ControllerBase
                     code = "LLM_PROFILE_UNKNOWN",
                     message = "Testing with the stored API key requires an existing profile id. "
                               + "Send the plaintext key instead when testing an unsaved profile.",
-                });
-            }
-
-            // The stored key is only sent to the profile's saved endpoint; another endpoint needs its own.
-            if (!SameDestination(stored.BaseUrl, request.Settings.BaseUrl))
-            {
-                return BadRequest(new
-                {
-                    code = "STORED_SECRET_DESTINATION_CHANGED",
-                    message = "The stored API key is only sent to the profile's saved base URL. "
-                              + "Enter the key to test a different endpoint.",
                 });
             }
 
@@ -441,10 +416,6 @@ public sealed class AdminSettingsController : ControllerBase
             ct);
         return Ok(result);
     }
-
-    /// <summary>Host names and URLs compare case-insensitively, ignoring surrounding whitespace.</summary>
-    private static bool SameDestination(string? saved, string? requested)
-        => string.Equals(saved?.Trim(), requested?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private SettingsSectionResponse<object> BuildSectionResponse(ISettingsSectionAdapter adapter)
     {

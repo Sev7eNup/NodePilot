@@ -16,10 +16,7 @@
 
 Events persist before live notification and contain a per-run sequence and optional
 member ID. Catch up with `after` after reconnect. MCP writes accept write-only `secrets`
-and require the current `updatedAt` when editing. Streamable HTTP sends `secrets` only over
-HTTPS, or over plain HTTP to a literal localhost/loopback endpoint outside the REST API
-proxy; other destinations are rejected on save (`400`) and refused before connecting. Skill
-versions are immutable.
+and require the current `updatedAt` when editing. Skill versions are immutable.
 
 ## General
 

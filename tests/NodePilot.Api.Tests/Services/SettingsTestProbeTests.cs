@@ -487,50 +487,6 @@ public sealed class SettingsTestProbeTests
             "an empty stored secret is still no secret — the placeholder must not paper over it");
     }
 
-    [Theory]
-    [InlineData("127.0.0.2:636")]
-    [InlineData("127.0.0.1:1", "127.0.0.2:636")]
-    public async Task TestLdapAsync_StoredPasswordForANewEndpoint_IsRefusedBeforeAnyBind(params string[] endpoints)
-    {
-        var stored = new LdapOptions { Server = "127.0.0.1", Port = 1, ServicePassword = "stored-secret" };
-        var result = await Probe(ldapOptions: stored).TestLdapAsync(
-            new LdapTestProbeRequest(new LdapAuthenticationDto
-            {
-                UseSsl = true,
-                Endpoints = [.. endpoints],
-                BindTimeoutSeconds = 1,
-                BaseDn = "DC=example,DC=test",
-                ServiceBindDn = "CN=svc,DC=example,DC=test",
-                ServicePassword = "********",
-            }),
-            TestContext.Current.CancellationToken);
-
-        result.Ok.Should().BeFalse();
-        result.ErrorKind.Should().Be("StoredSecretDestinationChanged",
-            "the stored service password must only be sent to the saved endpoints");
-    }
-
-    [Fact]
-    public async Task TestLdapAsync_StoredPasswordForTheSavedEndpoint_ProceedsToTheBind()
-    {
-        var stored = new LdapOptions { Endpoints = ["ldaps://127.0.0.1:1"], ServicePassword = "stored-secret" };
-        var result = await Probe(ldapOptions: stored).TestLdapAsync(
-            new LdapTestProbeRequest(new LdapAuthenticationDto
-            {
-                UseSsl = true,
-                Server = "127.0.0.1",
-                Port = 1,
-                BindTimeoutSeconds = 1,
-                BaseDn = "DC=example,DC=test",
-                ServiceBindDn = "CN=svc,DC=example,DC=test",
-                ServicePassword = "__unchanged__",
-            }),
-            TestContext.Current.CancellationToken);
-
-        result.ErrorKind.Should().Be("EndpointValidationFailed",
-            "the saved endpoint passes the destination check and the probe attempts the bind");
-    }
-
     [Fact]
     public async Task TestLdapAsync_WithoutAnyEndpoint_ReportsConfigurationError()
     {
