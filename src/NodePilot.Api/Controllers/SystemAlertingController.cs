@@ -38,6 +38,7 @@ public class SystemAlertingController : ControllerBase
     private readonly NodePilotDbContext _db;
     private readonly INotificationRuleStore _store;
     private readonly IAuditWriter _audit;
+    private readonly IResourceAuthorizationService _authz;
     private readonly IReadOnlyDictionary<NotificationChannel, INotificationSink> _sinks;
     private readonly ILogger<SystemAlertingController> _logger;
 
@@ -46,6 +47,7 @@ public class SystemAlertingController : ControllerBase
         NodePilotDbContext db,
         INotificationRuleStore store,
         IAuditWriter audit,
+        IResourceAuthorizationService authz,
         IEnumerable<INotificationSink> sinks,
         ILogger<SystemAlertingController> logger)
     {
@@ -53,6 +55,7 @@ public class SystemAlertingController : ControllerBase
         _db = db;
         _store = store;
         _audit = audit;
+        _authz = authz;
         var map = new Dictionary<NotificationChannel, INotificationSink>();
         foreach (var s in sinks) map[s.Channel] = s;
         _sinks = map;
@@ -197,7 +200,10 @@ public class SystemAlertingController : ControllerBase
             return Ok(new SystemAlertPreviewResponse(false, []));
         }
 
-        var matches = observations.Take(PreviewMatchCap).Select(obs =>
+        // Folder RBAC runs on the full sample before the cap, so unreadable rows can neither
+        // leak nor crowd readable ones out of the preview.
+        var accessible = await _authz.GetAccessibleFolderIdsAsync(User, ct);
+        var matches = observations.Where(obs => IsReadable(obs, accessible)).Take(PreviewMatchCap).Select(obs =>
         {
             var fields = SystemAlertEvaluator.FieldMap(obs);
             return new SystemAlertPreviewMatch(obs.InstanceKey, obs.Title, obs.Summary, fields,
@@ -382,6 +388,15 @@ public class SystemAlertingController : ControllerBase
         var ms = new ModelStateDictionary();
         foreach (var e in errors) ms.AddModelError(e.Path, e.Message);
         return ValidationProblem(ms);
+    }
+
+    // Workflow-shaped observations need a readable folder; one whose workflow has no known folder
+    // is hidden from restricted callers. Global observations carry no workflow and stay visible.
+    private static bool IsReadable(SystemAlertObservation obs, AccessibleFolderSet accessible)
+    {
+        if (accessible.IsUnrestricted) return true;
+        if (obs.FolderId is { } folderId) return accessible.FolderIds.Contains(folderId);
+        return obs.WorkflowId is null;
     }
 
     private static bool Bad(string message, out ActionResult? problem)

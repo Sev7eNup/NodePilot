@@ -146,5 +146,6 @@ Fehlgeschlagene Zustellungen werden mit wachsenden Pausen erneut versucht (30 Se
 - Webhook-Ziele unterliegen den konfigurierten Regeln für ausgehende Verbindungen.
 - Änderungen und Testauslösungen werden im Audit-Log erfasst.
 - Die Vorschau („Aktuelle Werte prüfen") der Quelle **Audit-Ereignis** ist Admins vorbehalten, weil sie Audit-Zeilen zurückgibt — dieselbe Grenze wie beim Audit-Log selbst.
+- Bei den übrigen Quellen zeigt die Vorschau Zeilen zu Workflows (Ausführungen, Trigger, Zeitpläne) nur aus Ordnern, die der Aufrufer lesen darf; Admins sehen alle Ordner.
 
 Alerting versendet derzeit keine automatische Entwarnung, wenn ein Zustand wieder normal ist.
