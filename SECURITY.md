@@ -39,8 +39,19 @@ Some behaviour that looks like a hole is a documented product decision. Reportin
 - **`localhost` / `127.0.0.1` / `::1` without credentials skips WinRM** and uses local execution under the service identity. Agent tools additionally require explicit service-identity selection and administrator opt-in.
 - **The release installers are signed with a self-signed publisher certificate**, so Windows reports an untrusted root and SmartScreen warns on a downloaded file. This is a cost decision, not a defect. The thumbprint is published in the release notes, and the artifact is verified against a pinned thumbprint at install time. See [the deployment guide](docs/deployment-guide.md#first-run-the-smartscreen-prompt).
 - **Development configuration is deliberately relaxed.** `appsettings.Development.json` turns the hardening flags off so that local iteration works without certificates. A finding that only reproduces under `ASPNETCORE_ENVIRONMENT=Development` is not a product vulnerability. A finding that a hardening flag *fails to hold* in production is.
+- **Audit findings closed by maintainer decision.** Their fixes made existing usage stricter and were withdrawn or reverted. The behaviour below is intended. Findings with the same root cause on the same surface are closed without a fix, also when they come from automated audits or PR reviews:
+  - Connection tests (SMTP, LLM, LDAP) use the stored secret with the draft's destination and transport (#900). External MCP servers get their stored credentials over plain HTTP too (#903).
+  - Passwords from `generateText` and OAuth tokens from `restApi` responses are ordinary values in output, history, logs and debug snapshots (#905, #901, #1142). Breakpoint snapshots list all global variables, masked by name and pattern only (#896).
+  - Synchronous child runs in the caller's own folder need no separate folder grant (#895). The system alert preview samples all workflows (#889).
+  - Directory sync applies AD group observations without a staleness check, and an unreadable `userAccountControl` does not lock a user out (#891, #892). A SCIM group `PATCH` refreshes every member of the group (#893).
+  - Account changes made by a restore or through DB Admin revoke no sessions and cancel no running work (#894).
+  - `Webhook:RequireSecret` is not validated as a boolean (#899).
+  - The admin MCP SQL reader and the AI knowledge SQL results return workflow definitions unredacted (#902, #1135).
+  - Dashboard failure causes keep their stored text and outlive execution retention (#904).
+  - `waitForCondition` with `pathExists` checks any path, including UNC paths and junctions (#906).
+  - The Engine Switcher confirms reconciliation against the workflows its CLI profile can see (#917).
 
-In scope, and worth reporting: authentication and session handling, privilege escalation between roles, cross-tenant or cross-folder data exposure, SSRF and injection paths, secret leakage into logs, audit or output, credential handling at rest, as well as anything that lets an unauthenticated caller reach an authenticated surface.
+In scope, and worth reporting, apart from the decisions above: authentication and session handling, privilege escalation between roles, cross-tenant or cross-folder data exposure, SSRF and injection paths, secret leakage into logs, audit or output, credential handling at rest, as well as anything that lets an unauthenticated caller reach an authenticated surface.
 
 ## What NodePilot does on its own behalf
 
