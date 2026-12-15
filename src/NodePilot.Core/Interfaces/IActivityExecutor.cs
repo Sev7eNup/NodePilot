@@ -25,14 +25,6 @@ public class ActivityResult
     public string? TraceOutput { get; set; }
 
     /// <summary>
-    /// Confidential values in this result, such as OAuth tokens in a response body or a generated
-    /// password. No output pattern recognises an opaque value, so <c>OutputRedactor</c> masks each
-    /// literal occurrence in this step's results and in those of its downstream steps. The raw
-    /// result keeps the value for the data bus.
-    /// </summary>
-    public IReadOnlyList<string> ConfidentialValues { get; set; } = [];
-
-    /// <summary>
     /// Set by <c>CustomActivityExecutor</c> only. Identifies the exact custom-activity definition
     /// version that ran, so the step stays reproducible after later edits or rollbacks. Persisted
     /// onto <c>StepExecution</c>; <c>OutputRedactor.Redact</c> rebuilds the result and must copy

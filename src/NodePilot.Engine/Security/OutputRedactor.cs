@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
@@ -467,48 +466,11 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
     }
 
     /// <summary>
-    /// Masks every literal occurrence of <paramref name="confidentialValues"/> (and its JSON-escaped
-    /// form), then applies the pattern passes of <see cref="Redact(string?)"/>.
-    /// </summary>
-    public string? Redact(string? input, IEnumerable<string> confidentialValues)
-        => Redact(MaskValues(input, MaskOrder(confidentialValues)));
-
-    // Each value plus its JSON-escaped spelling, longest first so a value that contains another
-    // one is masked whole. Blank values would mask ordinary whitespace and are skipped.
-    private static string[] MaskOrder(IEnumerable<string> values) =>
-        [.. values.Where(static v => !string.IsNullOrWhiteSpace(v))
-            .SelectMany(static v => new[] { v, JavaScriptEncoder.Default.Encode(v) })
-            .Distinct(StringComparer.Ordinal)
-            .OrderByDescending(static v => v.Length)];
-
-    private string? MaskValues(string? input, string[] values)
-    {
-        if (!_enabled || string.IsNullOrEmpty(input)) return input;
-        foreach (var value in values)
-        {
-            if (!input.Contains(value, StringComparison.Ordinal)) continue;
-            EngineMetrics.RedactionHits.Add(1,
-                new KeyValuePair<string, object?>("pattern_kind", "confidential_value"));
-            input = input.Replace(value, Placeholder, StringComparison.Ordinal);
-        }
-        return input;
-    }
-
-    /// <summary>
     /// Redacts both <c>Output</c> and <c>ErrorOutput</c>. Returns a copy; leaves the input
     /// result untouched so callers can still access the raw value for metrics/cancellation.
     /// </summary>
-    public ActivityResult Redact(ActivityResult result) => Redact(result, []);
-
-    /// <summary>
-    /// Like <see cref="Redact(ActivityResult)"/>, and also masks the literal values in the result's
-    /// own <see cref="ActivityResult.ConfidentialValues"/> and in
-    /// <paramref name="upstreamConfidentialValues"/> (those reported by the step's ancestors).
-    /// </summary>
-    public ActivityResult Redact(ActivityResult result, IEnumerable<string> upstreamConfidentialValues)
+    public ActivityResult Redact(ActivityResult result)
     {
-        var confidentialValues = MaskOrder(result.ConfidentialValues.Concat(upstreamConfidentialValues));
-
         // Also run OutputParameters through the redactor. Auto-capture in runScript exposes
         // every user-declared variable as a param; a careless `$apiKey = "..."` would otherwise
         // land in the DB and downstream variables unmasked.
@@ -517,22 +479,21 @@ public sealed class OutputRedactor : IAuditDetailsRedactor
         {
             redactedParams = new Dictionary<string, string>(result.OutputParameters.Count);
             foreach (var (k, v) in result.OutputParameters)
-                redactedParams[k] = RedactNamedValue(k, MaskValues(v, confidentialValues)) ?? v;
+                redactedParams[k] = RedactNamedValue(k, v) ?? v;
         }
 
-        // ConfidentialValues is deliberately not copied: the redacted result must not carry them.
         return new ActivityResult
         {
             Success = result.Success,
-            Output = Redact(MaskValues(result.Output, confidentialValues)),
-            ErrorOutput = Redact(MaskValues(result.ErrorOutput, confidentialValues)),
+            Output = Redact(result.Output),
+            ErrorOutput = Redact(result.ErrorOutput),
             Duration = result.Duration,
             OutputParameters = redactedParams,
             // Transcript captures full command echoes + their outputs — exactly the surface
             // where careless `Write-Host "pwd=$secret"` or `Get-Content secrets.json` lands
             // verbatim. Same redaction pass as Output/ErrorOutput so the tracing channel
             // can't be a side door around the existing protection.
-            TraceOutput = Redact(MaskValues(result.TraceOutput, confidentialValues)),
+            TraceOutput = Redact(result.TraceOutput),
             // Provenance is engine metadata (definition key/version/hash), not user output — carry
             // it through unchanged. Rebuilding the result would otherwise drop the custom-activity
             // reproducibility snapshot before StepRunner persists it.

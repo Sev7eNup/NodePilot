@@ -25,13 +25,10 @@ public class JunctionActivity : IActivityExecutor
         // denylisted short-name param aliases (see VariableResolver). Junction should bubble up
         // only the converging branches' explicit outputs.
         var aggregated = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        // Re-published values stay confidential, so the junction's own row masks them too.
-        var confidential = new HashSet<string>(StringComparer.Ordinal);
         if (context.PreviousResults is not null)
         {
             foreach (var (_, result) in context.PreviousResults)
             {
-                confidential.UnionWith(result.ConfidentialValues);
                 foreach (var (paramKey, paramVal) in result.OutputParameters)
                 {
                     // Skip reserved engine bookkeeping keys (e.g. __callDepth). Never overwrite an
@@ -56,7 +53,6 @@ public class JunctionActivity : IActivityExecutor
             Success = true,
             Output = outputJson,
             OutputParameters = aggregated,
-            ConfidentialValues = [.. confidential],
         });
     }
 }

@@ -9,8 +9,6 @@ using NodePilot.Core.Exceptions;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
-using NodePilot.Engine.Activities;
-using NodePilot.Engine.Security;
 using NodePilot.Engine.Tests.Helpers;
 using Xunit;
 
@@ -133,7 +131,7 @@ public class WorkflowEngineTests
                     new DbContextOptionsBuilder<NodePilotDbContext>().UseSqlite(_connection).Options);
 recovered = await NodePilot.Engine.Execution.StartupRecovery.RecoverOrphanedExecutionsAsync(
                     recoveryDb, NullLogger.Instance, token, node, leaseEpoch: 1);
-                return new GlobalVariableResolutionResult(new Dictionary<string, string> { ["Greeting"] = "hello" }, new HashSet<string>(), new HashSet<string>());
+                return new GlobalVariableResolutionResult(new Dictionary<string, string> { ["Greeting"] = "hello" }, new HashSet<string>());
             });
         var services = new ServiceCollection();
         services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(_connection));
@@ -312,153 +310,6 @@ recovered = await NodePilot.Engine.Execution.StartupRecovery.RecoverOrphanedExec
         document.RootElement.GetProperty("dbPassword").GetString().Should().Be("***");
         document.RootElement.GetProperty("promptTokens").GetString().Should().Be("42");
         step.OutputParametersJson.Should().NotContain("opaque-secret-value");
-    }
-
-    [Fact]
-    public async Task ExecuteAsync_GeneratedPassword_MaskedInHistoryAndLiveOutputButRealDownstream()
-    {
-        Dictionary<string, string>? consumerVariables = null;
-        _mockExecutor.Setup(e => e.ExecuteAsync(
-                It.IsAny<StepExecutionContext>(),
-                It.IsAny<JsonElement>(),
-                It.IsAny<CancellationToken>()))
-            .Returns<StepExecutionContext, JsonElement, CancellationToken>((ctx, _, _) =>
-            {
-                consumerVariables = new Dictionary<string, string>(ctx.Variables);
-                return Task.FromResult(new ActivityResult { Success = true, Output = "OK" });
-            });
-        var registry = new ActivityRegistry(new IActivityExecutor[]
-        {
-            _mockExecutor.Object, _manualTriggerExecutor.Object,
-            new GenerateTextActivity(),
-            new JunctionActivity(),
-        });
-        var notifier = new Mock<IExecutionNotifier>();
-        var engine = new WorkflowEngine(_db, NullLogger<WorkflowEngine>.Instance,
-            TestDbContext.BuildScopeProviderOnSameConnection(_connection, registry), notifier.Object);
-
-        var def = "{\"nodes\":[" + TriggerNodeJson + """
-            ,{"id":"gen-1","type":"activity","position":{"x":0,"y":0},"data":{"activityType":"generateText","outputVariable":"gen","config":{"mode":"password","length":24}}},
-            {"id":"join","type":"junction","position":{"x":0,"y":0},"data":{"activityType":"junction","config":{"mode":"waitAll"}}},
-            {"id":"consumer","type":"activity","position":{"x":0,"y":0},"data":{"activityType":"runScript","config":{}}}
-          ],
-          "edges":[
-            {"id":"t1","source":"trigger-1","target":"gen-1"},
-            {"id":"e1","source":"gen-1","target":"join"},
-            {"id":"e2","source":"join","target":"consumer"}
-          ]
-        }
-        """;
-        var workflow = CreateWorkflow(def);
-        _db.Workflows.Add(workflow);
-        await _db.SaveChangesAsync();
-
-        var execution = await engine.ExecuteAsync(workflow, "u", CancellationToken.None);
-
-        execution.Status.Should().Be(ExecutionStatus.Succeeded, execution.ErrorMessage);
-        consumerVariables.Should().NotBeNull();
-        var password = consumerVariables!["gen.output"];
-        password.Should().HaveLength(24).And.NotBe(OutputRedactor.Placeholder);
-        consumerVariables["gen.param.text"].Should().Be(password);
-        consumerVariables["join.param.text"].Should().Be(password);
-
-        var escaped = JsonEncodedText.Encode(password).Value;
-        var rows = _db.StepExecutions.Where(s => s.WorkflowExecutionId == execution.Id).ToList();
-        foreach (var row in rows)
-        {
-            foreach (var text in new[] { row.Output, row.ErrorOutput, row.TraceOutput })
-                (text ?? "").Should().NotContain(password).And.NotContain(escaped);
-            if (row.OutputParametersJson is not null)
-                JsonSerializer.Deserialize<Dictionary<string, string>>(row.OutputParametersJson)!.Values
-                    .Should().NotContain(v => v.Contains(password));
-        }
-        var genRow = rows.Single(s => s.StepId == "gen-1");
-        genRow.Output.Should().Be(OutputRedactor.Placeholder);
-        using (var genParams = JsonDocument.Parse(genRow.OutputParametersJson!))
-        {
-            genParams.RootElement.GetProperty("text").GetString().Should().Be(OutputRedactor.Placeholder);
-            genParams.RootElement.GetProperty("length").GetString().Should().Be("24");
-        }
-
-        var liveTexts = notifier.Invocations
-            .Where(i => i.Method.Name == nameof(IExecutionNotifier.StepCompletedAsync))
-            .SelectMany(i => i.Arguments)
-            .SelectMany(arg => arg switch
-            {
-                string s => new[] { s },
-                IReadOnlyDictionary<string, string> d => d.Values,
-                _ => Enumerable.Empty<string>(),
-            })
-            .ToList();
-        liveTexts.Should().Contain(OutputRedactor.Placeholder);
-        liveTexts.Should().NotContain(t => t.Contains(password) || t.Contains(escaped));
-    }
-
-    [Fact]
-    public async Task ExecuteAsync_ConfidentialValueFromUpstream_IsMaskedInLiveAndPersistedOutputDownstream()
-    {
-        const string token = "opaqueAccess7Q2";
-        string? rawSeenDownstream = null;
-        _mockExecutor.Setup(e => e.ExecuteAsync(
-                It.IsAny<StepExecutionContext>(),
-                It.IsAny<JsonElement>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync((StepExecutionContext ctx, JsonElement _, CancellationToken _) =>
-            {
-                switch (ctx.StepId)
-                {
-                    case "step-1":
-                        return new ActivityResult
-                        {
-                            Success = true,
-                            Output = $$"""HTTP 200 OK{{"\n"}}{"access_token":"{{token}}","token_type":"Bearer"}""",
-                            ConfidentialValues = [token],
-                        };
-                    case "step-2":
-                        rawSeenDownstream = ctx.PreviousResults!["step-1"].Output;
-                        return new ActivityResult
-                        {
-                            Success = true,
-                            Output = token,
-                            OutputParameters = new() { ["result"] = token },
-                        };
-                    default:
-                        throw new InvalidOperationException($"Rejected value {token}");
-                }
-            });
-        var notifier = new Mock<IExecutionNotifier>();
-        var live = new List<(string? Output, string? Error, IReadOnlyDictionary<string, string>? Params)>();
-        notifier.Setup(n => n.StepCompletedAsync(
-                It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>(),
-                It.IsAny<ExecutionStatus>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<DateTime>(),
-                It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<string?>(), It.IsAny<string?>(),
-                It.IsAny<DateTime?>(), It.IsAny<string?>()))
-            .Callback((Guid _, Guid _, string _, string? _, ExecutionStatus _, string? output, string? error,
-                DateTime _, IReadOnlyDictionary<string, string>? parameters, string? _, string? _,
-                DateTime? _, string? _) => live.Add((output, error, parameters)))
-            .Returns(Task.CompletedTask);
-        var engine = new WorkflowEngine(_db, NullLogger<WorkflowEngine>.Instance, _serviceProvider, notifier.Object);
-
-        var workflow = CreateWorkflow(BuildLinearWorkflow());
-        _db.Workflows.Add(workflow);
-        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
-
-        var execution = await engine.ExecuteAsync(workflow, "u", CancellationToken.None);
-        var steps = _db.StepExecutions.Where(s => s.WorkflowExecutionId == execution.Id).ToList();
-
-        rawSeenDownstream.Should().Contain(token, "the data bus still hands the raw value downstream");
-        steps.Should().HaveCount(4);
-        steps.Should().OnlyContain(s => !(s.Output ?? "").Contains(token)
-            && !(s.ErrorOutput ?? "").Contains(token)
-            && !(s.OutputParametersJson ?? "").Contains(token));
-        steps.Single(s => s.StepId == "step-1").Output.Should().Contain("\"token_type\":\"Bearer\"");
-        steps.Single(s => s.StepId == "step-2").OutputParametersJson.Should().Contain("\"result\":\"***\"");
-        steps.Single(s => s.StepId == "step-3").ErrorOutput.Should().Contain("Rejected value ***");
-        execution.ErrorMessage.Should().NotContain(token);
-        live.Should().HaveCount(4);
-        live.Should().OnlyContain(n => !(n.Output ?? "").Contains(token)
-            && !(n.Error ?? "").Contains(token)
-            && (n.Params == null || !n.Params.Values.Contains(token)));
     }
 
     [Fact]

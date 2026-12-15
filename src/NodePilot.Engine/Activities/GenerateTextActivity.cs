@@ -10,9 +10,8 @@ namespace NodePilot.Engine.Activities;
 /// Uses <see cref="RandomNumberGenerator"/> instead of <see cref="System.Random"/>, with
 /// rejection sampling via <see cref="RandomNumberGenerator.GetInt32(int)"/> to avoid modulo bias.
 /// The <c>password</c> mode is a charset preset only and does not guarantee one character per
-/// class, so it is not a policy-compliant password generator. Its result is marked confidential:
-/// later steps receive the real value, while history, live output and logs show <c>***</c>.
-/// Other modes stay visible, because IDs and tokens are often needed for correlation.
+/// class, so it is not a policy-compliant password generator. The result is not redacted in
+/// <see cref="ActivityResult.Output"/>, because it is generated randomness, not an echoed secret.
 /// </summary>
 public sealed class GenerateTextActivity : IActivityExecutor
 {
@@ -47,7 +46,7 @@ public sealed class GenerateTextActivity : IActivityExecutor
                 return Task.FromResult(Fail(error!));
 
             var text = GenerateFromCharset(charset, ReadLength(config));
-            return Task.FromResult(Ok(text, confidential: mode == "password"));
+            return Task.FromResult(Ok(text));
         }, ex => $"Generate Text error: {ex.Message}");
 
     // ---- config readers (internal static = unit-testable) ----
@@ -158,7 +157,7 @@ public sealed class GenerateTextActivity : IActivityExecutor
 
     // ---- result shaping ----
 
-    private static ActivityResult Ok(string text, bool confidential = false) => new()
+    private static ActivityResult Ok(string text) => new()
     {
         Success = true,
         Output = text,
@@ -167,7 +166,6 @@ public sealed class GenerateTextActivity : IActivityExecutor
             ["text"] = text,
             ["length"] = text.Length.ToString(),
         },
-        ConfidentialValues = confidential ? [text] : [],
     };
 
     private static ActivityResult Fail(string error) => new()

@@ -1,10 +1,8 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
-using NodePilot.Engine.Execution;
 using NodePilot.Engine.Security;
 
 namespace NodePilot.Engine.Debug;
@@ -23,9 +21,6 @@ internal sealed class DebugCoordinator
     // InputParametersJson / ReturnData. Truncated snapshots get a marker so the
     // inspector UI can show they were cut.
     private const int MaxSnapshotChars = 64 * 1024;
-
-    // Same prefix VariableResolver.BuildStepVariables uses for globals in the step variables.
-    private const string GlobalsPrefix = "globals.";
 
     private readonly OutputRedactor _redactor;
     private readonly IExecutionNotifier _notifier;
@@ -59,25 +54,10 @@ internal sealed class DebugCoordinator
         var causedByStepOver = debug.StepOverArmed;
         debug.StepOverArmed = false;
 
-        // Redact the variables (secrets), then persist them as a JSON snapshot on the row. Only
-        // the globals this step references are captured, and secret globals are masked by their
-        // classification because their values need not match any redaction pattern.
-        var referencedGlobals = ReferencedGlobalNames(node);
+        // Redact the variables (secrets), then persist them as a JSON snapshot on the row.
         var redactedVariables = new Dictionary<string, string>(variables.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (k, v) in variables)
-        {
-            if (k.StartsWith(GlobalsPrefix, StringComparison.OrdinalIgnoreCase))
-            {
-                var name = k[GlobalsPrefix.Length..];
-                if (!referencedGlobals.Contains(name)) continue;
-                if (debug.SecretGlobalNames.Contains(name))
-                {
-                    redactedVariables[k] = OutputRedactor.Placeholder;
-                    continue;
-                }
-            }
             redactedVariables[k] = _redactor.RedactNamedValue(k, v) ?? v;
-        }
         var snapshotJson = OutputRedactor.Cap(JsonSerializer.Serialize(redactedVariables), MaxSnapshotChars);
 
         // Suspend the timeout — the execution clock should not keep running while
@@ -117,10 +97,6 @@ internal sealed class DebugCoordinator
         }
         finally
         {
-            // The snapshot only serves the live pause. Clearing it here means the next write of
-            // this row drops it, whether the pause ended by resume, stop, cancel or expiry.
-            stepExecution.VariablesSnapshot = null;
-
             // Persistence/notification can fail before we await the registered continuation.
             // Cancel and observe it so no phantom paused step or token registration survives.
             await pauseGuard.CancelAsync();
@@ -159,33 +135,14 @@ internal sealed class DebugCoordinator
         if (resume.Command == ResumeCommand.StepOver)
             debug.StepOverArmed = true;
 
-        // Back to Running; clear PausedAt so the final row isn't cluttered with debug metadata
-        // (the pause info only matters for the live session).
+        // Back to Running; clear PausedAt + the snapshot so the final row isn't cluttered
+        // with debug metadata (the pause info only matters for the live session).
         stepExecution.Status = ExecutionStatus.Running;
         stepExecution.PausedAt = null;
+        stepExecution.VariablesSnapshot = null;
         await stepDb.SaveChangesAsync(ct);
 
         await _notifier.StepResumedAsync(execution.Id, execution.WorkflowId, node.Id);
         return appliedOverrides;
-    }
-
-    /// <summary>
-    /// Global names the node itself references: <c>{{globals.X}}</c> templates in its config,
-    /// target, credential and breakpoint condition, plus structured <c>source: "global"</c>
-    /// operands in its config. Case-insensitive like the step variables dict.
-    /// </summary>
-    private static HashSet<string> ReferencedGlobalNames(WorkflowNode node)
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var config = node.Data.Config.ValueKind == JsonValueKind.Undefined ? null : node.Data.Config.GetRawText();
-        foreach (var text in new[] { config, node.Data.TargetMachineRaw, node.Data.CredentialRaw, node.Data.BreakpointCondition })
-        {
-            if (string.IsNullOrEmpty(text)) continue;
-            foreach (Match match in VariableResolver.GlobalsPattern.Matches(text))
-                names.Add(match.Groups[1].Value);
-        }
-        if (config is not null)
-            names.UnionWith(WorkflowEngine.StructuredGlobalOperandNames(config));
-        return names;
     }
 }

@@ -224,29 +224,6 @@ public class GenerateTextActivityTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_Password_MarksGeneratedValueConfidential()
-    {
-        var result = await Run(Cfg(new { mode = "password", length = 24 }));
-
-        result.ConfidentialValues.Should().ContainSingle().Which.Should().Be(result.Output);
-        result.OutputParameters["text"].Should().Be(result.Output,
-            "downstream steps still need the real value");
-    }
-
-    [Theory]
-    [InlineData("alphanumeric")]
-    [InlineData("hex")]
-    [InlineData("guid")]
-    [InlineData("custom")]
-    public async Task ExecuteAsync_NonPasswordMode_LeavesValueVisible(string mode)
-    {
-        var result = await Run(Cfg(new { mode, customCharset = "ABC" }));
-
-        result.Success.Should().BeTrue();
-        result.ConfidentialValues.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task ExecuteAsync_CustomEmpty_ReturnsFailureNotThrow()
     {
         var result = await Run(Cfg(new { mode = "custom", customCharset = "" }));
