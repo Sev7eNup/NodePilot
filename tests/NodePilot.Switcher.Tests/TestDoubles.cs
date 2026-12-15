@@ -29,13 +29,37 @@ internal sealed class FakeServiceControlGateway : IServiceControlGateway
         return Task.CompletedTask;
     }
 
-    public Task StartAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken)
+    public Dictionary<string, IReadOnlyList<string>> StartArguments { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public bool FailCommands { get; set; }
+
+    public Task StartAsync(
+        string serviceName,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken)
     {
         Operations.Add($"start:{serviceName}");
+        StartArguments[serviceName] = arguments;
         if (serviceName.Equals(FailStart, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException($"start failed: {serviceName}");
         Services[serviceName] = Services[serviceName] with { State = ServiceRuntimeState.Running, ProcessId = 100 };
         return Task.CompletedTask;
+    }
+
+    // Called from the renewal loop while the switch awaits reconciliation, hence the lock.
+    public Task SendCommandAsync(string serviceName, int command, CancellationToken cancellationToken)
+    {
+        lock (Operations)
+            Operations.Add($"control:{serviceName}:{command}");
+        if (FailCommands)
+            throw new InvalidOperationException($"control {command} failed: {serviceName}");
+        return Task.CompletedTask;
+    }
+
+    public int CountOperations(string operation)
+    {
+        lock (Operations)
+            return Operations.Count(item => item == operation);
     }
 
     public Task StopAsync(
@@ -134,8 +158,10 @@ internal static class TestServices
         state == ServiceRuntimeState.Running ? 100 : 0,
         dependencies);
 
+    // The renewal interval stays long so that only the tests about renewal see extensions.
     public static SwitcherOptions FastOptions => new(
         TimeSpan.Zero,
         TimeSpan.Zero,
-        TimeSpan.Zero);
+        TimeSpan.Zero,
+        TimeSpan.FromHours(1));
 }

@@ -13,6 +13,7 @@ internal sealed class WindowsServiceControlGateway : IServiceControlGateway
     private const uint ServiceQueryStatus = 0x0004;
     private const uint ServiceStart = 0x0010;
     private const uint ServiceStop = 0x0020;
+    private const uint ServiceUserDefinedControl = 0x0100;
     private const uint ServiceControlStop = 0x00000001;
     private const int ScStatusProcessInfo = 0;
     private const int ServiceConfigDelayedAutoStartInfo = 3;
@@ -72,14 +73,18 @@ internal sealed class WindowsServiceControlGateway : IServiceControlGateway
         }
     }, cancellationToken);
 
-    public Task StartAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken) => Task.Run(async () =>
+    public Task StartAsync(
+        string serviceName,
+        IReadOnlyList<string> arguments,
+        TimeSpan timeout,
+        CancellationToken cancellationToken) => Task.Run(async () =>
     {
         using var scm = OpenScManager();
         using var service = OpenRequiredService(scm, serviceName, ServiceStart | ServiceQueryStatus);
         var status = ReadStatus(service);
         if (status.State == ServiceRuntimeState.Running) return;
 
-        if (!StartServiceW(service, 0, null))
+        if (!StartServiceW(service, (uint)arguments.Count, arguments.Count == 0 ? null : [.. arguments]))
         {
             var error = (uint)Marshal.GetLastWin32Error();
             if (error != ErrorServiceAlreadyRunning)
@@ -87,6 +92,14 @@ internal sealed class WindowsServiceControlGateway : IServiceControlGateway
         }
 
         await WaitForStateAsync(serviceName, ServiceRuntimeState.Running, timeout, cancellationToken).ConfigureAwait(false);
+    }, cancellationToken);
+
+    public Task SendCommandAsync(string serviceName, int command, CancellationToken cancellationToken) => Task.Run(() =>
+    {
+        using var scm = OpenScManager();
+        using var service = OpenRequiredService(scm, serviceName, ServiceUserDefinedControl);
+        if (!ControlService(service, (uint)command, out _))
+            throw Win32((uint)Marshal.GetLastWin32Error(), $"Could not send control code {command} to service '{serviceName}'.");
     }, cancellationToken);
 
     public Task StopAsync(

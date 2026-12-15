@@ -61,6 +61,14 @@ After the target services are running:
   workflows actually have active executions; inactive workflows no longer cause one redundant
   `cancel-all` process each. The switcher uses `np.exe` and its DPAPI-protected named session;
   the profile therefore needs an Admin or Operator login with access to every workflow.
+- The switcher starts NodePilot with the service start parameter `--hold-dispatch`. Triggers fire
+  and runs are queued as usual, but none starts until the allowlist is applied; queued runs of
+  workflows the switch disabled are then cancelled instead of started. The hold lasts 30 seconds
+  and the switcher extends it every 10 seconds (service control code 200) until the allowlist is
+  verified, then releases it (code 201). If the switcher stops or a control code fails, the hold
+  ends on its own after at most 30 seconds, and never later than 10 minutes after the start;
+  NodePilot then dispatches as it does without a hold. A failed control code does not fail the
+  switch. Any other start of the service, by the installer, Windows or `sc start`, is never held.
 - SCOrch stops every pending or running job whose runbook is not listed, starts one job for each
   listed runbook that has no active job, and verifies the result: no unlisted job is active, and
   every listed runbook is either running or the job this switch found running or started has left

@@ -246,6 +246,8 @@ builder.Services.Configure<NodePilot.Api.ExecutionDispatch.ExecutionDispatchOpti
     o.WorkerCount = performancePlan.DispatchWorkerCount.Value;
 });
 builder.Services.AddSingleton<NodePilot.Api.ExecutionDispatch.ExecutionDispatchSignal>();
+// Only a service start by the Engine Switcher sets the hold; every other start dispatches at once.
+builder.Services.AddSingleton(earlyService?.DispatchHold ?? new NodePilot.Api.ExecutionDispatch.ExecutionDispatchHold());
 builder.Services.AddSingleton<NodePilot.Api.ExecutionDispatch.ExecutionDispatchCallbackRegistry>();
 builder.Services.AddScoped<NodePilot.Api.ExecutionDispatch.ExecutionDispatchService>();
 builder.Services.AddScoped<NodePilot.Core.ExecutionDispatch.IWorkflowExecutionDispatcher>(

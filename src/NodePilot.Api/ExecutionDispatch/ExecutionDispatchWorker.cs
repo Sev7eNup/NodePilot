@@ -26,8 +26,11 @@ public sealed class ExecutionDispatchWorker : BackgroundService
     private readonly IWorkflowConcurrencyGate _concurrency;
     private readonly ILogger<ExecutionDispatchWorker> _logger;
     private readonly IDatabaseAvailability _availability;
+    private readonly ExecutionDispatchHold _hold;
     private readonly int _workerCount;
     private readonly SemaphoreSlim _claimGate = new(1, 1);
+    // Read and written only under _claimGate.
+    private bool _holdReported;
 
     public ExecutionDispatchWorker(
         IServiceScopeFactory scopeFactory,
@@ -36,7 +39,8 @@ public sealed class ExecutionDispatchWorker : BackgroundService
         IClusterStateProvider cluster,
         IWorkflowConcurrencyGate concurrency,
         ILogger<ExecutionDispatchWorker> logger,
-        IDatabaseAvailability availability)
+        IDatabaseAvailability availability,
+        ExecutionDispatchHold hold)
     {
         _scopeFactory = scopeFactory;
         _signal = signal;
@@ -44,6 +48,7 @@ public sealed class ExecutionDispatchWorker : BackgroundService
         _concurrency = concurrency;
         _logger = logger;
         _availability = availability;
+        _hold = hold;
         _workerCount = Math.Max(1, options.Value.WorkerCount);
     }
 
@@ -152,6 +157,29 @@ public sealed class ExecutionDispatchWorker : BackgroundService
         }
     }
 
+    // Queued runs stay Pending while the Engine Switcher holds dispatch; runs of workflows it
+    // disables in that time are cancelled by the normal enabled check once dispatch resumes.
+    private bool IsDispatchHeld()
+    {
+        if (_hold.IsHeld)
+        {
+            if (!_holdReported)
+                _logger.LogInformation("Execution dispatch is held until the Engine Switcher has reconciled the workflow allowlist.");
+            _holdReported = true;
+            return true;
+        }
+
+        if (_holdReported)
+        {
+            if (_hold.Lapsed)
+                _logger.LogWarning("The Engine Switcher did not release the execution dispatch hold in time; dispatch resumes.");
+            else
+                _logger.LogInformation("The Engine Switcher released the execution dispatch hold; dispatch resumes.");
+            _holdReported = false;
+        }
+        return false;
+    }
+
     private async Task<Guid?> WaitForNextClaimAsync(string leaseOwner, CancellationToken ct)
     {
         // Only one idle worker polls. Release before processing so WorkerCount still bounds
@@ -167,7 +195,8 @@ public sealed class ExecutionDispatchWorker : BackgroundService
                     // leader worth asking, and a follower that skips the gate spins the poll
                     // interval against a database that cannot answer.
                     if (!await _availability.WaitUntilServableAsync(ct)) return null;
-                    if (_cluster.IsLeader)
+                    var held = IsDispatchHeld();
+                    if (!held && _cluster.IsLeader)
                     {
                         var claimed = await TryClaimAsync(leaseOwner, ct);
                         if (claimed is not null) return claimed;
