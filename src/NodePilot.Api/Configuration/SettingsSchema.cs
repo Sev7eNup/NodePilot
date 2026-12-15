@@ -179,8 +179,8 @@ public static class SettingsSchema
         // Hot-reload: PathGuard reads FileSystemOperation:RejectTraversal / AllowedRoots from the
         // live
         // IConfiguration indexer on every file-op validation call (FileOperation/FolderOperation/
-        // TextFileEdit/Zip/FileHash/XmlQuery/JsonQuery/StartProgram), so a Settings-UI save takes
-        // effect without a restart.
+        // TextFileEdit/Zip/FileHash/XmlQuery/JsonQuery/StartProgram/WaitForCondition pathExists), so
+        // a Settings-UI save takes effect without a restart.
         new SettingsSectionDescriptor("FileSystemOperation", "File-System Activities", typeof(object),
             typeof(FileSystemOperationSettingsDto), ImmutableArray<string>.Empty, true,
             AuditActions.SettingsFilesystemOperationUpdated),

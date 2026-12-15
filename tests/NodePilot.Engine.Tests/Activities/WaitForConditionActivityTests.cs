@@ -8,6 +8,7 @@ using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
 using NodePilot.Engine.Activities;
+using NodePilot.Engine.Execution;
 using NodePilot.Engine.PowerShell;
 using NodePilot.Engine.Tests.Helpers;
 using Xunit;
@@ -830,5 +831,158 @@ public sealed class WaitForConditionActivityTests : IDisposable
         _capturedScripts.Should().NotBeEmpty();
         _capturedScripts[0].Should().Contain("Test-Path -LiteralPath 'C:\\flag.txt'");
         _capturedScripts[0].Should().Contain("###NODEPILOT_COND:");
+    }
+
+    // ---- pathExists follows the path policy of the file activities (PathGuard).
+
+    private static IConfiguration AllowedRootConfiguration(string root) => new ConfigurationBuilder()
+        .AddInMemoryCollection(new Dictionary<string, string?> { ["FileSystemOperation:AllowedRoots:0"] = root })
+        .Build();
+
+    private WaitForConditionActivity CreateLocalActivity(List<string> usedEngines) => new(
+        _sessionFactory.Object, _credentialStore.Object, _db,
+        new PowerShellEngineFactory(
+            new RecordingEngine("pwsh", usedEngines),
+            new RecordingEngine("powershell", usedEngines),
+            new RecordingEngine("runspace", usedEngines)),
+        _configuration);
+
+    private static StepExecutionContext LocalContext() => new() { WorkflowExecutionId = Guid.NewGuid(), StepId = "wait-step" };
+
+    private static JsonElement PathExistsConfig(string path, int timeoutSeconds = 1) => ParseConfig(JsonSerializer.Serialize(new
+    {
+        conditionType = "pathExists", path, intervalSeconds = 1, timeoutSeconds,
+    }));
+
+    [Theory]
+    [InlineData("\\\\attacker.example\\share\\flag.txt", "UNC path")]
+    [InlineData("/\\attacker.example\\share\\flag.txt", "UNC path")]
+    [InlineData("C:\\data\\..\\Windows\\flag.txt", "traversal")]
+    [InlineData("C:\\data\\*.txt", "wildcard")]
+    [InlineData("C:\\other\\flag.txt", "AllowedRoots")]
+    public async Task ExecuteAsync_PathExistsOutsideTheFilePathPolicy_FailsBeforeAnyProbe(string path, string expectedError)
+    {
+        var activity = new WaitForConditionActivity(
+            _sessionFactory.Object, _credentialStore.Object, _db, _engineFactory, AllowedRootConfiguration("C:\\data"));
+
+        var result = await activity.ExecuteAsync(CreateContext(), PathExistsConfig(path), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorOutput.Should().Contain(expectedError);
+        _sessionFactory.Verify(
+            f => f.CreateSessionAsync(It.IsAny<ManagedMachine>(), It.IsAny<Credential?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LocalPathExistsResolvedFromAnInput_IsRejectedBeforeTheCheckRuns()
+    {
+        // The path comes from {{manual.flagPath}}, e.g. a trigger payload. The resolved value
+        // meets the same policy as a literal one, before the local engine runs Test-Path.
+        var config = StepRunner.ResolveConfigForExecution(
+            "waitForCondition",
+            ParseConfig("""{"conditionType":"pathExists","path":"{{manual.flagPath}}","intervalSeconds":1,"timeoutSeconds":1}"""),
+            new Dictionary<string, ActivityResult>(),
+            new Dictionary<string, string>(),
+            new Dictionary<string, string>(),
+            new Dictionary<string, string> { ["flagPath"] = @"\\attacker.example\share\flag.txt" });
+        config.GetProperty("path").GetString().Should().Be(@"\\attacker.example\share\flag.txt");
+        var used = new List<string>();
+
+        var result = await CreateLocalActivity(used).ExecuteAsync(LocalContext(), config, CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorOutput.Should().Contain("UNC path");
+        used.Should().BeEmpty("Test-Path must not run for a rejected path");
+    }
+
+    [WindowsFact]
+    public async Task ExecuteAsync_LocalPathExistsThroughALink_IsRejectedBeforeTheCheckRuns()
+    {
+        var stage = Path.Combine(Path.GetTempPath(), "nodepilot-wait-link-" + Guid.NewGuid().ToString("N"));
+        var outside = Path.Combine(stage, "outside");
+        var link = Path.Combine(stage, "link");
+        Directory.CreateDirectory(outside);
+        await File.WriteAllTextAsync(Path.Combine(outside, "flag.txt"), "ready", TestContext.Current.CancellationToken);
+        try
+        {
+            try
+            {
+                Directory.CreateSymbolicLink(link, outside);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+            {
+                return; // Windows host without the symlink-development privilege.
+            }
+            var used = new List<string>();
+
+            var result = await CreateLocalActivity(used).ExecuteAsync(
+                LocalContext(), PathExistsConfig(Path.Combine(link, "flag.txt")), CancellationToken.None);
+
+            result.Success.Should().BeFalse();
+            result.ErrorOutput.Should().Contain("reparse point");
+            used.Should().BeEmpty("Test-Path must not follow the link");
+        }
+        finally
+        {
+            try { if (Directory.Exists(link)) Directory.Delete(link); } catch { }
+            try { Directory.Delete(stage, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_RemotePathExists_ChecksThePathOnTheTargetBeforeTestPath()
+    {
+        // As for the file activities, the target re-checks roots and reparse points itself. The
+        // check sits outside the condition's try/catch, so a rejection never reaches Test-Path.
+        _session
+            .Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Callback<string, int?, CancellationToken>((script, _, _) => _capturedScripts.Add(script))
+            .ReturnsAsync(() => new RemoteExecutionResult { Success = true, Output = "###NODEPILOT_COND:True###" });
+        var activity = new WaitForConditionActivity(
+            _sessionFactory.Object, _credentialStore.Object, _db, _engineFactory, AllowedRootConfiguration("C:\\data"));
+
+        var result = await activity.ExecuteAsync(CreateContext(), PathExistsConfig("C:\\data\\flag.txt"), CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorOutput);
+        var script = _capturedScripts.Should().ContainSingle().Subject;
+        script.Should().Contain("$__npPath = 'C:\\data\\flag.txt'");
+        script.Should().Contain("$__npEnforceAllowedRoots = $true");
+        var guard = script.IndexOf("Assert-NodePilotAllowedPath -Candidate ($__npPath)", StringComparison.Ordinal);
+        guard.Should().BeGreaterThan(0);
+        guard.Should().BeLessThan(script.IndexOf("$__npResult = $null", StringComparison.Ordinal));
+        guard.Should().BeLessThan(script.IndexOf("Test-Path -LiteralPath 'C:\\data\\flag.txt'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LocalPathExistsOnAnExistingFile_Succeeds()
+    {
+        var stage = Path.Combine(Path.GetTempPath(), "nodepilot-wait-path-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stage);
+        var flag = Path.Combine(stage, "flag.txt");
+        await File.WriteAllTextAsync(flag, "ready", TestContext.Current.CancellationToken);
+        try
+        {
+            var result = await CreateActivity().ExecuteAsync(LocalContext(), PathExistsConfig(flag, timeoutSeconds: 10), CancellationToken.None);
+
+            result.Success.Should().BeTrue(result.ErrorOutput);
+            result.OutputParameters["lastResult"].Should().Be("true");
+        }
+        finally
+        {
+            try { Directory.Delete(stage, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LocalPathExistsOnAMissingFile_TimesOutWithoutAnError()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), "nodepilot-wait-missing-" + Guid.NewGuid().ToString("N"), "flag.txt");
+
+        var result = await CreateActivity().ExecuteAsync(LocalContext(), PathExistsConfig(missing), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorOutput.Should().StartWith("Timeout after 1s").And.NotContain("Last error");
+        result.OutputParameters["lastResult"].Should().Be("false");
     }
 }

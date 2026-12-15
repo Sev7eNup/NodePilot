@@ -41,7 +41,8 @@ namespace NodePilot.Engine.Activities;
 ///   script            string, required iff conditionType=script — PowerShell boolean expression
 ///   engine            string, optional, conditionType=script only — auto (default) | powershell |
 ///                     pwsh | runspace, as on runScript; ignored remotely
-///   path              string, required iff conditionType=pathExists
+///   path              string, required iff conditionType=pathExists — same path policy as the
+///                     file activities (PathGuard plus the target-side check)
 ///   serviceName       string, required iff conditionType=serviceRunning
 ///   host              string, required iff conditionType=portOpen
 ///   port              int,    required iff conditionType=portOpen — 1..65535
@@ -66,10 +67,12 @@ public class WaitForConditionActivity : BaseRemoteActivity
         StepExecutionContext context, JsonElement config, CancellationToken ct)
     {
         string conditionExpression;
+        string pathGuard;
         try
         {
             conditionExpression = BuildConditionExpression(config);
             ValidateNetworkTarget(config);
+            pathGuard = BuildPathGuard(config);
         }
         catch (InvalidOperationException ex)
         {
@@ -89,6 +92,7 @@ public class WaitForConditionActivity : BaseRemoteActivity
         // The script may also produce diagnostic output on the side; that output is carried
         // along as a `lastResult` hint in the timeout error message.
         var wrapped = $@"
+{pathGuard}
 $__npResult = $null
 try {{
     $__npResult = [bool]({conditionExpression})
@@ -310,6 +314,23 @@ Write-Output ('###NODEPILOT_COND:' + $__npResult + '###')";
             // loopback/RFC1918 targets it ships enabled for. See NetworkGuard.ValidateProbeUrl.
             NetworkGuard.ValidateProbeUrl(_configuration, url, "WaitForCondition httpOk");
         }
+    }
+
+    /// <summary>
+    /// pathExists follows the path policy of the file activities: <see cref="PathGuard"/> on the
+    /// NodePilot host before anything runs, then the target-side check on the machine that runs
+    /// Test-Path. The returned script sits outside the condition's try/catch, so a rejected path
+    /// ends the check with an error instead of reaching Test-Path. Empty for other condition types.
+    /// </summary>
+    private string BuildPathGuard(JsonElement config)
+    {
+        var conditionType = (config.GetStringOrNull("conditionType") ?? "script").Trim().ToLowerInvariant();
+        if (conditionType != "pathexists") return string.Empty;
+
+        var path = config.GetStringOrNull("path")!; // presence is validated by the builder first
+        PathGuard.Validate(_configuration, path);
+        return $"$__npPath = {PowerShellQuoter.Literal(path)}{Environment.NewLine}"
+            + TargetPathGuardScript.Build(_configuration, ("$__npPath", "path"));
     }
 
     // BuildScript is never called; ExecuteAsync is overridden directly instead. The abstract
