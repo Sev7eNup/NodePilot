@@ -21,8 +21,10 @@ public interface IClusterStateProvider
     string NodeId { get; }
 
     /// <summary>
-    /// UTC timestamp at which the lease expires unless renewed. <c>null</c> on a follower.
-    /// Used by the leader-health endpoint as one of its fail-closed conditions.
+    /// UTC timestamp, on this node's clock, at which the lease expires unless renewed.
+    /// <c>null</c> on a follower. Used by the leader-health endpoint as one of its fail-closed
+    /// conditions. The database-side expiry lives in <c>ClusterLeaders.ExpiresAt</c> on the
+    /// database clock.
     /// </summary>
     DateTime? LeaseExpiresAt { get; }
 
@@ -33,8 +35,8 @@ public interface IClusterStateProvider
     long LeaseEpoch { get; }
 
     /// <summary>
-    /// UTC timestamp of the most recent successful DB-side lease renewal. <c>null</c> if no
-    /// renewal has succeeded yet. The fail-closed leader-health endpoint stops answering 200
+    /// UTC timestamp, on this node's clock, of the most recent successful DB-side lease
+    /// renewal. <c>null</c> if no renewal has succeeded yet. The fail-closed leader-health endpoint stops answering 200
     /// once <c>now − LastSuccessfulRenewAt &gt; LeaseTtl</c>, regardless of the in-memory
     /// <see cref="IsLeader"/> state, so a leader that lost DB connectivity cannot keep
     /// reporting itself as the active node.

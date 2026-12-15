@@ -41,6 +41,9 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
     private DateTime? _lastSuccessfulRenewAt;
     private long? _lastSuccessfulRenewTimestamp;
 
+    /// <summary>The moment on this node's clocks at which a renewed lease window starts.</summary>
+    private readonly record struct LeaseWindowStart(long Timestamp, DateTime UtcNow);
+
     public string NodeId { get; }
 
     public bool IsLeader
@@ -51,6 +54,8 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
             {
                 if (!_isLeader || !_leaseExpiresAt.HasValue || !_lastSuccessfulRenewTimestamp.HasValue)
                     return false;
+                // Both checks use this node's clocks only. The database clock decides the lease
+                // inside the lease SQL, so skew between the two cannot fence a renewing leader.
                 var now = _timeProvider.GetUtcNow().UtcDateTime;
                 var renewedWithinTtl = _timeProvider.GetElapsedTime(
                     _lastSuccessfulRenewTimestamp.Value, _timeProvider.GetTimestamp()) < _ttl;
@@ -115,7 +120,7 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
             // why
             // the explicit demotion is needed: decay alone raises nothing.
             if (!_availability.IsServable)
-                ApplyLeadershipChange(isLeader: false, leaseExpiresAt: null, epoch: null);
+                ApplyLeadershipChange(isLeader: false, epoch: null);
 
             if (!await _availability.WaitUntilServableAsync(stoppingToken)) break;
 
@@ -128,7 +133,7 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
             {
                 _logger.LogWarning(ex, "ClusterLeaderService tick failed; will retry next interval.");
                 // On any error, treat it as "could not renew" and step down if we were leader.
-                ApplyLeadershipChange(isLeader: false, leaseExpiresAt: null, epoch: null);
+                ApplyLeadershipChange(isLeader: false, epoch: null);
             }
 
             try { await Task.Delay(_renewInterval, stoppingToken); }
@@ -147,6 +152,10 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
         // is a few seconds ahead would otherwise compute an ExpiresAt the standby reads as
         // "future" while the actual DB-now sees the same lease as expired — split-brain.
         // One extra round-trip per tick (~1 ms on a healthy connection) is cheap insurance.
+        // The local lease window starts before the database clock is read, so it ends no later
+        // than the database lease (nowDb + TTL) whatever the skew between the two clocks.
+        var windowStart = new LeaseWindowStart(
+            _timeProvider.GetTimestamp(), _timeProvider.GetUtcNow().UtcDateTime);
         var nowDb = await ReadDbUtcNowAsync(db, ct);
         bool wasLeader;
         lock (_stateLock) { wasLeader = _isLeader; }
@@ -167,15 +176,14 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
 
             if (renewedRows == 1)
             {
-                ApplyLeadershipChange(isLeader: true, leaseExpiresAt: newExpiresAt, epoch: null,
-                    markRenewSuccess: true);
+                ApplyLeadershipChange(isLeader: true, epoch: null, renewal: windowStart);
                 return;
             }
 
             // Renew failed — lease expired or another node won. Fall through to acquire.
             _logger.LogWarning(
                 "Leader renewal returned 0 rows — stepping down. Will attempt re-acquire on next tick.");
-            ApplyLeadershipChange(isLeader: false, leaseExpiresAt: null, epoch: null);
+            ApplyLeadershipChange(isLeader: false, epoch: null);
         }
 
         // Acquire path — only succeeds if the existing lease is expired. EpochInc happens
@@ -201,8 +209,7 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
                 NodeId, row.LeaseEpoch, row.ExpiresAt);
             await WriteLeadershipAcquiredAuditAsync(
                 scope.ServiceProvider, db, row.LeaseEpoch, row.ExpiresAt, ct);
-            ApplyLeadershipChange(isLeader: true, leaseExpiresAt: acquireExpiresAt,
-                epoch: row.LeaseEpoch, markRenewSuccess: true);
+            ApplyLeadershipChange(isLeader: true, epoch: row.LeaseEpoch, renewal: windowStart);
         }
         // else: another node still holds a fresh lease — stay follower silently.
     }
@@ -286,9 +293,9 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
 
     /// <summary>
     /// Centralizes state mutation under the lock and fires events outside the lock.
+    /// <paramref name="renewal"/> is set only after a successful acquire or renew.
     /// </summary>
-    private void ApplyLeadershipChange(bool isLeader, DateTime? leaseExpiresAt, long? epoch,
-        bool markRenewSuccess = false)
+    private void ApplyLeadershipChange(bool isLeader, long? epoch, LeaseWindowStart? renewal = null)
     {
         bool wasLeader;
         bool nowLeader;
@@ -297,12 +304,12 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
         {
             wasLeader = _isLeader;
             _isLeader = isLeader;
-            _leaseExpiresAt = leaseExpiresAt;
+            _leaseExpiresAt = renewal?.UtcNow + _ttl;
             if (epoch.HasValue) _leaseEpoch = epoch.Value;
-            if (markRenewSuccess)
+            if (renewal is { } start)
             {
-                _lastSuccessfulRenewAt = _timeProvider.GetUtcNow().UtcDateTime;
-                _lastSuccessfulRenewTimestamp = _timeProvider.GetTimestamp();
+                _lastSuccessfulRenewAt = start.UtcNow;
+                _lastSuccessfulRenewTimestamp = start.Timestamp;
             }
             nowLeader = _isLeader;
             if (epoch.HasValue) newEpoch = epoch.Value;
@@ -343,7 +350,7 @@ public sealed class ClusterLeaderService : BackgroundService, IClusterStateProvi
                      WHERE ""Resource"" = 'primary'
                        AND ""OwnerNodeId"" = {NodeId}", cancellationToken);
                 _logger.LogInformation("Released cluster lease on shutdown. NodeId={NodeId}", NodeId);
-                ApplyLeadershipChange(isLeader: false, leaseExpiresAt: null, epoch: null);
+                ApplyLeadershipChange(isLeader: false, epoch: null);
             }
         }
         catch (Exception ex) { _logger.LogWarning(ex, "Failed to release lease on shutdown (best-effort)."); }

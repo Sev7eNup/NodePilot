@@ -225,6 +225,57 @@ public sealed class ClusterLeaderServiceTests : IDisposable
             "a paused old leader must fence itself before its next database renew tick");
     }
 
+    [Theory]
+    [InlineData(300)]
+    [InlineData(-300)]
+    public async Task IsLeader_NodeClockSkewedAgainstDatabase_HoldsLeaseUntilLocalTtlElapses(int skewSeconds)
+    {
+        // SQLite stands in for the database clock with the real UTC time; the node clock is
+        // off by more than the 30 s TTL.
+        var clock = new ManualTimeProvider(DateTimeOffset.UtcNow.AddSeconds(skewSeconds));
+        var (svc, _) = BuildService("node-a", ttlSec: 30, timeProvider: clock);
+
+        await TickAsync(svc);
+        svc.IsLeader.Should().BeTrue("a freshly acquired lease must not look expired because of clock skew");
+
+        clock.Advance(TimeSpan.FromSeconds(20));
+        await TickAsync(svc);
+        svc.IsLeader.Should().BeTrue("a renewed lease must not look expired because of clock skew");
+        svc.LeaseExpiresAt.Should().BeAfter(clock.GetUtcNow().UtcDateTime,
+            "the leader-health endpoint compares the lease deadline with this node's clock");
+        (clock.GetUtcNow().UtcDateTime - svc.LastSuccessfulRenewAt!.Value).Should().BeLessThan(
+            TimeSpan.FromSeconds(30));
+
+        clock.Advance(TimeSpan.FromSeconds(31));
+        svc.IsLeader.Should().BeFalse("a leader that stops renewing must still fence itself after the TTL");
+    }
+
+    [Fact]
+    public async Task Tick_LeaderClockAheadOfDatabase_KeepsExactlyOneLeaderThroughFailover()
+    {
+        var skewedClock = new ManualTimeProvider(DateTimeOffset.UtcNow.AddMinutes(5));
+        var (a, _) = BuildService("node-a", ttlSec: 30, timeProvider: skewedClock);
+        var (b, _) = BuildService("node-b", ttlSec: 30);
+
+        await TickAsync(a);
+        await TickAsync(b);
+        await TickAsync(a);
+
+        a.IsLeader.Should().BeTrue("the node that keeps renewing the lease must keep dispatching");
+        b.IsLeader.Should().BeFalse("the database lease is still fresh");
+
+        // node-a stops renewing: its local window runs out and the database lease expires.
+        skewedClock.Advance(TimeSpan.FromSeconds(31));
+        _seedContext.Database.ExecuteSqlRaw(@"
+            UPDATE ""ClusterLeaders""
+               SET ""ExpiresAt"" = '1970-01-01 00:00:00'
+             WHERE ""Resource"" = 'primary'");
+        await TickAsync(b);
+
+        a.IsLeader.Should().BeFalse();
+        b.IsLeader.Should().BeTrue("the standby takes over once the stale lease has expired");
+    }
+
     [Fact]
     public async Task StopAsync_ReleasesLease_FasterFailover()
     {
