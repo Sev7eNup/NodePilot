@@ -48,6 +48,23 @@ public sealed class AuthenticationGroupOverrideTests
         roles.Should().Equal(empty ? [] : new[] { UserRole.Viewer });
     }
 
+    [Theory]
+    [InlineData("""{"Endpoints":["dc01.example.test:636"]}""", new[] { "dc01.example.test:636" })]
+    [InlineData("""{"Endpoints":[]}""", new string[0])]
+    [InlineData("""{"BaseDn":"DC=example,DC=test"}""", new[] { "dc01.example.test:636", "dc02.example.test:636" })]
+    public void Startup_LdapEndpoints_ComeWholeFromHighestDeclaringProvider(string higher, string[] expected)
+    {
+        var configuration = Layered("Ldap",
+            """{"Endpoints":["dc01.example.test:636","dc02.example.test:636"]}""",
+            higher);
+        using var services = Build(configuration);
+
+        services.GetRequiredService<ActiveDirectoryAuthenticationConfiguration>().Ldap.Endpoints
+            .Should().Equal(expected);
+        services.GetRequiredService<IOptionsMonitor<LdapOptions>>().CurrentValue.Endpoints
+            .Should().Equal(expected);
+    }
+
     private static IConfigurationRoot Layered(string section, string lower, string higher) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>

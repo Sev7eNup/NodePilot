@@ -59,7 +59,9 @@ draft before you commit it.
 
 **Configure exactly one endpoint** unless every DC you list is reachable at all times. Directory
 access is all-DC consensus, not failover — a second, occasionally-offline DC blocks every AD login
-rather than covering for the first.
+rather than covering for the first. The endpoint list is read whole from the highest-priority
+configuration source that declares it: a DC you remove from the saved list is no longer used after
+the restart, even if a lower-priority file such as `appsettings.json` still names it.
 
 Users sign in with the bare username (`alice`), not `DOMAIN\alice`; NodePilot appends the UPN
 suffix itself. A missing role mapping is not an error — the user is created as a Viewer.

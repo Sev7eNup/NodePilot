@@ -46,7 +46,7 @@ public sealed class AuthenticationBootValidator : IBootValidator
         if (!config.GetValue("Authentication:Ldap:UseSsl", true))
             Error(issues, "Authentication:Ldap:UseSsl", "must be true when LDAP authentication is enabled; plaintext simple bind is not supported for enterprise deployments.");
 
-        var endpoints = config.GetSection("Authentication:Ldap:Endpoints").Get<string[]>() ?? [];
+        var endpoints = ProviderAtomicList.Read<string>(config, "Authentication:Ldap:Endpoints") ?? [];
         var legacyServer = config["Authentication:Ldap:Server"];
         if (endpoints.All(string.IsNullOrWhiteSpace) && string.IsNullOrWhiteSpace(legacyServer))
             Error(issues, "Authentication:Ldap:Endpoints", "at least one LDAP endpoint is required when LDAP is enabled.");

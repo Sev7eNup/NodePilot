@@ -1,3 +1,4 @@
+using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using NodePilot.Api.Configuration;
@@ -224,8 +225,34 @@ public sealed class AuthenticationBootValidatorTests
             i.ConfigKey == "Authentication:Ldap:BindTimeoutSeconds");
     }
 
+    [Fact]
+    public void LdapEndpoints_HigherProviderDropsInvalidEntry_ValidatesOnlyEffectiveList()
+    {
+        var config = Layered(
+            """{"Enabled":true,"Endpoints":["dc01.example.test","ldap://retired.example.test:389"]}""",
+            """{"Endpoints":["dc01.example.test"]}""");
+
+        Validate(config).Should().NotContain(i => i.ConfigKey == "Authentication:Ldap:Endpoints");
+    }
+
+    [Fact]
+    public void LdapEndpoints_HigherProviderEmptyList_DoesNotInheritLowerEndpoints()
+    {
+        var config = Layered(
+            """{"Enabled":true,"Endpoints":["dc01.example.test","dc02.example.test"]}""",
+            """{"Endpoints":[]}""");
+
+        Validate(config).Should().Contain(i => i.ConfigKey == "Authentication:Ldap:Endpoints");
+    }
+
     private static IConfiguration Config(Dictionary<string, string?> values) =>
         new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+    private static IConfiguration Layered(string lowerLdap, string higherLdap) =>
+        new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes("{\"Authentication\":{\"Ldap\":" + lowerLdap + "}}")))
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes("{\"Authentication\":{\"Ldap\":" + higherLdap + "}}")))
+            .Build();
 
     private static List<BootValidationIssue> Validate(IConfiguration config)
     {

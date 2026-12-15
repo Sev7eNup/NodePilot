@@ -60,7 +60,10 @@ Gruppenauflösung gegen den ungespeicherten Entwurf, vor der Übernahme.
 
 **Genau einen Endpunkt konfigurieren**, solange nicht jeder aufgeführte DC dauerhaft erreichbar ist.
 Der Verzeichniszugriff arbeitet mit All-DC-Konsens, nicht mit Failover — ein zweiter, zeitweise
-offline stehender DC blockiert damit jede AD-Anmeldung, statt für den ersten einzuspringen.
+offline stehender DC blockiert damit jede AD-Anmeldung, statt für den ersten einzuspringen. Die
+Endpunktliste wird vollständig aus der höchstprioren Konfigurationsquelle gelesen, die sie
+deklariert: Ein aus der gespeicherten Liste entfernter DC wird nach dem Neustart nicht mehr
+verwendet, auch wenn eine niedriger priorisierte Datei wie `appsettings.json` ihn noch nennt.
 
 Angemeldet wird mit dem bloßen Benutzernamen (`alice`), nicht mit `DOMAIN\alice`; den UPN-Suffix
 hängt NodePilot selbst an. Eine fehlende Rollenzuordnung ist kein Fehler — der Benutzer entsteht als
