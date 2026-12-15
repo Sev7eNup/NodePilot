@@ -204,6 +204,7 @@ public class RestApiActivity : IActivityExecutor
                 // 4xx/5xx without parsing the Output string. Always emitted regardless of
                 // success — error-path callers (e.g. "fail-route on 401") depend on this.
                 OutputParameters = StatusCodeOutput(statusCode),
+                ConfidentialValues = FindOAuthTokens(body),
             };
         }
         finally
@@ -211,6 +212,81 @@ public class RestApiActivity : IActivityExecutor
             response.Dispose();
         }
     }
+
+    // OAuth 2.0 / OpenID Connect token fields, compared without '_' and '-' so the camelCase and
+    // PascalCase spellings some providers use match too.
+    private static readonly HashSet<string> OAuthTokenFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "accesstoken", "refreshtoken", "idtoken",
+    };
+
+    // A token response carries a few tokens. The cap bounds the masking cost of a hostile body.
+    private const int MaxConfidentialValues = 32;
+
+    /// <summary>
+    /// Returns the OAuth token values in a JSON body so the redactor masks them wherever they
+    /// reappear: opaque tokens match no output pattern. Past the cap, or when a token cannot be
+    /// decoded, the whole body counts as confidential, so this step never shows an unmasked token.
+    /// </summary>
+    private static IReadOnlyList<string> FindOAuthTokens(string body)
+    {
+        var start = body.AsSpan().TrimStart();
+        if (start.IsEmpty || start[0] is not ('{' or '[')
+            || !body.Contains("token", StringComparison.OrdinalIgnoreCase))
+            return [];
+
+        var tokens = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            if (!CollectOAuthTokens(document.RootElement, tokens))
+                tokens.Add(body);
+        }
+        catch (JsonException)
+        {
+            // Not JSON: the output pattern passes still apply.
+            return [];
+        }
+        catch (InvalidOperationException)
+        {
+            // A name or value that is not valid UTF-16 cannot be read as a string.
+            tokens.Add(body);
+        }
+        return [.. tokens];
+    }
+
+    /// <summary>Returns false once the cap is reached.</summary>
+    private static bool CollectOAuthTokens(JsonElement element, HashSet<string> tokens)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (!CollectOAuthTokens(item, tokens)) return false;
+            return true;
+        }
+        if (element.ValueKind != JsonValueKind.Object) return true;
+
+        foreach (var property in element.EnumerateObject())
+        {
+            if (property.Value.ValueKind == JsonValueKind.String && IsOAuthTokenField(property.Name))
+            {
+                if (tokens.Count >= MaxConfidentialValues) return false;
+                tokens.Add(property.Value.GetString()!);
+                // The body keeps JSON escapes such as "\/", so mask that spelling as well.
+                tokens.Add(property.Value.GetRawText()[1..^1]);
+            }
+            else if (!CollectOAuthTokens(property.Value, tokens))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool IsOAuthTokenField(string name) =>
+        OAuthTokenFields.Contains(name
+            .Replace("_", "", StringComparison.Ordinal)
+            .Replace("-", "", StringComparison.Ordinal));
 
     private static Dictionary<string, string> StatusCodeOutput(System.Net.HttpStatusCode statusCode) =>
         new(StringComparer.OrdinalIgnoreCase)

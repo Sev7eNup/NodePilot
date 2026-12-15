@@ -51,6 +51,10 @@ public sealed class DebugHandle
     /// timeout budget.</summary>
     public int? OriginalTimeoutSeconds { get; init; }
 
+    /// <summary>Names of the run's global variables classified as secret. Their values are
+    /// masked in every pause snapshot.</summary>
+    public IReadOnlySet<string> SecretGlobalNames { get; init; } = new HashSet<string>();
+
     /// <summary>Next-stop flag: true when the last resume was a StepOver, meaning the
     /// next step must pause too, even without a breakpoint of its own.
     ///

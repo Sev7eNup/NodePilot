@@ -56,8 +56,10 @@ public class GlobalVariableStore : IGlobalVariableStore
         var rows = await _db.GlobalVariables.AsNoTracking().ToListAsync(ct);
         var dict = new Dictionary<string, string>(rows.Count, StringComparer.Ordinal);
         var broken = new HashSet<string>(StringComparer.Ordinal);
+        var secret = new HashSet<string>(StringComparer.Ordinal);
         foreach (var v in rows)
         {
+            if (v.IsSecret) secret.Add(v.Name);
             try { dict[v.Name] = Decode(v); }
             // A single broken secret must not poison the whole map: skip only that entry.
             // Tolerated failures are CryptographicException (scope mismatch, moved host,
@@ -73,7 +75,7 @@ public class GlobalVariableStore : IGlobalVariableStore
                     v.Name, v.Id, ex.GetType().Name);
             }
         }
-        return new GlobalVariableResolutionResult(dict, broken);
+        return new GlobalVariableResolutionResult(dict, broken, secret);
     }
 
     public async Task<GlobalVariable> CreateAsync(string name, string value, bool isSecret,

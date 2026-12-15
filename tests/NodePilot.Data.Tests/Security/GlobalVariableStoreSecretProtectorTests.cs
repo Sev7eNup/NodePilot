@@ -52,6 +52,21 @@ public class GlobalVariableStoreSecretProtectorTests
     }
 
     [Fact]
+    public async Task GetAllResolvedDetailedAsync_MixedClassification_ReportsOnlySecretNames()
+    {
+        var protector = new AesGcmSecretProtector(DeterministicKey());
+        await using var db = TestDbFactory.Create();
+        var store = new GlobalVariableStore(db, protector, NullLogger<GlobalVariableStore>.Instance);
+        await store.CreateAsync("API_TOKEN", "topsecretvalue", isSecret: true, null, GlobalVariableFolder.RootFolderId, null, CancellationToken.None);
+        await store.CreateAsync("ENV", "production", isSecret: false, null, GlobalVariableFolder.RootFolderId, null, CancellationToken.None);
+
+        var result = await store.GetAllResolvedDetailedAsync(CancellationToken.None);
+
+        result.Secret.Should().BeEquivalentTo(["API_TOKEN"], "the debugger masks values by this classification");
+        result.Resolved.Should().ContainKeys("API_TOKEN", "ENV");
+    }
+
+    [Fact]
     public async Task GetAllResolvedAsync_DecryptFailureOnOneEntry_DoesNotBreakOthers()
     {
         // Mimics an operator switching providers without running the migration: decrypting

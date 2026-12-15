@@ -85,7 +85,9 @@ Expert mode provides debug runs with optional conditional breakpoints. At a brea
 the variable inspector supports overrides before continuing, skipping the paused step
 or stopping the execution. Overrides cover step results and `manual.*`; globals and engine
 keys stay read-only, and the API rejects them with 400. Edits belong to one pause, and a
-reload restores paused steps with their redacted variables from `GET /executions/{id}/paused-steps`. A step test executes a single activity using empty context,
+reload restores paused steps with their redacted variables from `GET /executions/{id}/paused-steps`.
+The inspector lists only the globals the paused step references, secret globals as `***`, and
+the snapshot leaves the execution history when the pause ends. A step test executes a single activity using empty context,
 previous results or manually supplied values. Simulation checks the control-flow path
 without executing activities.
 

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using NodePilot.Core.Interfaces;
@@ -222,6 +223,117 @@ public class OutputRedactorTests
         sanitized.OutputParameters["promptTokens"].Should().Be("42");
         raw.OutputParameters["dbPassword"].Should().Be("hunter2",
             "the engine must retain the raw result for explicit downstream workflow data flow");
+    }
+
+    [Fact]
+    public void Redact_ActivityResult_ConfidentialValueMaskedEverywhereButRawResultUnchanged()
+    {
+        const string generated = "Qx7#mV2$pL9";
+        var raw = new ActivityResult
+        {
+            Success = true,
+            Output = generated,
+            ErrorOutput = $"warning near {generated}",
+            TraceOutput = $"echo {generated}",
+            OutputParameters = new Dictionary<string, string>
+            {
+                ["text"] = generated,
+                ["length"] = "11",
+            },
+            ConfidentialValues = [generated],
+        };
+
+        var sanitized = Default().Redact(raw);
+
+        sanitized.Output.Should().Be(OutputRedactor.Placeholder);
+        sanitized.ErrorOutput.Should().Be("warning near ***");
+        sanitized.TraceOutput.Should().Be("echo ***");
+        sanitized.OutputParameters["text"].Should().Be(OutputRedactor.Placeholder);
+        sanitized.OutputParameters["length"].Should().Be("11");
+        raw.Output.Should().Be(generated, "downstream steps read the raw result");
+        raw.OutputParameters["text"].Should().Be(generated);
+    }
+
+    [Fact]
+    public void Redact_ActivityResult_ConfidentialValueInJsonOutput_MasksEscapedForm()
+    {
+        // The default JSON encoder escapes '+' and '<', as in a junction's aggregate output.
+        const string generated = "ab+cd<ef";
+        var raw = new ActivityResult
+        {
+            Success = true,
+            Output = JsonSerializer.Serialize(new { values = new { text = generated } }),
+            ConfidentialValues = [generated],
+        };
+
+        var sanitized = Default().Redact(raw);
+
+        sanitized.Output.Should().Be("""{"values":{"text":"***"}}""");
+    }
+
+    [Fact]
+    public void Redact_ActivityResult_OverlappingConfidentialValues_MasksLongestWhole()
+    {
+        var raw = new ActivityResult
+        {
+            Success = true,
+            Output = "xabcx and abc",
+            ConfidentialValues = ["abc", "xabcx"],
+        };
+
+        Default().Redact(raw).Output.Should().Be("*** and ***");
+    }
+
+    [Fact]
+    public void Redact_ActivityResultWithConfidentialValues_MasksOwnAndUpstreamLiteralsInEveryField()
+    {
+        var raw = new ActivityResult
+        {
+            Success = false,
+            Output = "own=opaqueOwn1 up=opaqueUp2",
+            ErrorOutput = "failed for opaqueOwn1",
+            TraceOutput = "echo opaqueUp2",
+            OutputParameters = new Dictionary<string, string> { ["result"] = "opaqueUp2", ["count"] = "1" },
+            ConfidentialValues = ["opaqueOwn1"],
+        };
+
+        var sanitized = Default().Redact(raw, ["opaqueUp2"]);
+
+        sanitized.Output.Should().Be("own=*** up=***");
+        sanitized.ErrorOutput.Should().Be("failed for ***");
+        sanitized.TraceOutput.Should().Be("echo ***");
+        sanitized.OutputParameters["result"].Should().Be(OutputRedactor.Placeholder);
+        sanitized.OutputParameters["count"].Should().Be("1");
+        sanitized.ConfidentialValues.Should().BeEmpty("the redacted copy must not carry the secrets");
+        raw.Output.Should().Contain("opaqueOwn1", "the engine keeps the raw result for the data bus");
+    }
+
+    [Fact]
+    public void Redact_ConfidentialValueInJsonEscapedForm_IsMasked()
+    {
+        Default().Redact("""{"result":"opaque+Value"}""", ["opaque+Value"])
+            .Should().Be("""{"result":"***"}""");
+    }
+
+    [Fact]
+    public void Redact_OverlappingConfidentialValues_MasksLongestValueWhole()
+    {
+        Default().Redact("a=opaqueAbc b=opaqueAbcDef", ["opaqueAbc", "opaqueAbcDef"])
+            .Should().Be("a=*** b=***");
+    }
+
+    [Fact]
+    public void Redact_BlankConfidentialValues_LeavesTextUnchanged()
+    {
+        Default().Redact("plain output text", ["", " "]).Should().Be("plain output text");
+    }
+
+    [Fact]
+    public void Redact_ConfidentialValueWithLoneSurrogate_MasksWithoutThrowing()
+    {
+        // StepRunner's failure path redacts with these values, so the redactor must never throw.
+        const string value = "opaque\uD800Value";
+        Default().Redact($"x {value} y", [value]).Should().Be("x *** y");
     }
 
     [Fact]
