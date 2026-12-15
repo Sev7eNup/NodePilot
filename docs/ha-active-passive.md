@@ -245,6 +245,9 @@ The body on 200:
 ```
 
 `leaseEpoch` increases by 1 on every failover — useful for seeing how often the cluster has flipped.
+`leaseExpiresAt` and `lastRenewAt` are on the node's own clock: the lease itself is decided on the
+database clock, and the node's leader check counts the TTL locally from just before that clock read,
+so clock skew between a node and the database does not fence a leader that keeps renewing.
 
 ### A planned failover (for example for Windows Updates on A)
 
