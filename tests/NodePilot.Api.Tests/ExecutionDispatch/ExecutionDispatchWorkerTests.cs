@@ -44,7 +44,7 @@ public class ExecutionDispatchWorkerTests
             new NodePilot.Engine.Cluster.SingleNodeClusterStateProvider(),
             new NodePilot.Engine.Activities.InMemoryWorkflowConcurrencyGate(),
             NullLogger<ExecutionDispatchWorker>.Instance,
-            NodePilot.TestCommons.TestDatabaseAvailability.Available);
+            NodePilot.TestCommons.TestDatabaseAvailability.Available, new ExecutionDispatchHold());
         await worker.StartAsync(CancellationToken.None);
         try
         {
@@ -62,6 +62,46 @@ public class ExecutionDispatchWorkerTests
             await worker.StopAsync(CancellationToken.None);
         }
         worker.ExecuteTask!.IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DurableWorker_WhileDispatchIsHeld_ClaimsNothingUntilReleased()
+    {
+        await using var connection = new SqliteConnection("DataSource=:memory:");
+        await connection.OpenAsync();
+        var observer = new ClaimObserver();
+        var signal = new ControlledPollSignal();
+        var services = new ServiceCollection();
+        services.AddDbContext<NodePilotDbContext>(options => options.UseSqlite(connection).AddInterceptors(observer));
+        await using var provider = services.BuildServiceProvider();
+        await using (var scope = provider.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<NodePilotDbContext>().Database.EnsureCreatedAsync();
+        var hold = new ExecutionDispatchHold();
+        hold.Hold();
+        var worker = new ExecutionDispatchWorker(
+            provider.GetRequiredService<IServiceScopeFactory>(), signal,
+            Options.Create(new ExecutionDispatchOptions { WorkerCount = 1 }),
+            new NodePilot.Engine.Cluster.SingleNodeClusterStateProvider(),
+            new NodePilot.Engine.Activities.InMemoryWorkflowConcurrencyGate(),
+            NullLogger<ExecutionDispatchWorker>.Instance,
+            NodePilot.TestCommons.TestDatabaseAvailability.Available,
+            hold);
+        await worker.StartAsync(CancellationToken.None);
+        try
+        {
+            await signal.WaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            observer.Calls.Should().Be(0, "a held dispatch does not claim from the outbox");
+
+            hold.Release();
+            signal.NextWait = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            signal.Pulse();
+            await signal.NextWait.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            observer.Calls.Should().Be(1, "the first poll after the release claims again");
+        }
+        finally
+        {
+            await worker.StopAsync(CancellationToken.None);
+        }
     }
 
     [Fact]
@@ -119,7 +159,7 @@ public class ExecutionDispatchWorkerTests
         }
         var worker = new ExecutionDispatchWorker(provider.GetRequiredService<IServiceScopeFactory>(), signal,
             Options.Create(new ExecutionDispatchOptions { WorkerCount = 2 }), cluster, concurrency,
-            NullLogger<ExecutionDispatchWorker>.Instance, NodePilot.TestCommons.TestDatabaseAvailability.Available);
+            NullLogger<ExecutionDispatchWorker>.Instance, NodePilot.TestCommons.TestDatabaseAvailability.Available, new ExecutionDispatchHold());
         await worker.StartAsync(CancellationToken.None);
         try
         {
@@ -223,7 +263,7 @@ public class ExecutionDispatchWorkerTests
             cluster,
             concurrencyGate,
             NullLogger<ExecutionDispatchWorker>.Instance,
-            NodePilot.TestCommons.TestDatabaseAvailability.Available);
+            NodePilot.TestCommons.TestDatabaseAvailability.Available, new ExecutionDispatchHold());
         using var stopCts = new CancellationTokenSource();
         await worker.StartAsync(stopCts.Token);
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
@@ -335,7 +375,7 @@ public class ExecutionDispatchWorkerTests
             cluster,
             concurrencyGate,
             NullLogger<ExecutionDispatchWorker>.Instance,
-            NodePilot.TestCommons.TestDatabaseAvailability.Available);
+            NodePilot.TestCommons.TestDatabaseAvailability.Available, new ExecutionDispatchHold());
         using var stopCts = new CancellationTokenSource();
         await worker.StartAsync(stopCts.Token);
 
@@ -422,7 +462,7 @@ public class ExecutionDispatchWorkerTests
             cluster,
             concurrencyGate,
             NullLogger<ExecutionDispatchWorker>.Instance,
-            NodePilot.TestCommons.TestDatabaseAvailability.Available);
+            NodePilot.TestCommons.TestDatabaseAvailability.Available, new ExecutionDispatchHold());
         using var stopCts = new CancellationTokenSource();
         await worker.StartAsync(stopCts.Token);
 
@@ -466,7 +506,7 @@ public class ExecutionDispatchWorkerTests
             cluster.Object,
             new NodePilot.Engine.Activities.InMemoryWorkflowConcurrencyGate(),
             NullLogger<ExecutionDispatchWorker>.Instance,
-            NodePilot.TestCommons.TestDatabaseAvailability.Available);
+            NodePilot.TestCommons.TestDatabaseAvailability.Available, new ExecutionDispatchHold());
         using var stopCts = new CancellationTokenSource();
         await worker.StartAsync(stopCts.Token);
 
@@ -510,7 +550,7 @@ public class ExecutionDispatchWorkerTests
             cluster.Object,
             new NodePilot.Engine.Activities.InMemoryWorkflowConcurrencyGate(),
             NullLogger<ExecutionDispatchWorker>.Instance,
-            availability.Object);
+            availability.Object, new ExecutionDispatchHold());
         using var stopCts = new CancellationTokenSource();
         await worker.StartAsync(stopCts.Token);
 

@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.ServiceProcess;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
+using NodePilot.Api.ExecutionDispatch;
 using Serilog;
 
 namespace NodePilot.Api.Hosting;
@@ -37,6 +38,9 @@ public sealed class EarlyWindowsService : ServiceBase
 
     /// <summary>Completes once the SCM has started the service; faults when the dispatcher fails.</summary>
     internal Task Started => _started.Task;
+
+    /// <summary>Set by the start parameters, extended and released by custom control codes.</summary>
+    internal ExecutionDispatchHold DispatchHold { get; } = new();
 
     /// <summary>Starts the SCM connection when the process runs as a Windows service; otherwise null.</summary>
     public static EarlyWindowsService? StartIfWindowsService()
@@ -73,8 +77,16 @@ public sealed class EarlyWindowsService : ServiceBase
 
     protected override void OnStart(string[] args)
     {
+        // Before Started completes, so the dispatch worker never runs ahead of the hold.
+        if (ExecutionDispatchHold.IsRequested(args)) DispatchHold.Hold();
         _started.TrySetResult();
         base.OnStart(args);
+    }
+
+    protected override void OnCustomCommand(int command)
+    {
+        DispatchHold.HandleCommand(command);
+        base.OnCustomCommand(command);
     }
 
     protected override void OnStop()

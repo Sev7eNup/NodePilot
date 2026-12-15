@@ -119,11 +119,17 @@ internal sealed class SwitchCoordinator
 
                 progress?.Report(new SwitchProgress(SwitchProgressKind.Starting, service.Name));
                 _logger.Info("Starting service.", service.Name);
-                await _gateway.StartAsync(service.Name, _options.StartTimeout, cancellationToken).ConfigureAwait(false);
+                // NodePilot starts with its dispatch held, so no workflow runs before the allowlist applies.
+                string[] arguments = target == SwitchTarget.NodePilot ? [NodePilotDispatchHold.StartArgument] : [];
+                await _gateway.StartAsync(service.Name, arguments, _options.StartTimeout, cancellationToken).ConfigureAwait(false);
                 _logger.Info("Service reached Running.", service.Name);
             }
 
-            await _workloads.ReconcileAsync(workloadPlan, progress, cancellationToken).ConfigureAwait(false);
+            if (target == SwitchTarget.NodePilot)
+                await ReconcileWithDispatchHoldAsync(initial.NodePilot!.Name, workloadPlan, progress, cancellationToken)
+                    .ConfigureAwait(false);
+            else
+                await _workloads.ReconcileAsync(workloadPlan, progress, cancellationToken).ConfigureAwait(false);
 
             progress?.Report(new SwitchProgress(SwitchProgressKind.Verifying));
             VerifyFinalState(target, targetServices, source);
@@ -153,6 +159,64 @@ internal sealed class SwitchCoordinator
         finally
         {
             _operationGate.Release();
+        }
+    }
+
+    // Keeps the dispatch hold alive while the allowlist is applied, then releases it. A failed
+    // extension or release only lets the hold lapse after its lease, so it never fails the switch.
+    private async Task ReconcileWithDispatchHoldAsync(
+        string serviceName,
+        WorkloadSwitchPlan plan,
+        IProgress<SwitchProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        using var renewal = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var renewing = RenewDispatchHoldAsync(serviceName, renewal.Token);
+        try
+        {
+            await _workloads.ReconcileAsync(plan, progress, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await renewal.CancelAsync().ConfigureAwait(false);
+            await renewing.ConfigureAwait(false);
+        }
+
+        if (await TrySendDispatchCommandAsync(serviceName, NodePilotDispatchHold.ReleaseCommand, cancellationToken)
+                .ConfigureAwait(false))
+            _logger.Info("Execution dispatch released.", serviceName);
+    }
+
+    private async Task RenewDispatchHoldAsync(string serviceName, CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(_options.DispatchHoldRenewInterval, cancellationToken).ConfigureAwait(false);
+                await TrySendDispatchCommandAsync(serviceName, NodePilotDispatchHold.ExtendCommand, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Reconciliation finished or the switch was cancelled.
+        }
+    }
+
+    private async Task<bool> TrySendDispatchCommandAsync(string serviceName, int command, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _gateway.SendCommandAsync(serviceName, command, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.Info(
+                $"Could not send dispatch control code {command}: {exception.Message} The dispatch hold ends on its own within {NodePilotDispatchHold.Lease.TotalSeconds:0} seconds.",
+                serviceName);
+            return false;
         }
     }
 

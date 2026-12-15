@@ -64,6 +64,83 @@ public sealed class SwitchCoordinatorTests
     }
 
     [Fact]
+    public async Task SwitchToNodePilot_StartsWithDispatchHoldAndReleasesItAfterReconciliation()
+    {
+        var gateway = NodePilotTargetGateway();
+        var workloads = new RecordingReconciler(gateway);
+
+        var result = await Coordinator(gateway, workloads).SwitchAsync(
+            SwitchTarget.NodePilot, progress: null, CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        gateway.StartArguments["NodePilot"].Should().Equal(NodePilotDispatchHold.StartArgument);
+        gateway.Operations.IndexOf("reconcile")
+            .Should().BeLessThan(gateway.Operations.IndexOf($"control:NodePilot:{NodePilotDispatchHold.ReleaseCommand}"));
+    }
+
+    [Fact]
+    public async Task SwitchToSystemCenter_StartsWithoutArgumentsAndSendsNoControlCode()
+    {
+        var gateway = StandardGateway();
+
+        var result = await Coordinator(gateway).SwitchAsync(
+            SwitchTarget.SystemCenterOrchestrator, progress: null, CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        gateway.StartArguments.Values.Should().OnlyContain(arguments => arguments.Count == 0);
+        gateway.Operations.Should().NotContain(operation => operation.StartsWith("control:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SwitchToNodePilot_LongReconciliation_ExtendsTheHoldUntilItFinishes()
+    {
+        var gateway = NodePilotTargetGateway();
+        var extend = $"control:NodePilot:{NodePilotDispatchHold.ExtendCommand}";
+        var workloads = new RecordingReconciler(gateway, async () =>
+        {
+            while (gateway.CountOperations(extend) < 2)
+                await Task.Delay(10);
+        });
+        var options = TestServices.FastOptions with { DispatchHoldRenewInterval = TimeSpan.FromMilliseconds(10) };
+
+        var result = await Coordinator(gateway, workloads, options)
+            .SwitchAsync(SwitchTarget.NodePilot, progress: null, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        result.Succeeded.Should().BeTrue();
+        gateway.CountOperations(extend).Should().BeGreaterThanOrEqualTo(2);
+        gateway.Operations[^1].Should().Be($"control:NodePilot:{NodePilotDispatchHold.ReleaseCommand}",
+            "renewal stops before the release, so no extension follows it");
+    }
+
+    [Fact]
+    public async Task SwitchToNodePilot_ReleaseFails_SwitchStillSucceeds()
+    {
+        // The hold lapses on its own, so a lost control code must not turn a good switch into a failed one.
+        var gateway = NodePilotTargetGateway();
+        gateway.FailCommands = true;
+
+        var result = await Coordinator(gateway, new RecordingReconciler(gateway)).SwitchAsync(
+            SwitchTarget.NodePilot, progress: null, CancellationToken.None);
+
+        result.Succeeded.Should().BeTrue();
+        gateway.Services["NodePilot"].State.Should().Be(ServiceRuntimeState.Running);
+    }
+
+    [Fact]
+    public async Task SwitchToNodePilot_ReconciliationFails_DoesNotReleaseTheHold()
+    {
+        var gateway = NodePilotTargetGateway();
+
+        var result = await Coordinator(gateway, new DeadlineReconciler()).SwitchAsync(
+            SwitchTarget.NodePilot, progress: null, CancellationToken.None);
+
+        result.Succeeded.Should().BeFalse();
+        gateway.Operations.Should().NotContain($"control:NodePilot:{NodePilotDispatchHold.ReleaseCommand}");
+        gateway.Services["NodePilot"].State.Should().Be(ServiceRuntimeState.Stopped);
+    }
+
+    [Fact]
     public async Task TargetStartFailure_StopsPartialTargetAndLeavesEverythingManual()
     {
         var gateway = StandardGateway();
@@ -231,7 +308,8 @@ public sealed class SwitchCoordinatorTests
 
     private static SwitchCoordinator Coordinator(
         FakeServiceControlGateway gateway,
-        IWorkloadReconciler workloads)
+        IWorkloadReconciler workloads,
+        SwitcherOptions? options = null)
     {
         var discovery = new ServiceDiscovery(gateway, () => ["NodePilot"]);
         return new SwitchCoordinator(
@@ -239,8 +317,44 @@ public sealed class SwitchCoordinatorTests
             discovery,
             new RecordingLogger(),
             workloads,
-            TestServices.FastOptions,
+            options ?? TestServices.FastOptions,
             processes: new FakeProcessPresenceProbe());
+    }
+
+    private static FakeServiceControlGateway NodePilotTargetGateway()
+    {
+        var gateway = StandardGateway();
+        gateway.Services["NodePilot"] = gateway.Services["NodePilot"] with { State = ServiceRuntimeState.Stopped };
+        gateway.Services["omanagement"] = gateway.Services["omanagement"] with { State = ServiceRuntimeState.Running };
+        gateway.Services["orunbook"] = gateway.Services["orunbook"] with { State = ServiceRuntimeState.Running };
+        return gateway;
+    }
+
+    private sealed class RecordingReconciler(FakeServiceControlGateway gateway, Func<Task>? whileReconciling = null)
+        : IWorkloadReconciler
+    {
+        private static readonly SwitcherConfiguration Configuration = new(
+            new NodePilotWorkloadConfiguration(string.Empty, string.Empty),
+            new ScorchWorkloadConfiguration(string.Empty, "http://localhost"));
+
+        public Task<WorkloadSwitchPlan> PreflightAsync(SwitchTarget target, CancellationToken cancellationToken) =>
+            Task.FromResult(new WorkloadSwitchPlan(target, Configuration, []));
+
+        public Task DeactivateSourceAsync(
+            WorkloadSwitchPlan plan,
+            IProgress<SwitchProgress>? progress,
+            Action onMutationStarted,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task ReconcileAsync(
+            WorkloadSwitchPlan plan,
+            IProgress<SwitchProgress>? progress,
+            CancellationToken cancellationToken)
+        {
+            if (whileReconciling is not null) await whileReconciling();
+            lock (gateway.Operations)
+                gateway.Operations.Add("reconcile");
+        }
     }
 
     private sealed class CancellingReconciler(CancellationTokenSource source) : IWorkloadReconciler
