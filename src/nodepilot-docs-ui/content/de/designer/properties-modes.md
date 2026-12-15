@@ -94,7 +94,7 @@ Bei einem Breakpoint pausiert der Debug-Lauf vor dem betroffenen Schritt. Danach
 - **Step Over:** genau einen Schritt ausführen und erneut pausieren
 - **Stop:** Ausführung beenden
 
-Vor dem Fortsetzen kann der Variablen-Inspektor Schrittergebnisse und Lauf-Eingaben (`manual.*`) ändern; globale Variablen und Engine-Schlüssel bleiben schreibgeschützt. Änderungen gelten nur für die aktuelle Pause. Nach einem Neuladen der Seite erscheinen der pausierte Schritt und seine Variablen wieder.
+Vor dem Fortsetzen kann der Variablen-Inspektor Schrittergebnisse und Lauf-Eingaben (`manual.*`) ändern; globale Variablen und Engine-Schlüssel bleiben schreibgeschützt. Der Inspektor zeigt nur die globalen Variablen, die der pausierte Schritt referenziert; geheime erscheinen als `***`. Änderungen gelten nur für die aktuelle Pause. Nach einem Neuladen der Seite erscheinen der pausierte Schritt und seine Variablen wieder.
 
 ## Speichern, veröffentlichen und exportieren
 

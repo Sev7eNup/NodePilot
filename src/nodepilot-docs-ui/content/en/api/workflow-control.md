@@ -187,4 +187,4 @@ curl -s -b cookie.jar -H "X-CSRF-Token: $(csrf_token)" -X POST "$NP/api/executio
 
 `resume` returns 409 `{"message":"No paused step with this id ..."}` if the pause is already over, and 403 if the caller is not the debug session's owner (and not an admin). An override of a `globals.*` or reserved `__*` key returns 400 and the step stays paused.
 
-`GET /api/executions/{id}/paused-steps` lists every waiting breakpoint with `stepId`, `stepLabel`, `pausedAt`, `reason` (`breakpoint`/`stepOver`) and its redacted `variables`.
+`GET /api/executions/{id}/paused-steps` lists every waiting breakpoint with `stepId`, `stepLabel`, `pausedAt`, `reason` (`breakpoint`/`stepOver`) and its redacted `variables`. These contain only the globals the paused step references, secret globals as `***`. The execution history keeps no snapshot once the pause ends.

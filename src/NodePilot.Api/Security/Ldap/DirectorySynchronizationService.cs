@@ -72,6 +72,9 @@ public sealed class DirectorySynchronizationService(
             .Select(identity => new { identity.Id, identity.Subject })
             .ToListAsync(ct);
         var currentOptions = activeConfiguration?.Ldap ?? options.CurrentValue;
+        // Lower bound for every directory read of this pass. An observation committed after
+        // this point (e.g. by a sign-in) is newer and must not be overwritten by this pass.
+        var observedAt = DateTime.UtcNow;
         var lookups = await adapter.LookupManyBySubjectAsync(
             identityDescriptors.Select(identity => identity.Subject).ToArray(),
             currentOptions.DirectorySyncMaxConcurrency,
@@ -104,6 +107,7 @@ public sealed class DirectorySynchronizationService(
                 rejectAllNotFoundPass && lookup?.Snapshot is null,
                 currentOptions,
                 expectedLeaseEpoch,
+                observedAt,
                 DateTime.UtcNow,
                 Guid.NewGuid());
 
@@ -183,6 +187,17 @@ public sealed class DirectorySynchronizationService(
                 false, false, true, user.Id, false, [], null);
         }
 
+        // Applying an older read would restore groups, roles or access that a newer
+        // committed observation already removed.
+        if (identity.GroupsObservedAt is { } latestObservation
+            && state.ObservedAt < latestObservation)
+        {
+            logger.LogInformation(
+                "Directory sync skipped user {UserId}: a newer directory observation was committed during this pass",
+                user.Id);
+            return SyncAttemptResult.Skip;
+        }
+
         var snapshot = state.Lookup.Snapshot;
         var oldGroups = await db.DirectoryMemberships
             .Where(membership => membership.UserId == user.Id
@@ -226,6 +241,7 @@ public sealed class DirectorySynchronizationService(
                     : locallySuspended ? "LocallyDisabled" : "Current";
         user.KnownGroupSidsJson = JsonSerializer.Serialize(desiredGroups.OrderBy(group => group));
         identity.LastSeenAt = snapshot is null ? identity.LastSeenAt : state.AttemptTime;
+        identity.GroupsObservedAt = state.ObservedAt;
 
         DirectoryMembershipReconciler.Apply(
             db,
@@ -368,6 +384,7 @@ WHERE ""Resource"" = {resource}
         bool RejectNotFound,
         LdapOptions Options,
         long ExpectedLeaseEpoch,
+        DateTime ObservedAt,
         DateTime AttemptTime,
         Guid AuditId);
 

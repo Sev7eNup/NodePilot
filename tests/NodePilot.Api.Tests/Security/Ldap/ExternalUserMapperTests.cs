@@ -89,6 +89,23 @@ public sealed class ExternalUserMapperTests : IDisposable
     private static LdapAuthResult Sample(string upn = "alice@firma.de", string externalId = "guid-aaa", params string[] groupSids) =>
         new(externalId, upn, "Alice Example", [DefaultAllowedGroup, .. groupSids]);
 
+    /// <summary>Tracks an LDAP user with its canonical identity matching <see cref="Sample"/>.</summary>
+    private User SeedCanonicalLdapUser(DateTime? groupsObservedAt)
+    {
+        var user = new User
+        {
+            Id = Guid.NewGuid(), Username = "alice@firma.de", Provider = AuthProvider.Ldap,
+            ExternalId = "guid-aaa", Role = UserRole.Viewer, IsActive = true,
+        };
+        _db.AddRange(user, new ExternalIdentity
+        {
+            Id = Guid.NewGuid(), UserId = user.Id,
+            Authority = ExternalIdentity.ActiveDirectoryAuthority, Subject = "guid-aaa",
+            GroupsObservedAt = groupsObservedAt,
+        });
+        return user;
+    }
+
     [Fact]
     public async Task FreshUser_CreatedWithViewerByDefault_AndAuditLogged()
     {
@@ -117,6 +134,7 @@ public sealed class ExternalUserMapperTests : IDisposable
         var identity = await _db.ExternalIdentities.SingleAsync(i => i.UserId == outcome.User.Id);
         identity.Authority.Should().Be(ExternalIdentity.ActiveDirectoryAuthority);
         identity.Subject.Should().Be(ldap.Subject);
+        identity.GroupsObservedAt.Should().NotBeNull();
     }
 
     [Fact]
@@ -416,9 +434,39 @@ public sealed class ExternalUserMapperTests : IDisposable
         (await _db.AuthSessions.SingleAsync(x => x.Id == session.Id)).RevokedAt.Should().NotBeNull();
         (await _db.DirectoryMemberships.SingleAsync(x => x.UserId == user.Id)).GroupKey
             .Should().Be(removed);
+        (await _db.ExternalIdentities.SingleAsync(x => x.UserId == user.Id))
+            .GroupsObservedAt.Should().NotBeNull();
         var audit = await _db.AuditLog.SingleAsync(entry =>
             entry.Action == AuditActions.UserDirectoryAccessRefused);
         audit.ResourceId.Should().Be(user.Id);
+    }
+
+    [Fact]
+    public async Task ExistingMatch_SignIn_RecordsGroupObservation()
+    {
+        var existing = SeedCanonicalLdapUser(groupsObservedAt: null);
+        await _db.SaveChangesAsync();
+        var before = DateTime.UtcNow;
+
+        (await NewMapper().MapAsync(Sample(), default)).Result.Should().Be(ExternalUserMapResult.Mapped);
+
+        _db.ChangeTracker.Clear();
+        (await _db.ExternalIdentities.SingleAsync(x => x.UserId == existing.Id))
+            .GroupsObservedAt.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task ExistingMatch_NewerRecordedObservation_IsNotMovedBack()
+    {
+        var recorded = DateTime.UtcNow.AddMinutes(5);
+        var existing = SeedCanonicalLdapUser(groupsObservedAt: recorded);
+        await _db.SaveChangesAsync();
+
+        (await NewMapper().MapAsync(Sample(), default)).Result.Should().Be(ExternalUserMapResult.Mapped);
+
+        _db.ChangeTracker.Clear();
+        (await _db.ExternalIdentities.SingleAsync(x => x.UserId == existing.Id))
+            .GroupsObservedAt.Should().Be(recorded);
     }
 
     [Fact]

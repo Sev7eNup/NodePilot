@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Api.Controllers;
 using NodePilot.Api.Dtos;
+using NodePilot.Api.Security;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
@@ -186,7 +187,7 @@ public sealed class SystemAlertingValidationTests : IDisposable
         var catalog = new SystemAlertCatalog([new BacklogSource(), new ExecutionResultSource()]);
         var store = new NotificationRuleStore(_db, new AesGcmSecretProtector(Key()));
         return new SystemAlertingController(
-            catalog, _db, store, NoopAuditWriter.Instance,
+            catalog, _db, store, NoopAuditWriter.Instance, new ResourceAuthorizationService(_db),
             [new NoopSink()], NullLogger<SystemAlertingController>.Instance)
         {
             ControllerContext = new ControllerContext

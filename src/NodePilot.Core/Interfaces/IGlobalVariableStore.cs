@@ -67,7 +67,10 @@ public interface IGlobalVariableStore
 /// decoded to a plaintext value. <see cref="Unresolvable"/> holds names that exist in the DB but
 /// failed to decrypt; referencing one in a workflow template fails the step. Names absent from
 /// both do not exist, and the engine leaves the <c>{{globals.X}}</c> literal in place.
+/// <see cref="Secret"/> holds the names classified as secret, so surfaces that display values
+/// (the debugger) can mask them.
 /// </summary>
 public sealed record GlobalVariableResolutionResult(
     IReadOnlyDictionary<string, string> Resolved,
-    IReadOnlySet<string> Unresolvable);
+    IReadOnlySet<string> Unresolvable,
+    IReadOnlySet<string> Secret);
