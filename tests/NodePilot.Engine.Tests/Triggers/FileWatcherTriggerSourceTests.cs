@@ -1300,7 +1300,7 @@ public class FileWatcherTriggerSourceTests
             // Apply the change the way a raw Changed event does. Afterwards the baseline matches
             // the disk, so only the pending-change flag can make the reconcile pass write.
             await InvokePrivateAsync(src, "DeliverObservedAsync",
-                "changed", dataPath, null, false, "test-change", new Dictionary<string, string>());
+                "changed", dataPath, null, false, 1L, "test-change", new Dictionary<string, string>());
             saved.Should().BeEmpty("a non-firing event only updates the in-memory baseline");
 
             await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
@@ -1371,6 +1371,157 @@ public class FileWatcherTriggerSourceTests
             await src.DisposeAsync();
         }
     }
+
+    // ------------------------------------- one change seen by the watcher and by reconciliation
+
+    [Fact]
+    public async Task Reconcile_WhenTheWatcherReportsTheSameArrivalDuringTheScan_DeliversItOnce()
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "arrival.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+
+        try
+        {
+            await File.WriteAllTextAsync(path, "x");
+            ReportDuringNextScan(src, () =>
+                RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "arrival.txt"));
+
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+            // Queues behind the watcher's delivery, so it returns only after that delivery ran.
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+            deliveries.Should().ContainSingle("the watcher and the scan observed one arrival");
+            deliveries.Single().Parameters["filePath"].Should().Be(path);
+        }
+        finally
+        {
+            await src.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_AfterDedupingAnArrival_StillDeliversTheNextArrivalAtTheSamePath()
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "arrival.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+
+        try
+        {
+            await File.WriteAllTextAsync(path, "x");
+            ReportDuringNextScan(src, () =>
+                RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "arrival.txt"));
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+            deliveries.Should().ContainSingle();
+
+            // The file is processed and removed, then the same file is dropped again: identical
+            // size and timestamp, outside the debounce window.
+            var stamp = File.GetLastWriteTimeUtc(path);
+            File.Delete(path);
+            RaiseWatcherEvent(watcher, "OnDeleted", WatcherChangeTypes.Deleted, tempDir.Path, "arrival.txt");
+            await File.WriteAllTextAsync(path, "x");
+            File.SetLastWriteTimeUtc(path, stamp);
+            LastFirePerPath(src).Clear();
+            RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "arrival.txt");
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+            deliveries.Should().HaveCount(2, "a second arrival is a new change, even with identical content");
+            deliveries.Should().OnlyContain(signal => signal.Parameters["fileAction"] == "created");
+        }
+        finally
+        {
+            await src.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task Reconcile_ForAChangeTheWatcherMissed_StillDeliversTheNextReportedChange()
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "data.txt");
+        await File.WriteAllTextAsync(path, "start");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "changed", deliveries);
+
+        try
+        {
+            // No event for this write, as after a buffer overflow: only reconciliation sees it.
+            await File.AppendAllTextAsync(path, "1");
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+            deliveries.Should().ContainSingle();
+
+            await File.AppendAllTextAsync(path, "22");
+            RaiseWatcherEvent(watcher, "OnChanged", WatcherChangeTypes.Changed, tempDir.Path, "data.txt");
+            await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+            deliveries.Should().HaveCount(2, "the later write is reported after the reconciled delivery finished");
+            deliveries.Should().OnlyContain(signal => signal.Parameters["fileAction"] == "changed");
+        }
+        finally
+        {
+            await src.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Starts a source with durable delivery and no health probe, then detaches the native watcher
+    /// so a test raises every event itself.
+    /// </summary>
+    private static async Task<(FileWatcherTriggerSource Source, FileSystemWatcher Watcher)> StartWithManualEventsAsync(
+        string directory, string watchType, System.Collections.Concurrent.ConcurrentQueue<TriggerSignal> deliveries)
+    {
+        var ctx = new TriggerContext
+        {
+            WorkflowId = Guid.NewGuid(),
+            NodeId = "trg",
+            Config = Cfg($$"""{"directory":"{{Esc(directory)}}","filter":"*.txt","watchType":"{{watchType}}"}"""),
+            OnFire = _ => Task.CompletedTask,
+            OnDurableFire = signal => { deliveries.Enqueue(signal); return Task.FromResult(true); },
+            ReadCheckpoint = () => Task.FromResult<TriggerCheckpoint?>(null),
+            InitializeCheckpoint = _ => Task.FromResult(true),
+            SaveCheckpoint = _ => Task.FromResult(true),
+        };
+        var src = new FileWatcherTriggerSource(
+            NullLogger<FileWatcherTriggerSource>.Instance,
+            ConfigWith(("Trigger:FileWatcher:HealthProbeSeconds", "0")));
+        await src.StartAsync(ctx, CancellationToken.None);
+        var watcher = (FileSystemWatcher)typeof(FileWatcherTriggerSource)
+            .GetField("_watcher", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(src)!;
+        watcher.EnableRaisingEvents = false;
+        return (src, watcher);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="report"/> once inside the next snapshot scan, while reconciliation holds
+    /// the delivery gate, so the watcher's delivery queues behind it.
+    /// </summary>
+    private static void ReportDuringNextScan(FileWatcherTriggerSource source, Action report)
+    {
+        var scan = source.SnapshotFiles;
+        var reported = 0;
+        source.SnapshotFiles = (directory, filter, includeSubdirectories) =>
+        {
+            if (Interlocked.Exchange(ref reported, 1) == 0) report();
+            return scan(directory, filter, includeSubdirectories);
+        };
+    }
+
+    private static void RaiseWatcherEvent(
+        FileSystemWatcher watcher, string method, WatcherChangeTypes kind, string directory, string name)
+        => typeof(FileSystemWatcher)
+            .GetMethod(method, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(watcher, [new FileSystemEventArgs(kind, directory, name)]);
+
+    private static System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> LastFirePerPath(
+        FileWatcherTriggerSource source)
+        => (System.Collections.Concurrent.ConcurrentDictionary<string, DateTime>)typeof(FileWatcherTriggerSource)
+            .GetField("_lastFirePerPath", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(source)!;
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

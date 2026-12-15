@@ -54,6 +54,14 @@ public class FileWatcherTriggerSource : ITriggerSource
     // Read and written only under _deliveryGate.
     private bool _snapshotDirty;
 
+    // Native events are numbered as they are raised; their deliveries run in that order.
+    private long _nativeEventSeq;
+    // Number of the last native event whose delivery ran. Read and written only under _deliveryGate.
+    private long _nativeEventsDone;
+    // Changes reconciliation delivered whose native report may still be queued, by path.
+    // Read and written only under _deliveryGate.
+    private readonly Dictionary<string, ReconciledChange> _reconciled = new(StringComparer.OrdinalIgnoreCase);
+
     // null == healthy. Written by OnWatcherError and ProbeLoopAsync; read by the orchestrator's
     // sync pass on a different thread, hence volatile.
     private volatile string? _faultReason;
@@ -411,7 +419,8 @@ public class FileWatcherTriggerSource : ITriggerSource
 
             TriggerFireObserver.Observe(
                 DeliverObservedAsync(
-                    action, path, oldPath, shouldFire, $"file:{Guid.NewGuid():N}", new Dictionary<string, string>
+                    action, path, oldPath, shouldFire, Interlocked.Increment(ref _nativeEventSeq),
+                    $"file:{Guid.NewGuid():N}", new Dictionary<string, string>
                 {
                     ["fileAction"] = action,
                     ["filePath"] = path,
@@ -456,6 +465,7 @@ public class FileWatcherTriggerSource : ITriggerSource
         string path,
         string? oldPath,
         bool shouldFire,
+        long sequence,
         string eventKey,
         Dictionary<string, string> parameters)
     {
@@ -463,10 +473,28 @@ public class FileWatcherTriggerSource : ITriggerSource
         await _deliveryGate.WaitAsync(ct);
         try
         {
+            _nativeEventsDone = sequence;
+
             // Native events may have waited behind another delivery while their path was
             // replaced or the allowed roots changed. Recheck at the side-effect boundary.
             FileWatcherPathGuard.Validate(_config, path);
             if (oldPath is not null) FileWatcherPathGuard.Validate(_config, oldPath);
+
+            // The first native event on a path that reconciliation delivered, if raised before that
+            // delivery finished, is the watcher's report of the same change: it keeps that
+            // delivery's identity and only updates the baseline. Any other event ends the match.
+            if (_reconciled.Remove(path, out var reconciled)
+                && shouldFire
+                && sequence <= reconciled.CoversThrough
+                && reconciled.Action == action
+                && string.Equals(reconciled.OldPath, oldPath, StringComparison.OrdinalIgnoreCase))
+            {
+                shouldFire = false;
+                _logger.LogDebug(
+                    "FileWatcher: {Action} event for '{Path}' was already delivered by reconciliation as {EventKey}.",
+                    action, path, reconciled.EventKey);
+            }
+            if (oldPath is not null) _reconciled.Remove(oldPath);
 
             // An event that does not fire only updates the in-memory baseline. The durable copy
             // is read only at restart, so it is written with the next fire or reconcile pass
@@ -508,6 +536,12 @@ public class FileWatcherTriggerSource : ITriggerSource
         try
         {
             if (_faultReason is not null) return;
+
+            // Every native event that could still report these changes has been delivered.
+            foreach (var stale in _reconciled.Where(item => item.Value.CoversThrough <= _nativeEventsDone)
+                         .Select(item => item.Key).ToList())
+                _reconciled.Remove(stale);
+
             Dictionary<string, FileStamp> current;
             try
             {
@@ -577,6 +611,10 @@ public class FileWatcherTriggerSource : ITriggerSource
                 _snapshot = next;
                 _checkpoint = new TriggerCheckpoint(signal.Position, signal.EventKey);
                 _snapshotDirty = false;
+                // Native events raised until now happened before the run was admitted, so one of
+                // them may be the watcher's own report of this change.
+                _reconciled[path] = new ReconciledChange(
+                    action, oldPath, signal.EventKey, Interlocked.Read(ref _nativeEventSeq));
             }
 
             // Also the throttled write of non-firing changes: once per probe interval at most.
@@ -705,6 +743,10 @@ public class FileWatcherTriggerSource : ITriggerSource
     }
 
     private readonly record struct FileStamp(long Length, long LastWriteUtcTicks);
+
+    // CoversThrough: the last native event number raised before the delivery finished.
+    private readonly record struct ReconciledChange(
+        string Action, string? OldPath, string EventKey, long CoversThrough);
 
     public async ValueTask DisposeAsync()
     {
