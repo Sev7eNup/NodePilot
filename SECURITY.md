@@ -39,7 +39,7 @@ Some behaviour that looks like a hole is a documented product decision. Reportin
 - **`localhost` / `127.0.0.1` / `::1` without credentials skips WinRM** and uses local execution under the service identity. Agent tools additionally require explicit service-identity selection and administrator opt-in.
 - **The release installers are signed with a self-signed publisher certificate**, so Windows reports an untrusted root and SmartScreen warns on a downloaded file. This is a cost decision, not a defect. The thumbprint is published in the release notes, and the artifact is verified against a pinned thumbprint at install time. See [the deployment guide](docs/deployment-guide.md#first-run-the-smartscreen-prompt).
 - **Development configuration is deliberately relaxed.** `appsettings.Development.json` turns the hardening flags off so that local iteration works without certificates. A finding that only reproduces under `ASPNETCORE_ENVIRONMENT=Development` is not a product vulnerability. A finding that a hardening flag *fails to hold* in production is.
-- **Audit findings closed by maintainer decision.** Their fixes made existing usage stricter and were withdrawn or reverted. The behaviour below is intended. Findings with the same root cause on the same surface are closed without a fix, also when they come from automated audits or PR reviews:
+- **Audit findings closed by maintainer decision.** Their fixes made, or would have made, existing usage stricter, so they were withdrawn, reverted or not started. The behaviour below is intended. Findings with the same root cause on the same surface are closed without a fix, also when they come from automated audits or PR reviews:
   - Connection tests (SMTP, LLM, LDAP) use the stored secret with the draft's destination and transport (#900). External MCP servers get their stored credentials over plain HTTP too (#903).
   - Passwords from `generateText` and OAuth tokens from `restApi` responses are ordinary values in output, history, logs and debug snapshots (#905, #901, #1142).
   - Synchronous child runs in the caller's own folder need no separate folder grant (#895).
@@ -50,6 +50,17 @@ Some behaviour that looks like a hole is a documented product decision. Reportin
   - Dashboard failure causes keep their stored text and outlive execution retention (#904).
   - `waitForCondition` with `pathExists` checks any path, including UNC paths and junctions (#906).
   - The Engine Switcher confirms reconciliation against the workflows its CLI profile can see (#917).
+  - Prometheus and OTLP endpoints accept plain `http://` to any host together with credentials or headers (#866).
+  - DB Admin write mode protects audit storage through its statement check only, without a separate database login or a guard in the database (#861).
+  - Agent results, journal content and live agent events are visible to everyone who can read the workflow, Viewers included. Tool content reaches the model with pattern-based redaction only (#788).
+  - Workflow names and metric series on the observability routes are not filtered by folder access (#918).
+  - Alerting rule views, delivery history and test summaries show the full webhook destination URL (#931).
+  - Execution error search matches the stored text, not the text after the current redaction patterns (#929).
+  - The workflow assistant may ask for and accept the real value of a masked field in chat (#928).
+  - Edge conditions may name steps in parallel branches; save and publish do not reject them (#863).
+  - A malformed `successExitCodes` value counts as empty (#975).
+  - A provisioning seed without users is accepted; the first administrator then comes from the setup token or the `bootstrap` group (#977).
+  - `np exec list` without `--limit` returns the complete execution history (#991).
 
 In scope, and worth reporting, apart from the decisions above: authentication and session handling, privilege escalation between roles, cross-tenant or cross-folder data exposure, SSRF and injection paths, secret leakage into logs, audit or output, credential handling at rest, as well as anything that lets an unauthenticated caller reach an authenticated surface.
 
