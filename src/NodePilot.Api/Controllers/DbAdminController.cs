@@ -12,6 +12,7 @@ using NodePilot.Api.Security;
 using NodePilot.Api.Hubs;
 using NodePilot.Api.Services;
 using NodePilot.Api.Services.DbAdmin;
+using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
 
@@ -42,6 +43,8 @@ public class DbAdminController : ControllerBase
     private const int MaxSqlLength = DbAdminQueryExecutor.MaxSqlLength;
     private const string WriteConfirmHeader = "X-Confirm-Write";
     private const string WriteConfirmValue = "ALLOW";
+    private const string DbAdminAuthorizationChange = "dbadmin-authorization-change";
+    private const string DbAdminUserDeleted = "dbadmin-user-deleted";
 
     private readonly NodePilotDbContext _db;
     private readonly DbAdminMetadataService _meta;
@@ -53,6 +56,7 @@ public class DbAdminController : ControllerBase
     private readonly IHubContext<ExecutionHub> _hub;
     private readonly IWorkflowFolderProjection _folderProjection;
     private readonly DashboardAggregateCache? _aggregates;
+    private readonly IWorkflowEngine? _workflowEngine;
 
     public DbAdminController(NodePilotDbContext db, DbAdminMetadataService meta,
         DbAdminQueryExecutor executor,
@@ -60,7 +64,8 @@ public class DbAdminController : ControllerBase
         IAuditStager stager,
         IMemoryCache userStateCache, ILogger<DbAdminController> logger,
         IHubContext<ExecutionHub> hub, IWorkflowFolderProjection folderProjection,
-        DashboardAggregateCache? aggregates = null)
+        DashboardAggregateCache? aggregates = null,
+        IWorkflowEngine? workflowEngine = null)
     {
         _db = db;
         _meta = meta;
@@ -72,6 +77,7 @@ public class DbAdminController : ControllerBase
         _hub = hub;
         _folderProjection = folderProjection;
         _aggregates = aggregates;
+        _workflowEngine = workflowEngine;
     }
 
     /// <summary>
@@ -163,6 +169,7 @@ public class DbAdminController : ControllerBase
         await using var localGate = await AdminAccountMutationGate.EnterLocalAsync(ct);
         var strategy = _db.Database.CreateExecutionStrategy();
         AuditLogEntry? committedAudit = null;
+        IReadOnlyList<Guid> committedExecutionIds = [];
         IActionResult result;
         try
         {
@@ -170,13 +177,17 @@ public class DbAdminController : ControllerBase
             {
                 _db.ChangeTracker.Clear();
                 committedAudit = null;
+                var attemptExecutionIds = new List<Guid>();
                 await using var transaction = await _db.Database.BeginTransactionAsync(
                     IsolationLevel.Serializable, ct);
                 await AdminAccountMutationGate.AcquireTransactionLockAsync(_db, ct);
                 var attemptResult = await PatchRowCore(
-                    name, pk, req, ct, audit => committedAudit = audit);
+                    name, pk, req, ct, audit => committedAudit = audit, attemptExecutionIds);
                 if (attemptResult is NoContentResult)
+                {
                     await transaction.CommitAsync(ct);
+                    committedExecutionIds = attemptExecutionIds;
+                }
                 else
                     await transaction.RollbackAsync(ct);
                 return attemptResult;
@@ -197,6 +208,8 @@ public class DbAdminController : ControllerBase
         }
         if (committedAudit is not null)
             AuditEventForwarder.ForwardCommitted(_logger, committedAudit);
+        await UserSessionInvalidation.SignalCommittedCancellationsAsync(
+            _workflowEngine, committedExecutionIds, DbAdminAuthorizationChange, _logger);
         return result;
     }
 
@@ -205,7 +218,8 @@ public class DbAdminController : ControllerBase
         string[] pk,
         DbAdminPatchRequest req,
         CancellationToken ct,
-        Action<AuditLogEntry>? deferAuditForward = null)
+        Action<AuditLogEntry>? deferAuditForward = null,
+        ICollection<Guid>? executionIdsToSignal = null)
     {
         var table = _meta.GetTable(name);
         if (table is null) return NotFound(new { message = $"Unknown table '{name}'" });
@@ -265,9 +279,24 @@ public class DbAdminController : ControllerBase
                 && oldValue is false
                 && coercedValue is true
                 && externalUser.Provider != NodePilot.Core.Enums.AuthProvider.Local;
+            var accessBefore = entity is User userBeforeChange
+                ? (Role: userBeforeChange.Role, Usable: userBeforeChange.IsActive && !userBeforeChange.IsTombstoned)
+                : default;
             entry.Property(req.Column).CurrentValue = coercedValue;
+            // Same rule as user administration: losing access revokes sessions and started work.
+            var reducesAuthorization = entity is User userAfterChange
+                && UserSessionInvalidation.ReducesAuthorization(
+                    accessBefore.Role, accessBefore.Usable,
+                    userAfterChange.Role, userAfterChange.IsActive && !userAfterChange.IsTombstoned);
+            invalidatesUserSessions |= reducesAuthorization;
             if (invalidatesUserSessions && entity is User changedUser)
                 UserSessionInvalidation.BumpSecurityStamp(changedUser);
+            if (reducesAuthorization && entity is User revokedUser)
+            {
+                foreach (var executionId in await UserSessionInvalidation.RevokeSessionsAndCancelExecutionsAsync(
+                             _db, revokedUser.Id, DbAdminAuthorizationChange, ct))
+                    executionIdsToSignal?.Add(executionId);
+            }
             if (reactivatesExternalUser && entity is User reactivatedUser)
             {
                 // DbAdmin is an administrative bypass around the normal user endpoint.
@@ -347,6 +376,7 @@ public class DbAdminController : ControllerBase
         await using var localGate = await AdminAccountMutationGate.EnterLocalAsync(ct);
         var strategy = _db.Database.CreateExecutionStrategy();
         AuditLogEntry? committedAudit = null;
+        IReadOnlyList<Guid> committedExecutionIds = [];
         IActionResult result;
         try
         {
@@ -354,13 +384,17 @@ public class DbAdminController : ControllerBase
             {
                 _db.ChangeTracker.Clear();
                 committedAudit = null;
+                var attemptExecutionIds = new List<Guid>();
                 await using var transaction = await _db.Database.BeginTransactionAsync(
                     IsolationLevel.Serializable, ct);
                 await AdminAccountMutationGate.AcquireTransactionLockAsync(_db, ct);
                 var attemptResult = await DeleteRowCore(
-                    name, pk, ct, audit => committedAudit = audit);
+                    name, pk, ct, audit => committedAudit = audit, attemptExecutionIds);
                 if (attemptResult is NoContentResult)
+                {
                     await transaction.CommitAsync(ct);
+                    committedExecutionIds = attemptExecutionIds;
+                }
                 else
                     await transaction.RollbackAsync(ct);
                 return attemptResult;
@@ -381,6 +415,8 @@ public class DbAdminController : ControllerBase
         }
         if (committedAudit is not null)
             AuditEventForwarder.ForwardCommitted(_logger, committedAudit);
+        await UserSessionInvalidation.SignalCommittedCancellationsAsync(
+            _workflowEngine, committedExecutionIds, DbAdminUserDeleted, _logger);
         return result;
     }
 
@@ -388,7 +424,8 @@ public class DbAdminController : ControllerBase
         string name,
         string[] pk,
         CancellationToken ct,
-        Action<AuditLogEntry>? deferAuditForward = null)
+        Action<AuditLogEntry>? deferAuditForward = null,
+        ICollection<Guid>? executionIdsToSignal = null)
     {
         var table = _meta.GetTable(name);
         if (table is null) return NotFound(new { message = $"Unknown table '{name}'" });
@@ -411,6 +448,12 @@ public class DbAdminController : ControllerBase
         }
 
             var deletedUserId = entity is User deletedUser ? deletedUser.Id : (Guid?)null;
+            if (deletedUserId is { } revokedUserId)
+            {
+                foreach (var executionId in await UserSessionInvalidation.RevokeSessionsAndCancelExecutionsAsync(
+                             _db, revokedUserId, DbAdminUserDeleted, ct))
+                    executionIdsToSignal?.Add(executionId);
+            }
             _db.Remove(entity);
 
             var pkDisplay = string.Join(";", pk);

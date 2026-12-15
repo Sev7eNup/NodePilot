@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using NodePilot.Api.Configuration;
 using NodePilot.Api.Services.Backup;
 using NodePilot.Api.Services.Backup.Parts;
@@ -994,6 +996,98 @@ public sealed class BackupRestoreServiceTests : IDisposable
         after.Role.Should().Be(UserRole.Admin);              // overwritten from backup
         after.SecurityStamp.Should().Be(6, "role+hash change must invalidate live sessions (K16)");
         after.PasswordChangedAt.Should().BeAfter(DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    // Restores a backup in which the operator account carries the given state onto a target
+    // where that account is an active Operator with an open session and running work.
+    private async Task<(NodePilotDbContext Db, Guid UserId, AuthSession Session, WorkflowExecution Execution,
+            Mock<NodePilot.Core.Interfaces.IWorkflowEngine> Engine, MemoryCache Cache)>
+        RestoreOperatorStateAsync(UserRole restoredRole, bool restoredActive, bool restoredTombstoned)
+    {
+        var adminId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        using var src = TestDbFactory.Create();
+        src.Users.AddRange(
+            new User { Id = adminId, Username = "admin", Role = UserRole.Admin, PasswordHash = "h", IsActive = true },
+            new User
+            {
+                Id = userId, Username = "operator", Role = restoredRole, PasswordHash = "h",
+                IsActive = restoredActive, IsTombstoned = restoredTombstoned, SecurityStamp = 3,
+            });
+        await src.SaveChangesAsync();
+        var backup = await ExportAsync(src, [BackupSections.Users]);
+
+        var dst = TestDbFactory.Create();
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "nightly", DefinitionJson = "{}" };
+        var session = new AuthSession
+        {
+            Id = Guid.NewGuid(), UserId = userId, AuthenticationMethod = "Local",
+            CurrentJti = Guid.NewGuid().ToString("N"), CreatedAt = DateTime.UtcNow,
+            LastSeenAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddHours(1), AuthorizationVersion = 3,
+        };
+        var execution = new WorkflowExecution
+        {
+            Id = Guid.NewGuid(), WorkflowId = workflow.Id, TriggeredBy = "manual",
+            StartedByUserId = userId, Status = ExecutionStatus.Running, StartedAt = DateTime.UtcNow,
+        };
+        dst.AddRange(
+            new User { Id = adminId, Username = "admin", Role = UserRole.Admin, PasswordHash = "h", IsActive = true },
+            new User { Id = userId, Username = "operator", Role = UserRole.Operator, PasswordHash = "h", IsActive = true, SecurityStamp = 3 },
+            workflow, session, execution);
+        await dst.SaveChangesAsync();
+
+        var engine = new Mock<NodePilot.Core.Interfaces.IWorkflowEngine>();
+        engine.Setup(candidate => candidate.CancelAsync(
+                It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        cache.Set(UserSessionInvalidation.UserStateCacheKey(userId), "cached-state");
+        var restore = new BackupRestoreService(
+            dst, _atRest, new RuntimeOverridesWriter(TempPath(), NullLogger<RuntimeOverridesWriter>.Instance),
+            NullLogger<BackupRestoreService>.Instance, VersionProtector(),
+            userStateCache: cache, workflowEngine: engine.Object);
+
+        await restore.RestoreAsync(
+            backup, Passphrase, Policy(BackupSections.Users, RestoreConflictPolicy.Overwrite),
+            RestoreActor, null, CancellationToken.None);
+        dst.ChangeTracker.Clear();
+        return (dst, userId, session, execution, engine, cache);
+    }
+
+    [Theory]
+    [InlineData(UserRole.Operator, false, false)]
+    [InlineData(UserRole.Operator, false, true)]
+    [InlineData(UserRole.Viewer, true, false)]
+    public async Task RestoreAsync_OverwriteRemovesAccess_RevokesSessionsAndCancelsStartedWork(
+        UserRole restoredRole, bool restoredActive, bool restoredTombstoned)
+    {
+        var restored = await RestoreOperatorStateAsync(restoredRole, restoredActive, restoredTombstoned);
+        using var dst = restored.Db;
+
+        (await dst.AuthSessions.SingleAsync(candidate => candidate.Id == restored.Session.Id)).RevokedAt
+            .Should().NotBeNull();
+        (await dst.WorkflowExecutions.SingleAsync(candidate => candidate.Id == restored.Execution.Id)).Should()
+            .Match<WorkflowExecution>(candidate => candidate.Status == ExecutionStatus.Cancelled
+                                                   && candidate.CancelledBy == "restore-authorization-change");
+        restored.Engine.Verify(candidate => candidate.CancelAsync(
+            restored.Execution.Id, "restore-authorization-change", It.IsAny<CancellationToken>()), Times.Once);
+        restored.Cache.TryGetValue(UserSessionInvalidation.UserStateCacheKey(restored.UserId), out _)
+            .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task RestoreAsync_OverwriteRaisesRole_KeepsSessionsAndStartedWork()
+    {
+        var restored = await RestoreOperatorStateAsync(
+            UserRole.Admin, restoredActive: true, restoredTombstoned: false);
+        using var dst = restored.Db;
+
+        (await dst.AuthSessions.SingleAsync(candidate => candidate.Id == restored.Session.Id)).RevokedAt
+            .Should().BeNull();
+        (await dst.WorkflowExecutions.SingleAsync(candidate => candidate.Id == restored.Execution.Id)).Status
+            .Should().Be(ExecutionStatus.Running);
+        restored.Engine.Verify(candidate => candidate.CancelAsync(
+            It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

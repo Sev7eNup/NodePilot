@@ -61,6 +61,10 @@ internal sealed class RestoreState
 
     public List<string> Warnings { get; } = [];
 
+    // Applied to the user-state cache and the engine only after the restore committed.
+    public HashSet<Guid> InvalidatedUserIds { get; } = [];
+    public List<Guid> CancelledExecutionIds { get; } = [];
+
     private readonly HashSet<Guid> _backupCredentialIds;
     private readonly HashSet<Guid> _backupMachineIds;
     private readonly HashSet<Guid> _backupCustomActivityIds;

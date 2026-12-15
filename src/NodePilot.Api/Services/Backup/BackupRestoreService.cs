@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Caching.Memory;
 using NodePilot.Api.Configuration;
 using NodePilot.Api.Security;
 using NodePilot.Api.Hubs;
@@ -34,8 +35,12 @@ public sealed class BackupRestoreService(
     IHubContext<ExecutionHub>? hub = null,
     IWorkflowFolderProjection? folderProjection = null,
     IResourceAuthorizationService? authorization = null,
-    DashboardAggregateCache? aggregates = null)
+    DashboardAggregateCache? aggregates = null,
+    IMemoryCache? userStateCache = null,
+    IWorkflowEngine? workflowEngine = null)
 {
+    private const string AuthorizationChangeReason = "restore-authorization-change";
+
     // ---- Preview ------------------------------------------------------------
 
     public async Task<BackupPreviewResult> PreviewAsync(byte[] content, string? passphrase, CancellationToken ct)
@@ -322,6 +327,8 @@ public sealed class BackupRestoreService(
         }
         var restoredSettings = restoresSettings ? BuildRestoredSettings(reader, protector) : null;
         var commitMarkerId = Guid.NewGuid();
+        IReadOnlyCollection<Guid> committedInvalidatedUserIds = [];
+        IReadOnlyList<Guid> committedCancelledExecutionIds = [];
         var strategy = db.Database.CreateExecutionStrategy();
         await strategy.ExecuteAsync(async () =>
         {
@@ -451,7 +458,17 @@ public sealed class BackupRestoreService(
             }
             warnings.Clear();
             warnings.AddRange(ctx.Warnings);
+            committedInvalidatedUserIds = ctx.InvalidatedUserIds;
+            committedCancelledExecutionIds = ctx.CancelledExecutionIds;
         });
+
+        if (userStateCache is not null)
+        {
+            foreach (var userId in committedInvalidatedUserIds)
+                UserSessionInvalidation.InvalidateUserStateCache(userStateCache, userId);
+        }
+        await UserSessionInvalidation.SignalCommittedCancellationsAsync(
+            workflowEngine, committedCancelledExecutionIds, AuthorizationChangeReason, logger);
 
         // The archive can move workflows or replace grants and identity snapshots. Existing
         // subscriptions were authorized against the previous state; revoke them under the
@@ -550,6 +567,9 @@ public sealed class BackupRestoreService(
                         || existing.PasswordHash != passwordHash || existing.Provider != provider
                         || existing.ExternalId != externalId || existing.KnownGroupSidsJson != groupSids
                         || existing.LastDirectorySyncAt != lastDirectorySyncAt;
+                    var reducesAuthorization = UserSessionInvalidation.ReducesAuthorization(
+                        existing.Role, existing.IsActive && !existing.IsTombstoned,
+                        role, isActive && !isTombstoned);
                     if (existing.PasswordHash != passwordHash) existing.PasswordChangedAt = DateTime.UtcNow;
                     existing.Role = role; existing.IsActive = isActive; existing.PasswordHash = passwordHash;
                     existing.IsBreakGlass = isBreakGlass; existing.IsTombstoned = isTombstoned;
@@ -557,7 +577,18 @@ public sealed class BackupRestoreService(
                     existing.Provider = provider; existing.ExternalId = externalId; existing.KnownGroupSidsJson = groupSids;
                     securityChanged |= await RestoreExternalIdentitiesAsync(item, existing.Id, replaceExisting: true, ct);
                     securityChanged |= await RestoreDirectoryMembershipsAsync(item, existing.Id, replaceExisting: true, ct);
-                    if (securityChanged) UserSessionInvalidation.BumpSecurityStamp(existing);
+                    if (securityChanged)
+                    {
+                        UserSessionInvalidation.BumpSecurityStamp(existing);
+                        s.InvalidatedUserIds.Add(existing.Id);
+                    }
+                    // Same rule as user administration: losing access revokes sessions and started work.
+                    if (reducesAuthorization)
+                    {
+                        s.CancelledExecutionIds.AddRange(
+                            await UserSessionInvalidation.RevokeSessionsAndCancelExecutionsAsync(
+                                db, existing.Id, AuthorizationChangeReason, ct));
+                    }
                     s.UserMap[sourceId] = existing.Id; overwritten++; continue;
                 }
                 // An exact source-id or external-identity match is the same principal.

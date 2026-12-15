@@ -8,11 +8,13 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Moq;
 using NodePilot.Api.Controllers;
 using NodePilot.Api.Services.DbAdmin;
 using NodePilot.Api.Tests.TestSupport;
 using NodePilot.Core.Audit;
 using NodePilot.Core.Enums;
+using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
 using NodePilot.TestCommons;
@@ -26,7 +28,8 @@ public class DbAdminControllerTests
         Guid? callerId = null, UserRole callerRole = UserRole.Admin,
         DbAdminOptions? options = null,
         string? confirmWriteHeader = null,
-        NodePilotDbContext? existingDb = null)
+        NodePilotDbContext? existingDb = null,
+        IWorkflowEngine? engine = null)
     {
         var db = existingDb ?? TestDbFactory.Create();
         // DbAdminMetadataService takes an IServiceScopeFactory and resolves the DbContext
@@ -41,7 +44,7 @@ public class DbAdminControllerTests
         var controller = new DbAdminController(db, meta, executor, new DbAdminSecretColumns(meta),
             new AuditStager(),
             new MemoryCache(new MemoryCacheOptions()), NullLogger<DbAdminController>.Instance,
-            new RecordingHubContext(), new RecordingFolderProjection());
+            new RecordingHubContext(), new RecordingFolderProjection(), workflowEngine: engine);
 
         var id = callerId ?? Guid.NewGuid();
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
@@ -352,6 +355,107 @@ public class DbAdminControllerTests
             .Should().Be(0);
         (await db.AuthSessions.SingleAsync(candidate => candidate.Id == session.Id)).RevokedAt
             .Should().NotBeNull();
+    }
+
+    // An Operator with an open session and a running execution, edited by a separate Admin.
+    private static async Task<(DbAdminController Controller, NodePilotDbContext Db, Guid UserId,
+            AuthSession Session, WorkflowExecution Execution, Mock<IWorkflowEngine> Engine)>
+        OperatorWithRunningWorkAsync()
+    {
+        var engine = new Mock<IWorkflowEngine>();
+        engine.Setup(candidate => candidate.CancelAsync(
+                It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var callerId = Guid.NewGuid();
+        var (ctrl, db) = NewController(callerId: callerId, engine: engine.Object);
+        var userId = Guid.NewGuid();
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "nightly", DefinitionJson = "{}" };
+        var session = new AuthSession
+        {
+            Id = Guid.NewGuid(), UserId = userId, AuthenticationMethod = "Local",
+            CreatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow,
+            ExpiresAt = DateTime.UtcNow.AddHours(1), CurrentJti = Guid.NewGuid().ToString("N"),
+        };
+        var execution = new WorkflowExecution
+        {
+            Id = Guid.NewGuid(), WorkflowId = workflow.Id, TriggeredBy = "manual",
+            StartedByUserId = userId, Status = ExecutionStatus.Running, StartedAt = DateTime.UtcNow,
+        };
+        db.AddRange(
+            AdminUser(callerId),
+            new User
+            {
+                Id = userId, Username = "operator", PasswordHash = "h", Role = UserRole.Operator,
+                IsActive = true, CreatedAt = DateTime.UtcNow, PasswordChangedAt = DateTime.UtcNow,
+            },
+            workflow, session, execution);
+        await db.SaveChangesAsync();
+        return (ctrl, db, userId, session, execution, engine);
+    }
+
+    [Theory]
+    [InlineData("IsActive", false)]
+    [InlineData("IsTombstoned", true)]
+    [InlineData("Role", "Viewer")]
+    public async Task PatchRow_UserLosesAccess_RevokesSessionsAndCancelsStartedWork(string column, object value)
+    {
+        var target = await OperatorWithRunningWorkAsync();
+
+        var result = await target.Controller.PatchRow(
+            "User", [target.UserId.ToString()],
+            new DbAdminPatchRequest(column, JsonVal(value)),
+            CancellationToken.None);
+
+        result.Should().BeOfType<NoContentResult>();
+        target.Db.ChangeTracker.Clear();
+        (await target.Db.AuthSessions.SingleAsync(candidate => candidate.Id == target.Session.Id)).RevokedAt
+            .Should().NotBeNull();
+        (await target.Db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == target.Execution.Id))
+            .Should().Match<WorkflowExecution>(candidate => candidate.Status == ExecutionStatus.Cancelled
+                                                            && candidate.CancelledBy == "dbadmin-authorization-change");
+        target.Engine.Verify(candidate => candidate.CancelAsync(
+            target.Execution.Id, "dbadmin-authorization-change", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("Role", "Admin")]
+    [InlineData("Username", "renamed")]
+    public async Task PatchRow_UserKeepsAccess_LeavesSessionsAndStartedWorkRunning(string column, object value)
+    {
+        var target = await OperatorWithRunningWorkAsync();
+
+        var result = await target.Controller.PatchRow(
+            "User", [target.UserId.ToString()],
+            new DbAdminPatchRequest(column, JsonVal(value)),
+            CancellationToken.None);
+
+        result.Should().BeOfType<NoContentResult>();
+        target.Db.ChangeTracker.Clear();
+        (await target.Db.AuthSessions.SingleAsync(candidate => candidate.Id == target.Session.Id)).RevokedAt
+            .Should().BeNull();
+        (await target.Db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == target.Execution.Id)).Status
+            .Should().Be(ExecutionStatus.Running);
+        target.Engine.Verify(candidate => candidate.CancelAsync(
+            It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DeleteRow_User_CancelsStartedWork()
+    {
+        var target = await OperatorWithRunningWorkAsync();
+
+        var result = await target.Controller.DeleteRow(
+            "User", [target.UserId.ToString()], CancellationToken.None);
+
+        result.Should().BeOfType<NoContentResult>();
+        target.Db.ChangeTracker.Clear();
+        (await target.Db.Users.AnyAsync(candidate => candidate.Id == target.UserId)).Should().BeFalse();
+        (await target.Db.AuthSessions.AnyAsync(candidate => candidate.Id == target.Session.Id)).Should().BeFalse();
+        (await target.Db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == target.Execution.Id))
+            .Should().Match<WorkflowExecution>(candidate => candidate.Status == ExecutionStatus.Cancelled
+                                                            && candidate.CancelledBy == "dbadmin-user-deleted");
+        target.Engine.Verify(candidate => candidate.CancelAsync(
+            target.Execution.Id, "dbadmin-user-deleted", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

@@ -195,7 +195,9 @@ clear error (the rest of the restore may proceed; the user section is refused).
 When `overwrite` changes an existing target user's `Role`, `IsActive` **or** `PasswordHash`, the
 `SecurityStamp` must be incremented (invalidating existing JWTs — compare the `jti`/stamp logic),
 and on a password or hash change `PasswordChangedAt = UtcNow` must be set as well. Otherwise old
-sessions on the target instance survive a role downgrade or a password reset.
+sessions on the target instance survive a role downgrade or a password reset. An overwrite that
+deactivates, tombstones or demotes the user also revokes their sessions and cancels their pending,
+running and paused executions, the same as user administration does.
 
 ### K17 — Remap Folder.CreatedByUserId
 `SharedWorkflowFolder.CreatedByUserId` is a user id and is remapped through `userMap` during the

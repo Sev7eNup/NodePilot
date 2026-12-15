@@ -167,8 +167,8 @@ public class UsersController : ControllerBase
             return result;
         });
         await WriteCommittedAuditsAsync(committedAudits);
-        await SignalCommittedExecutionCancellationsAsync(
-            committedExecutionIds, "admin-authorization-change");
+        await UserSessionInvalidation.SignalCommittedCancellationsAsync(
+            _workflowEngine, committedExecutionIds, "admin-authorization-change", _logger);
         return result;
     }
 
@@ -292,8 +292,8 @@ public class UsersController : ControllerBase
             || newRole is { } loweredRole && oldRole is { } previousRole && loweredRole < previousRole;
         if (authorizationReduced)
         {
-            foreach (var executionId in await RevokeSessionsAndCancelExecutionsAsync(
-                         user.Id, "admin-authorization-change", ct))
+            foreach (var executionId in await UserSessionInvalidation.RevokeSessionsAndCancelExecutionsAsync(
+                         _db, user.Id, "admin-authorization-change", ct))
                 executionIdsToSignal.Add(executionId);
         }
 
@@ -374,8 +374,8 @@ public class UsersController : ControllerBase
             return result;
         });
         await WriteCommittedAuditsAsync(committedAudits);
-        await SignalCommittedExecutionCancellationsAsync(
-            committedExecutionIds, "admin-user-deleted");
+        await UserSessionInvalidation.SignalCommittedCancellationsAsync(
+            _workflowEngine, committedExecutionIds, "admin-user-deleted", _logger);
         return result;
     }
 
@@ -428,8 +428,8 @@ public class UsersController : ControllerBase
         user.IsActive = false;
         user.IsTombstoned = true;
         UserSessionInvalidation.BumpSecurityStamp(user);
-        foreach (var executionId in await RevokeSessionsAndCancelExecutionsAsync(
-                     id, "admin-user-deleted", ct))
+        foreach (var executionId in await UserSessionInvalidation.RevokeSessionsAndCancelExecutionsAsync(
+                     _db, id, "admin-user-deleted", ct))
             executionIdsToSignal.Add(executionId);
         await _db.SaveChangesAsync(ct);
         UserSessionInvalidation.InvalidateUserStateCache(_userStateCache, id);
@@ -439,46 +439,6 @@ public class UsersController : ControllerBase
             details, CancellationToken.None));
 
         return NoContent();
-    }
-
-    private async Task<IReadOnlyList<Guid>> RevokeSessionsAndCancelExecutionsAsync(
-        Guid userId,
-        string reason,
-        CancellationToken ct)
-    {
-        var now = DateTime.UtcNow;
-        var sessions = await _db.AuthSessions
-            .Where(session => session.UserId == userId && session.RevokedAt == null)
-            .ToListAsync(ct);
-        foreach (var session in sessions)
-            session.RevokedAt = now;
-
-        return await ExternalExecutionCancellation.CancelAsync(
-            _db,
-            [userId],
-            now,
-            reason,
-            "Execution cancelled because its effective principal was offboarded.",
-            ct);
-    }
-
-    private async Task SignalCommittedExecutionCancellationsAsync(
-        IReadOnlyCollection<Guid> executionIds,
-        string reason)
-    {
-        if (_workflowEngine is null || executionIds.Count == 0) return;
-        using var signalTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        try
-        {
-            await ExternalExecutionCancellation.SignalAfterCommitAsync(
-                _workflowEngine, executionIds, reason, signalTimeout.Token, _logger);
-        }
-        catch (OperationCanceledException) when (signalTimeout.IsCancellationRequested)
-        {
-            _logger?.LogError(
-                "Post-commit admin execution cancellation signal timed out for {Count} execution(s)",
-                executionIds.Count);
-        }
     }
 
     [HttpPost("{id:guid}/reactivate")]
@@ -530,8 +490,8 @@ public class UsersController : ControllerBase
             _db.DirectoryMemberships.RemoveRange(await _db.DirectoryMemberships
                 .Where(membership => membership.UserId == id)
                 .ToListAsync(ct));
-            var executionIds = await RevokeSessionsAndCancelExecutionsAsync(
-                id, "admin-external-reactivation-revalidation", ct);
+            var executionIds = await UserSessionInvalidation.RevokeSessionsAndCancelExecutionsAsync(
+                _db, id, "admin-external-reactivation-revalidation", ct);
 
             await _db.SaveChangesAsync(ct);
             var details = AuditDetails.Json(
@@ -550,8 +510,8 @@ public class UsersController : ControllerBase
             UserSessionInvalidation.InvalidateUserStateCache(_userStateCache, id);
         if (committedAudit is not null)
             await WriteCommittedAuditsAsync([committedAudit]);
-        await SignalCommittedExecutionCancellationsAsync(
-            committedExecutionIds, "admin-external-reactivation-revalidation");
+        await UserSessionInvalidation.SignalCommittedCancellationsAsync(
+            _workflowEngine, committedExecutionIds, "admin-external-reactivation-revalidation", _logger);
         return result;
     }
 
