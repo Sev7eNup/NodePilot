@@ -22,6 +22,7 @@ internal static class AuthenticationOptionBinding
 
     internal static void ReplaceLists(IConfiguration configuration, LdapOptions options)
     {
+        options.Endpoints = ProviderAtomicList.Read<string>(configuration, "Authentication:Ldap:Endpoints") ?? [];
         options.AllowedGroupSids = ProviderAtomicList.Read<string>(configuration, "Authentication:Ldap:AllowedGroupSids") ?? [];
         options.GlobalRoleMappings = ProviderAtomicList.Read<GlobalRoleMapping>(configuration, "Authentication:Ldap:GlobalRoleMappings") ?? [];
     }
