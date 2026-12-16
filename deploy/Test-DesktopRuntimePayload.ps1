@@ -19,8 +19,8 @@ function Assert-Rejected {
 }
 
 # The pin the build publishes with and validates against. 10.0.13 fixed CVE-2026-88092 and
-# CVE-2026-70188 in Kestrel; 10.0.15 is the security update after that.
-$floor = [version]'10.0.15'
+# CVE-2026-70188 in Kestrel; 10.0.16 fixed GHSA-jhxf-6qff-p2jg in the cryptography stack.
+$floor = [version]'10.0.16'
 $buildPath = Join-Path $PSScriptRoot 'desktop\Build-DesktopInstaller.ps1'
 $tokens = $null; $parseErrors = $null
 $buildAst = [Management.Automation.Language.Parser]::ParseFile($buildPath, [ref]$tokens, [ref]$parseErrors)
