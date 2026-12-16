@@ -10,31 +10,31 @@ if (-not (Test-Path -LiteralPath $helper -PathType Leaf)) {
 . $helper
 
 Assert-NodePilotDotnetSdkVersion `
-    -RequiredVersion '10.0.111' `
+    -RequiredVersion '10.0.116' `
     -RollForward 'latestPatch' `
-    -ActualVersion '10.0.111'
+    -ActualVersion '10.0.116'
 
 Write-Host 'PASS: patched SDK floor is accepted.' -ForegroundColor Green
 
 $rejected = $false
 try {
     Assert-NodePilotDotnetSdkVersion `
-        -RequiredVersion '10.0.111' `
+        -RequiredVersion '10.0.116' `
         -RollForward 'latestPatch' `
-        -ActualVersion '10.0.110'
+        -ActualVersion '10.0.115'
 } catch {
     $rejected = $_.Exception.Message -match 'below security floor'
 }
-if (-not $rejected) { throw 'An SDK below 10.0.111 was not rejected.' }
+if (-not $rejected) { throw 'An SDK below 10.0.116 was not rejected.' }
 
 Write-Host 'PASS: vulnerable SDK patch is rejected.' -ForegroundColor Green
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $globalPolicy = Get-Content -LiteralPath (Join-Path $repoRoot 'global.json') -Raw | ConvertFrom-Json
-if ([string]$globalPolicy.sdk.version -cne '10.0.111' -or
+if ([string]$globalPolicy.sdk.version -cne '10.0.116' -or
     [string]$globalPolicy.sdk.rollForward -cne 'latestPatch' -or
     $globalPolicy.sdk.allowPrerelease -ne $false) {
-    throw 'global.json does not enforce SDK 10.0.111 with stable latestPatch roll-forward.'
+    throw 'global.json does not enforce SDK 10.0.116 with stable latestPatch roll-forward.'
 }
 
 foreach ($relativePath in @('.github\workflows\ci.yml', '.github\workflows\codeql.yml')) {
