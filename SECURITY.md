@@ -61,6 +61,10 @@ Some behaviour that looks like a hole is a documented product decision. Reportin
   - A malformed `successExitCodes` value counts as empty (#975).
   - A provisioning seed without users is accepted; the first administrator then comes from the setup token or the `bootstrap` group (#977).
   - `np exec list` without `--limit` returns the complete execution history (#991).
+  - After a waitAny or waitNofM decision, earlier steps on the discarded branch run to completion; only the immediate predecessor is cancelled (#955).
+  - SQL activity results and the database trigger preview are limited by rows, not by bytes (#956). Prometheus range query responses are read without a size budget (#989).
+  - OIDC identity and group lookups use the general database timeout, not the short authentication budget (#920).
+  - Prometheus proxy queries are limited by metric name, not by application or instance labels (#924).
 
 In scope, and worth reporting, apart from the decisions above: authentication and session handling, privilege escalation between roles, cross-tenant or cross-folder data exposure, SSRF and injection paths, secret leakage into logs, audit or output, credential handling at rest, as well as anything that lets an unauthenticated caller reach an authenticated surface.
 
