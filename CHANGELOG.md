@@ -18,6 +18,8 @@ exhaustive.
 
 ## [Unreleased]
 
+## [1.5.7] - 2026-12-17
+
 ### Changed
 
 - Restoring a backup replaces the runtime settings only when `overwrite` is chosen for the
@@ -25,6 +27,28 @@ exhaustive.
   they were replaced whatever was chosen. The preview names the configuration keys an overwrite
   would change or remove, and the restore is refused if the settings changed after that preview.
   On the command line, pass the value `np backup preview` prints as `--settings-etag`.
+- The dashboard and the Executions page are easier to use with a keyboard and on small screens.
+  The dashboard lists open a workflow through ordinary links, their labels are larger and keep
+  enough contrast in both themes, and on a phone the steps of a run are shown as a list instead
+  of a table.
+- The documentation loads its chapters on demand, opens a full-text search result at the
+  matching passage, and works with the keyboard, on phones and in print. Every chapter stays
+  linked from the sidebar, also when its group is collapsed.
+- `np alerting create` and the MCP tool `create_alerting_rule` create new rules disabled, as the
+  web interface already did. Pass `--enabled` or `enabled=true` to switch a rule on right away;
+  scripts that relied on an active rule need that flag now. Their help lists only the event types
+  that custom rules accept.
+- Manual trigger parameters no longer offer the type "select". There was no way to define its
+  options, and the run dialog showed a text field for it, which existing parameters of that type
+  keep doing.
+- The list of LDAP domain controllers (`Authentication:Ldap:Endpoints`) now comes as a whole from
+  the configuration source with the highest priority, like the other LDAP lists. A shorter list
+  there, for example in the admin settings, removes the domain controllers it leaves out instead
+  of keeping them from `appsettings.json`, and an environment variable such as
+  `Authentication__Ldap__Endpoints__0` replaces the whole list. A single value without an index
+  (`Authentication__Ldap__Endpoints=dc1`) used to be ignored and now stops the start with a
+  message. A list defined in one place works as before.
+- Updated dependencies.
 
 ### Fixed
 
@@ -48,6 +72,79 @@ exhaustive.
 - Saving a section in the admin settings no longer removes options of that section that the
   form does not show, such as custom redaction patterns, allowed metric prefixes, SQL connection
   strings and the retention settings for support events.
+- An unreadable value in the retention settings no longer stops the service. When
+  `appsettings.runtime.json` was reloaded with, for example, text where a number belongs, the
+  cleanup services took the whole service down, API and workflow execution included. They now
+  keep the last valid settings and log the error. If no valid settings were ever read, the
+  cleanups stay paused until the file is corrected.
+- A PowerShell step whose process ends before the script does now fails. A local script killed
+  after it had started, by an antivirus, a process-isolation memory limit or from outside, used
+  to end green, and the following steps ran after incomplete work. A script that ends itself
+  with `[Environment]::Exit()` now fails too; `exit N` behaves as before.
+- A workflow with a pending, running or paused execution can no longer be deleted, neither on its
+  own nor by deleting its folder with contents. The delete removed the execution records while
+  the work went on, and it could no longer be cancelled. It now answers
+  `409 workflow_has_active_executions`: disable the workflow, cancel its executions and delete it
+  once they have ended.
+- The service activity acts on exactly one service. A service name with `*`, `?`, `[` or `]`,
+  typed or taken from a variable, made start, stop, restart, delete and the startup-type change
+  act on every matching service. Such a name is now rejected before anything runs; `status` may
+  still list several services.
+- Comments and trailing commas in `appsettings.runtime.json` or one of its backups no longer stop
+  the service from starting. The configuration accepted them, but the startup step that encrypts
+  legacy plaintext secrets read the files more strictly, and re-encrypting the secrets skipped
+  such files. A file that is really broken still stops the start, and the message names the file
+  and the line.
+- After switching back from SCOrch with the Engine Switcher, NodePilot starts right after boot
+  again. The switcher set the service to delayed automatic start, about two minutes later; it now
+  sets automatic start like the installer. NodePilot waits for its database itself
+  (`Database:StartupWaitSeconds`, 300 seconds by default).
+- The documentation is corrected where it no longer matched the product, among other things the
+  role needed to export a workflow through the MCP server and the number of MCP tools.
+- A machine named by text in a step, for example `Server01`, is found whatever its capitalisation
+  on every database. If the text matches more than one registered machine, the step fails with a
+  message naming both instead of silently using the first one. Targeting a machine by its ID is
+  unchanged.
+- The power management activity no longer shuts down or restarts the NodePilot host when the host
+  is registered as a machine and reached by its computer name, DNS name or one of its own
+  addresses. `PowerManagement:AllowLocalSelfShutdown` still allows it on purpose.
+- Sending an alert email or the SMTP test in the admin settings no longer waits forever for a
+  mail server that accepts the connection and never answers. Both give up after a fixed time
+  (30 seconds for alerts, 10 seconds for the test) and report the timeout.
+- Extracting a ZIP archive with overwrite no longer destroys an existing file when its archive
+  entry cannot be read. The entry is written to a temporary file first and replaces the target
+  only once it is complete.
+- A workflow condition that compares a global variable which cannot be loaded now fails the run
+  before the first step, like a `{{globals.NAME}}` reference in a step does. Before, the run
+  failed only when it reached the condition.
+- Renaming a credential with an empty password field no longer replaces its stored password. The
+  password was overwritten with an empty one and every connection using the credential failed.
+- `np backup export` keeps the previous backup file when the export is interrupted. The archive
+  is written to a temporary file next to the target and replaces it only once complete.
+- A step test finds a machine named by text in the same way as a real run, with the port and TLS
+  setting of the registered machine, and refuses a name that matches several machines.
+- A wait-for-condition step respects its timeout: a check never runs longer than the time left,
+  and a result that arrives after the timeout is reported as a timeout, not as success. A very
+  short timeout of one or two seconds now also limits a single check to that time.
+- After a service restart in an HA cluster, a node that becomes leader again recovers the runs the
+  previous process left `Running` or `Paused`. They stayed active forever because recovery
+  skipped every run owned by the node's own ID.
+- In an HA cluster, a leader whose clock runs ahead of the database server keeps starting runs.
+  With a large enough difference it took its own lease for expired, started nothing, and the
+  standby could not take over either.
+- A file trigger no longer starts a workflow twice for one file. When its regular check and the
+  file system notification both noticed the same change, each started a run.
+- With Active Directory sign-in, sessions are no longer ended and running jobs cancelled at every
+  directory sync when `Authentication:MaxAuthorizationStalenessMinutes` is set at or below
+  `Authentication:Ldap:DirectorySyncIntervalMinutes`. Group information now stays valid for at
+  least two sync intervals, at most 15 minutes. If the directory cannot be reached, access
+  therefore ends after two sync intervals at the latest, even when the configured value is
+  shorter.
+- When the Engine Switcher hands control back to NodePilot, workflows left out of the switch no
+  longer start runs during the switch. Their triggers could fire in the seconds between the
+  service start and their deactivation. NodePilot now queues new runs until the Switcher has
+  applied its list, and the queued runs of deactivated workflows are cancelled instead of
+  started. Starting the service by the installer, by Windows or with `sc start` is not affected.
 
 ### Security
 
@@ -56,7 +153,56 @@ exhaustive.
   (`400 redacted_webhook_secret`), its webhook rejects every call, and the designer says that a
   new secret is needed. Workflows imported earlier with a header secret of `***` stop accepting
   webhooks until a real secret is set.
-- The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.15.
+- Values in remote PowerShell steps and custom activities reach the target machine as separate
+  arguments instead of being pasted into the script text, so a value can no longer change the
+  script that runs. A remote script has to name each global it uses, for example
+  `{{globals.Region}}` or `$Params['Region']`. If a script builds the name of a global while it
+  runs, pass that global through a declared input or name it directly. Local scripts are
+  unchanged.
+- Child workflow calls in scheduled, webhook and external-trigger runs are checked against the
+  user who last changed the workflow's content, no longer against whoever published it first.
+  Locking, enabling and moving the workflow don't change that user. If such a call now fails for
+  lack of rights, give that user access to the child workflow's folder, or have someone with
+  access publish a change. A run queued by one of these triggers before the workflow changed is
+  cancelled instead of starting with the new content; external-trigger runs still queued during
+  the update may need to be sent again.
+- Read queries on the Database tab of the admin settings, and the SQL tools of the MCP server and
+  the AI assistant, run on PostgreSQL as exactly one statement in a read-only transaction, so a
+  read can no longer change data.
+- Webhooks in shared-secret mode keep credentials out of the run history. Only these headers
+  still reach the workflow as `webhookHeader_<name>`: `Content-Type`, `User-Agent`,
+  `X-Correlation-Id`, `X-Request-Id`, `X-GitHub-Event`, `X-Gitlab-Event`, `X-Event-Key` and
+  `X-Event-Type`; authentication, signature and other headers are no longer passed on. Query
+  parameters that look like credentials, such as `sig`, `auth` or `vendor_key`, still reach the
+  workflow, but their values are masked in the run history, and such a run can no longer be
+  retried from there; send the webhook again instead. Viewers see the inputs of older runs masked
+  as well.
+- CSV exports of the audit log and the support log put a tab in front of cells that Excel would
+  treat as a formula, so opening the file runs nothing. Programs that import the CSV see the tab;
+  use the NDJSON export when you need the exact values.
+- The OIDC sign-in callback falls under the login rate limit, and a callback without a sign-in in
+  progress no longer writes a failed sign-in to the audit log. `/healthz/ready` and
+  `/healthz/directory` accept up to 120 requests per minute per source address and share their
+  database and directory results for a few seconds, so anonymous callers cannot load the
+  database or the directory. Keep load balancer probes below that limit.
+- The preview of a system alert policy shows only runs from folders the user can read. Entries
+  that belong to no workflow stay visible, and administrators still see everything.
+- The Active Directory sync no longer gives a user back groups they have just lost. A sync that
+  read the directory before the user's latest sign-in skips that user.
+- A run paused in the debugger keeps only the global variables the paused step uses, with secret
+  globals masked, and the snapshot is deleted however the pause ends.
+- The ASP.NET Core, Entity Framework Core and `Microsoft.Extensions.*` packages move to 10.0.16.
+  This also closes the high advisory GHSA-jhxf-6qff-p2jg in `Microsoft.Bcl.Cryptography` and
+  GHSA-8965-ccpx-x224 in `System.Net.Http.WinHttpHandler`.
+- The desktop package bundles .NET 10.0.16, which closes GHSA-jhxf-6qff-p2jg in the .NET runtime
+  itself. The desktop app brings its own runtime, so an existing installation gets 10.0.16 only
+  by installing the new package over it. The server setup installs 10.0.16 when it sets up .NET
+  on a server that does not have it yet. A server that already runs .NET 10.0.11 or later keeps
+  its version; update .NET there through Windows Update or from Microsoft's download page.
+- The build tools of the desktop app move to vite 8.4.4, which closes the critical advisory
+  GHSA-p4f5-76q4-ffq7 in vite 8.3.0 to 8.3.6. vite runs only while the desktop app is built and
+  tested; installed NodePilot packages do not contain it, so existing installations are not
+  affected.
 
 ## [1.5.6] - 2026-12-05
 
@@ -2481,7 +2627,8 @@ multi-step automation in the browser, with no agents on the targets.
 - PostgreSQL or SQL Server; optional HA, LDAP / Windows SSO, ECS/SIEM logging
 - Licensed under Apache-2.0
 
-[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.6...main
+[Unreleased]: https://github.com/Sev7eNup/NodePilot/compare/v1.5.7...main
+[1.5.7]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.7
 [1.5.6]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.6
 [1.5.5]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.5
 [1.5.4]: https://github.com/Sev7eNup/NodePilot/releases/tag/v1.5.4
