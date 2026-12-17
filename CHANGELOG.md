@@ -18,6 +18,8 @@ exhaustive.
 
 ## [Unreleased]
 
+Planned version: **1.5.8**.
+
 ## [1.5.7] - 2026-12-17
 
 ### Changed
