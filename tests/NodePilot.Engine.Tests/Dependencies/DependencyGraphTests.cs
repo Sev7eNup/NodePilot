@@ -107,6 +107,61 @@ public class DependencyGraphTests
         custom.References.Select(r => r.Value).Should().BeEquivalentTo(["MESSAGE", "PATH"]);
     }
 
+    private static object Comparison(object left, string value) =>
+        new { type = "comparison", left, op = "==", right = new { kind = "literal", value } };
+
+    private static DependencyFacts StructuredConditionFacts(object decisionLeft, object edgeLeft) =>
+        DependencyFacts.Extract(JsonSerializer.Serialize(new
+        {
+            nodes = new[]
+            {
+                Node("route", "decision", new { cases = new[] { new { name = "prod", condition = Comparison(decisionLeft, "eu") } } }),
+                Node("next", "log", new { message = "done" }),
+            },
+            edges = new[]
+            {
+                new { id = "e1", source = "route", target = "next", data = new { conditionExpression = Comparison(edgeLeft, "prod") } },
+            },
+        }));
+
+    [Fact]
+    public void Extract_StructuredGlobalOperands_InDecisionCasesAndEdgeConditions_AreVariableReferences()
+    {
+        var facts = StructuredConditionFacts(
+            new { kind = "variable", source = "Global", name = "REGION" },
+            new { kind = "variable", source = "global", name = "TARGET_ENV" });
+
+        facts.References.Where(r => r.Kind == "variable").Select(r => (r.Value, r.Field)).Should().BeEquivalentTo(
+        [
+            ("REGION", "data.config.cases[0].condition.left"),
+            ("TARGET_ENV", "edges[e1].conditionExpression.left"),
+        ]);
+    }
+
+    [Fact]
+    public void Extract_ManualEventAndStepOperands_AreNoVariableReferences()
+    {
+        var facts = StructuredConditionFacts(
+            new { kind = "variable", source = "manual", name = "REGION" },
+            new { kind = "variable", stepId = "route", field = "output" });
+
+        facts.References.Should().NotContain(r => r.Kind == "variable");
+    }
+
+    [Fact]
+    public void Analyze_GlobalUsedOnlyInAStructuredCondition_CountsTheWorkflowAsUser()
+    {
+        var workflow = Resource("workflow", "Branching"); var variable = Resource("variable", "TARGET_ENV");
+        var graph = Build([workflow, variable], new()
+        {
+            [workflow.Id] = StructuredConditionFacts(
+                new { kind = "variable", stepId = "route", field = "output" },
+                new { kind = "variable", source = "global", name = "TARGET_ENV" }),
+        });
+
+        graph.Analyze(variable.Key, true).Matches.Select(m => m.Key).Should().Contain(workflow.Key);
+    }
+
     [Fact]
     public void Analyze_CustomDefault_OverridePreventsFalseIndirectUse()
     {
