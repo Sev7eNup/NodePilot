@@ -391,6 +391,36 @@ public class CommandIntegrationCoverageTests
         finally { Del(file); Del(pwFile); }
     }
 
+    [Theory]
+    [InlineData("preview")]
+    [InlineData("restore")]
+    public void Backup_WarningWithMarkupCharacters_IsPrintedVerbatim(string command)
+    {
+        // Warnings carry workflow names, which may contain Spectre markup brackets.
+        const string warning = "Child workflow 'Gone' is neither in the backup nor on this instance; workflow '[PROD] Nightly' calls it.";
+        using var h = new CommandTestHarness();
+        h.Server.Given(Request.Create().WithPath("/api/backup/" + command).UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBodyAsJson(new
+            {
+                integrityVerified = true, appVersion = "2026.6",
+                sections = new[] { new { section = "workflows", inBackup = 1, @new = 1, conflicts = 0, created = 1, overwritten = 0, skipped = 0, renamed = 0 } },
+                warnings = new[] { warning },
+            }));
+
+        var file = WriteTempBytes(new byte[] { 9, 9, 9 });
+        var pwFile = WriteTemp("correct horse battery staple");
+        try
+        {
+            var result = command == "restore"
+                ? h.Run("backup", command, file, "--passphrase-file", pwFile, "--yes", "-o", "json")
+                : h.Run("backup", command, file, "--passphrase-file", pwFile, "-o", "json");
+
+            result.ExitCode.Should().Be(ExitCodes.Success);
+            result.StdErr.Should().Contain("workflow '[PROD] Nightly' calls it.");
+        }
+        finally { Del(file); Del(pwFile); }
+    }
+
     [Fact]
     public void BackupRestore_JsonOutput_WritesParseableJson()
     {

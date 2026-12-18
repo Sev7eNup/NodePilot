@@ -23,7 +23,7 @@ Split by **intent**, share the code beneath:
 | Purpose | share *one* workflow | portable system configuration |
 | Location | Workflows page | its own admin entry `/backup` |
 | Secrets | redacted | rewrapped behind a passphrase |
-| Scope | workflows only | workflows+folders/sharing, machines, credentials, global variables with their folders, users, custom activities, alerting rules, settings |
+| Scope | workflows only | workflows+folders/sharing, machines, credentials, global variables with their folders, users, custom activities, alerting rules, maintenance windows, settings |
 
 The workflow export mapping moves into a shared helper; `/api/workflows/export` and the backup
 call the same code with different **SecretHandling**. No duplicated mapping, no export button per
@@ -110,6 +110,11 @@ The definition rewrite remaps exactly the known fields `data.targetMachineId` an
 preserved byte for byte — in particular template expressions such as `{{globals.X}}` and
 `{{step.output}}`, node ids (`step-123`), scripts and edge conditions. No "find every GUID".
 
+Name references therefore bind to whatever carries the name after the restore. The preview warns
+where a referenced global variable or child workflow (called by name) would then reach an object
+on the target instead of the backup's copy (depending on the conflict policy), would become
+ambiguous, or exists on neither side. The warnings never block the restore.
+
 ### K4 — Folders: separate structure from grants, and fix the ordering
 Folder grants (`SharedFolderPermission.PrincipalKey` = user GUID or AD SID) need the users;
 `ManagedMachine.DefaultCredentialId` needs the credentials → **credentials before machines**.
@@ -120,10 +125,10 @@ inside **one** database transaction):
 ```
 1. Users                            7. Custom activities
 2. Folder structure (no grants;     8. Workflows  (refs via the maps — K13)
-   CreatedByUserId via userMap)      9. Alerting rules (scope targets remapped)
-3. Credentials                     10. Folder grants/permissions (late, remapped)
-4. Machines (DefaultCredentialId   11. Settings  (separate, NOT in the TX — K8)
-   via credentialMap)
+   CreatedByUserId via userMap)      9. Maintenance windows (targets remapped)
+3. Credentials                     10. Alerting rules (scope targets remapped)
+4. Machines (DefaultCredentialId   11. Folder grants/permissions (late, remapped)
+   via credentialMap)              12. Settings  (separate, NOT in the TX — K8)
 5. Global-variable folders
 6. Global variables
 ```
@@ -165,7 +170,7 @@ restored 1:1.
 `IBackupPart` implementations in `NodePilot.Api/Services/Backup/`, one per resource
 (`FolderBackupPart`, `UserBackupPart`, `MachineBackupPart`, `CredentialBackupPart`,
 `GlobalVariableFolderBackupPart`, `GlobalVariableBackupPart`, `CustomActivityBackupPart`,
-`WorkflowBackupPart`, `AlertingBackupPart`, `SettingsBackupPart`), each with
+`WorkflowBackupPart`, `AlertingBackupPart`, `MaintenanceWindowBackupPart`, `SettingsBackupPart`), each with
 `Export / Preview / Restore(ConflictPolicy, IdMaps)`.
 
 `BackupController` (`[Authorize(Roles="Admin")]`):

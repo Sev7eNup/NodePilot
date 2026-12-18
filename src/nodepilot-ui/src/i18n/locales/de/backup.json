@@ -16,6 +16,7 @@
     "customActivities": "Custom Nodes",
     "workflows": "Workflows",
     "alerting": "Alerting-Regeln & System-Policies",
+    "maintenanceWindows": "Wartungsfenster",
     "settings": "Einstellungen",
     "folderGrants": "Ordner-Berechtigungen"
   },
