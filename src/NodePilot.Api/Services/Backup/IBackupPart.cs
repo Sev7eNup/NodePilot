@@ -27,6 +27,10 @@ public static class BackupSections
     /// the delivery ledger / suppression / policy-state are deliberately NOT captured
     /// (transient).</summary>
     public const string Alerting = "alerting";
+    /// <summary>Maintenance windows with their folder and workflow targets. Restored in the same
+    /// transaction as the workflows they gate; deferred runs are transient and not captured.
+    /// Archives without this section stay restorable.</summary>
+    public const string MaintenanceWindows = "maintenanceWindows";
 
     /// <summary>
     /// Every restorable section. Single source of truth for anything that enumerates sections,
@@ -37,7 +41,7 @@ public static class BackupSections
     public static readonly string[] All =
     [
         Folders, Users, Credentials, Machines, GlobalVariableFolders,
-        GlobalVariables, CustomActivities, Workflows, Settings, Alerting,
+        GlobalVariables, CustomActivities, Workflows, Settings, Alerting, MaintenanceWindows,
     ];
 
     /// <summary>Original envelope schema (pre-alerting). Still importable. Also the stable KDF

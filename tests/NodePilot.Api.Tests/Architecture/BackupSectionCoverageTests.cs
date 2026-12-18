@@ -43,6 +43,24 @@ public sealed class BackupSectionCoverageTests
         BackupSections.All.Should().OnlyHaveUniqueItems();
     }
 
+    /// <summary>
+    /// The exporter and the restore keep their own ordered section lists. A section missing from
+    /// either is never written to the archive or never restored from it, without any error.
+    /// </summary>
+    [Fact]
+    public void ExportAndRestoreOrders_CoverEverySection()
+    {
+        static string[] OrderOf(Type type, string field) =>
+            type.GetField(field, BindingFlags.NonPublic | BindingFlags.Static)?.GetValue(null) as string[] ?? [];
+
+        OrderOf(typeof(BackupService), "SectionOrder").Should().BeEquivalentTo(BackupSections.All,
+            "the manifest and the export only see sections listed in BackupService.SectionOrder");
+        // Runtime settings restore outside the database transaction and are not part of RestoreOrder.
+        OrderOf(typeof(BackupRestoreService), "RestoreOrder").Append(BackupSections.Settings)
+            .Should().BeEquivalentTo(BackupSections.All,
+                "the preview only lists sections in BackupRestoreService.RestoreOrder");
+    }
+
     [Fact]
     public void EverySectionTheRestoreServiceAsksAbout_IsCoveredByAll()
     {

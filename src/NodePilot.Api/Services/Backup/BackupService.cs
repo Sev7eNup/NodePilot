@@ -44,7 +44,8 @@ public sealed class BackupService(IEnumerable<IBackupPart> parts, NodePilotDbCon
     [
         BackupSections.Folders, BackupSections.Users, BackupSections.Credentials,
         BackupSections.Machines, BackupSections.GlobalVariableFolders, BackupSections.GlobalVariables,
-        BackupSections.CustomActivities, BackupSections.Workflows, BackupSections.Alerting, BackupSections.Settings,
+        BackupSections.CustomActivities, BackupSections.Workflows, BackupSections.MaintenanceWindows,
+        BackupSections.Alerting, BackupSections.Settings,
     ];
 
     private IReadOnlyDictionary<string, IBackupPart> PartsByKey =>

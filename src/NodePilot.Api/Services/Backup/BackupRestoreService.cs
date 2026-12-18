@@ -7,10 +7,12 @@ using NodePilot.Api.Configuration;
 using NodePilot.Api.Security;
 using NodePilot.Api.Hubs;
 using NodePilot.Core.Audit;
+using NodePilot.Core.Dependencies;
 using NodePilot.Core.WorkflowDefinitions;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
+using NodePilot.Core.Operations;
 using NodePilot.Core.Validation;
 using NodePilot.Data;
 using NodePilot.Data.Security;
@@ -34,7 +36,8 @@ public sealed class BackupRestoreService(
     IHubContext<ExecutionHub>? hub = null,
     IWorkflowFolderProjection? folderProjection = null,
     IResourceAuthorizationService? authorization = null,
-    DashboardAggregateCache? aggregates = null)
+    DashboardAggregateCache? aggregates = null,
+    IMaintenanceWindowEvaluator? maintenance = null)
 {
     // ---- Preview ------------------------------------------------------------
 
@@ -46,18 +49,26 @@ public sealed class BackupRestoreService(
         var protector = reader.TryUnlock(passphrase)
             ?? throw new BackupRestoreException("Passphrase is incorrect.");
 
+        var workflowConflicts = reader.Sections[BackupSections.Workflows] is null
+            ? null
+            : await MatchWorkflowConflictsAsync(reader, ct);
         var sections = new List<BackupPreviewSection>();
         foreach (var key in RestoreOrder)
         {
             if (reader.Sections[key] is null) continue;
-            sections.Add(await PreviewSectionAsync(key, reader, ct));
+            sections.Add(key == BackupSections.Workflows && workflowConflicts is { } conflicts
+                ? PreviewWorkflows(reader, conflicts)
+                : await PreviewSectionAsync(key, reader, ct));
         }
 
         BackupSettingsChanges? settingsChanges = null;
         if (reader.Sections[BackupSections.Settings] is not null)
             sections.Add(PreviewSettings(reader, protector, out settingsChanges));
 
-        return new BackupPreviewResult(true, reader.AppVersion, sections, [], settingsChanges);
+        var warnings = workflowConflicts is null
+            ? []
+            : await NameReferenceWarningsAsync(reader, protector, workflowConflicts, ct);
+        return new BackupPreviewResult(true, reader.AppVersion, sections, warnings, settingsChanges);
     }
 
     private async Task<BackupPreviewSection> PreviewSectionAsync(string key, BackupFileReader reader, CancellationToken ct)
@@ -95,8 +106,6 @@ public sealed class BackupRestoreService(
                 var keys = await db.CustomActivityDefinitions.Where(d => !d.IsDeleted).Select(d => d.Key).ToListAsync(ct);
                 return DiffByName(key, Items(reader, key), "key", keys);
             }
-            case BackupSections.Workflows:
-                return await PreviewWorkflowsAsync(reader, ct);
             case BackupSections.Folders:
             {
                 var paths = await db.SharedWorkflowFolders.Select(f => f.Path).ToListAsync(ct);
@@ -108,6 +117,12 @@ public sealed class BackupRestoreService(
                 // Restore matches rules by name across both kinds (custom and system).
                 var names = await db.NotificationRules.Select(r => r.Name).ToListAsync(ct);
                 return DiffByName(key, Items(reader, key), "name", names);
+            }
+            case BackupSections.MaintenanceWindows:
+            {
+                var names = await db.MaintenanceWindows.Select(w => w.Name).ToListAsync(ct);
+                // Case-insensitive like the restore's fallback match (see RestoreState).
+                return DiffByName(key, Items(reader, key), "name", names, StringComparer.OrdinalIgnoreCase);
             }
             default:
                 throw new InvalidOperationException($"No restore preview for backup section '{key}'.");
@@ -191,9 +206,10 @@ public sealed class BackupRestoreService(
         }
     }
 
-    private static BackupPreviewSection DiffByName(string key, JsonArray items, string nameField, IEnumerable<string> existing)
+    private static BackupPreviewSection DiffByName(
+        string key, JsonArray items, string nameField, IEnumerable<string> existing, StringComparer? comparer = null)
     {
-        var existingSet = new HashSet<string>(existing, StringComparer.Ordinal);
+        var existingSet = new HashSet<string>(existing, comparer ?? StringComparer.Ordinal);
         var conflicts = 0;
         foreach (var item in items)
         {
@@ -203,13 +219,23 @@ public sealed class BackupRestoreService(
         return new BackupPreviewSection(key, items.Count, items.Count - conflicts, conflicts);
     }
 
+    private static BackupPreviewSection PreviewWorkflows(
+        BackupFileReader reader, IReadOnlyDictionary<Guid, WorkflowCallGraphIdentity> conflicts)
+    {
+        var items = Items(reader, BackupSections.Workflows).OfType<JsonNode>().ToList();
+        var conflicting = items.Count(item => conflicts.ContainsKey(Gid(item["sourceId"])));
+        return new BackupPreviewSection(BackupSections.Workflows, items.Count, items.Count - conflicting, conflicting);
+    }
+
     /// <summary>
-    /// Mirrors the restore's workflow identity rule: a backup workflow conflicts when its id
-    /// exists in the target, or when a target workflow with its name sits in the folder it would
-    /// land in. Folders are matched by path, then by id, the way the folder section restores
+    /// Backup workflows that conflict with a workflow here, by source id, mapped to that
+    /// workflow. Mirrors the restore's workflow identity rule: a backup workflow conflicts when
+    /// its id exists in the target, or when a target workflow with its name sits in the folder it
+    /// would land in. Folders are matched by path, then by id, the way the folder section restores
     /// them; a folder the restore would create holds no target rows to conflict with.
     /// </summary>
-    private async Task<BackupPreviewSection> PreviewWorkflowsAsync(BackupFileReader reader, CancellationToken ct)
+    private async Task<Dictionary<Guid, WorkflowCallGraphIdentity>> MatchWorkflowConflictsAsync(
+        BackupFileReader reader, CancellationToken ct)
     {
         var items = Items(reader, BackupSections.Workflows);
         var targets = new WorkflowRestoreTargets(items.Select(item => Gid(item!["sourceId"])));
@@ -228,21 +254,152 @@ public sealed class BackupRestoreService(
                 backupFolderPathById[Gid(folder["sourceId"])] = path;
         }
 
-        var conflicts = 0;
-        foreach (var item in items)
+        var conflicts = new Dictionary<Guid, WorkflowCallGraphIdentity>();
+        foreach (var item in items.OfType<JsonNode>())
         {
-            var sourceFolderId = GidN(item!["folderId"]) ?? SharedWorkflowFolder.RootFolderId;
+            var sourceFolderId = GidN(item["folderId"]) ?? SharedWorkflowFolder.RootFolderId;
             Guid? targetFolderId =
                 sourceFolderId == SharedWorkflowFolder.RootFolderId ? SharedWorkflowFolder.RootFolderId
                 : backupFolderPathById.TryGetValue(sourceFolderId, out var path)
                   && targetFolderIdByPath.TryGetValue(path, out var byPath) ? byPath
                 : existingFolderIds.Contains(sourceFolderId) ? sourceFolderId
                 : null;
-            if (targets.Match(Gid(item["sourceId"]), targetFolderId ?? Guid.Empty,
-                    item["name"]!.GetValue<string>()) is not null)
-                conflicts++;
+            var sourceId = Gid(item["sourceId"]);
+            if (targets.Match(sourceId, targetFolderId ?? Guid.Empty, item["name"]?.GetValue<string>() ?? "") is { } match)
+                conflicts[sourceId] = new WorkflowCallGraphIdentity(match.Id, match.Name);
         }
-        return new BackupPreviewSection(BackupSections.Workflows, items.Count, items.Count - conflicts, conflicts);
+        return conflicts;
+    }
+
+    private enum NameReferenceProblem
+    {
+        GlobalExisting, GlobalFromHere, GlobalMissing,
+        WorkflowRenamed, WorkflowLost, WorkflowShadowed, WorkflowAmbiguous, WorkflowMissing,
+    }
+
+    /// <summary>
+    /// Restore rewrites id references but not name references: <c>{{globals.NAME}}</c> and child
+    /// workflows called by name bind to whatever carries the name afterwards. Reports, before the
+    /// operator picks conflict policies, where that is not the backup's own copy and where nothing
+    /// carries the name. Disabled nodes and templated call targets are skipped.
+    /// </summary>
+    private async Task<List<string>> NameReferenceWarningsAsync(
+        BackupFileReader reader, PassphraseSecretProtector protector,
+        IReadOnlyDictionary<Guid, WorkflowCallGraphIdentity> conflicts, CancellationToken ct)
+    {
+        var workflows = Items(reader, BackupSections.Workflows).OfType<JsonNode>()
+            .Select(item => (Id: Gid(item["sourceId"]), Name: item["name"]?.GetValue<string>() ?? "", Definition: item["definition"]))
+            .ToList();
+        var backupWorkflowIds = workflows.Select(w => w.Id).ToHashSet();
+        var backupWorkflowsByName = workflows.ToLookup(w => w.Name, StringComparer.OrdinalIgnoreCase);
+        // Globals resolve by exact name, the same rule the restore matches them by.
+        var backupGlobals = Items(reader, BackupSections.GlobalVariables).OfType<JsonNode>()
+            .Select(item => item["name"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var targetGlobals = (await db.GlobalVariables.Select(v => v.Name).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal);
+        var targetWorkflows = await db.Workflows.AsNoTracking()
+            .Select(w => new WorkflowCallGraphIdentity(w.Id, w.Name)).ToListAsync(ct);
+        var targetWorkflowIds = targetWorkflows.Select(w => w.Id).ToHashSet();
+        var conflictTargetIds = conflicts.Values.Select(t => t.Id).ToHashSet();
+
+        // Resolves a call by name the way WorkflowNameResolver does (exact case first), against
+        // the workflows a Skip restore leaves: a conflicting copy stays the row it matched, every
+        // other copy becomes a new row.
+        NameReferenceProblem? CallProblem(string called)
+        {
+            var namesakes = backupWorkflowsByName[called].ToList();
+            if (namesakes.Count == 0)
+                return WorkflowIdentityResolution.Matches(targetWorkflows, called).Length == 0
+                    ? NameReferenceProblem.WorkflowMissing
+                    : null;
+            var restoredAs = namesakes.Select(w => conflicts.TryGetValue(w.Id, out var match) ? match.Id : w.Id).ToHashSet();
+            var resolved = WorkflowIdentityResolution.Matches(
+                targetWorkflows.Concat(namesakes.Where(w => !conflicts.ContainsKey(w.Id))
+                    .Select(w => new WorkflowCallGraphIdentity(w.Id, w.Name))),
+                called);
+            return resolved.Length switch
+            {
+                0 => NameReferenceProblem.WorkflowLost,
+                > 1 => NameReferenceProblem.WorkflowAmbiguous,
+                _ when !restoredAs.Contains(resolved[0].Id) => NameReferenceProblem.WorkflowShadowed,
+                // Rename gives the backup's copy a new name; the call stays on the row it matched.
+                _ when conflictTargetIds.Contains(resolved[0].Id) => NameReferenceProblem.WorkflowRenamed,
+                _ => null,
+            };
+        }
+
+        var findings = new SortedDictionary<(NameReferenceProblem Problem, string Subject), SortedSet<string>>(
+            Comparer<(NameReferenceProblem Problem, string Subject)>.Create((a, b) =>
+                a.Problem != b.Problem ? a.Problem.CompareTo(b.Problem) : string.CompareOrdinal(a.Subject, b.Subject)));
+        void Report(NameReferenceProblem problem, string subject, string caller)
+        {
+            if (!findings.TryGetValue((problem, subject), out var callers))
+                findings[(problem, subject)] = callers = new SortedSet<string>(StringComparer.Ordinal);
+            callers.Add(caller);
+        }
+
+        foreach (var workflow in workflows)
+        {
+            if (workflow.Definition is null) continue;
+            var facts = DependencyFacts.Extract(
+                WorkflowDefinitionSecretRewriter.UnsealBackupDefinition(workflow.Definition, protector).ToJsonString());
+            foreach (var reference in facts.References.Where(r => !r.Disabled))
+            {
+                if (reference.Kind == "variable")
+                {
+                    var inBackup = backupGlobals.Contains(reference.Value);
+                    if (targetGlobals.Contains(reference.Value))
+                        Report(inBackup ? NameReferenceProblem.GlobalExisting : NameReferenceProblem.GlobalFromHere,
+                            reference.Value, workflow.Name);
+                    else if (!inBackup)
+                        Report(NameReferenceProblem.GlobalMissing, reference.Value, workflow.Name);
+                    continue;
+                }
+                if (reference.Kind != "workflow") continue;
+                var called = reference.Value.Trim();
+                if (called.Length == 0 || called.Contains("{{", StringComparison.Ordinal)) continue;
+                if (Guid.TryParse(called, out var calledId))
+                {
+                    // Ids of backup workflows are remapped; only an id found on neither side dangles.
+                    if (!backupWorkflowIds.Contains(calledId) && !targetWorkflowIds.Contains(calledId))
+                        Report(NameReferenceProblem.WorkflowMissing, called, workflow.Name);
+                    continue;
+                }
+                if (CallProblem(called) is { } problem) Report(problem, called, workflow.Name);
+            }
+        }
+
+        return findings.Select(finding =>
+        {
+            var (problem, subject) = finding.Key;
+            var callers = Callers(finding.Value);
+            return problem switch
+            {
+                NameReferenceProblem.GlobalExisting =>
+                    $"Global variable '{subject}' already exists here. Only Overwrite gives {callers} the backup's value; with Skip or Rename they keep using the existing '{subject}'.",
+                NameReferenceProblem.GlobalFromHere =>
+                    $"Global variable '{subject}' is not in the backup. After the restore, {callers} use this instance's '{subject}'.",
+                NameReferenceProblem.GlobalMissing =>
+                    $"Global variable '{subject}' is neither in the backup nor on this instance; {callers} reference it.",
+                NameReferenceProblem.WorkflowRenamed =>
+                    $"Workflow '{subject}' already exists here. Restored with Rename, the backup's copy gets a new name and {callers} keep calling the existing '{subject}'.",
+                NameReferenceProblem.WorkflowLost =>
+                    $"The backup's workflow '{subject}' matches a workflow here that has a different name. Restored with Skip, no workflow is named '{subject}' afterwards and the call by name in {callers} fails.",
+                NameReferenceProblem.WorkflowShadowed =>
+                    $"A different workflow named '{subject}' already exists here, so the call by name in {callers} reaches it instead of the backup's copy.",
+                NameReferenceProblem.WorkflowAmbiguous =>
+                    $"After the restore more than one workflow is named '{subject}', so the call by name in {callers} fails as ambiguous.",
+                _ =>
+                    $"Child workflow '{subject}' is neither in the backup nor on this instance; {callers} call it.",
+            };
+        }).ToList();
+
+        static string Callers(SortedSet<string> names)
+        {
+            const int shown = 5;
+            var list = string.Join(", ", names.Take(shown).Select(n => $"'{n}'"));
+            var label = names.Count == 1 ? $"workflow {list}" : $"workflows {list}";
+            return names.Count > shown ? $"{label} and {names.Count - shown} more" : label;
+        }
     }
 
     // ---- Restore ------------------------------------------------------------
@@ -253,7 +410,8 @@ public sealed class BackupRestoreService(
     [
         BackupSections.Users, BackupSections.Folders, BackupSections.Credentials,
         BackupSections.Machines, BackupSections.GlobalVariableFolders, BackupSections.GlobalVariables,
-        BackupSections.CustomActivities, BackupSections.Workflows, BackupSections.Alerting,
+        BackupSections.CustomActivities, BackupSections.Workflows, BackupSections.MaintenanceWindows,
+        BackupSections.Alerting,
     ];
 
     /// <param name="restoredByUserId">
@@ -360,6 +518,8 @@ public sealed class BackupRestoreService(
                 if (reader.Sections[BackupSections.GlobalVariables] is not null) results.Add(await RestoreGlobalsAsync(ctx, ct));
                 if (reader.Sections[BackupSections.CustomActivities] is not null) results.Add(await RestoreCustomActivitiesAsync(ctx, ct));
                 if (reader.Sections[BackupSections.Workflows] is not null) results.Add(await RestoreWorkflowsAsync(ctx, ct));
+                // Same transaction as the workflows: they become enabled together with the windows that gate them.
+                if (reader.Sections[BackupSections.MaintenanceWindows] is not null) results.Add(await RestoreMaintenanceWindowsAsync(ctx, ct));
                 if (reader.Sections[BackupSections.Alerting] is not null) results.Add(await RestoreAlertingAsync(ctx, ct));
                 if (reader.Sections[BackupSections.Folders] is not null) results.Add(await RestoreGrantsAsync(ctx, ct));
 
@@ -452,6 +612,19 @@ public sealed class BackupRestoreService(
             warnings.Clear();
             warnings.AddRange(ctx.Warnings);
         });
+
+        // Reload this node's maintenance snapshot now instead of on its next interval, so restored
+        // windows and folders gate the restored triggers from their first fire. The restore has
+        // committed; a failed reload is left to the periodic refresh.
+        if (maintenance is not null)
+        {
+            try { await maintenance.RefreshAsync(CancellationToken.None); }
+            catch (Exception refreshError)
+            {
+                logger.LogError(refreshError,
+                    "Maintenance windows could not be reloaded after the backup restore; the periodic refresh will apply them.");
+            }
+        }
 
         // The archive can move workflows or replace grants and identity snapshots. Existing
         // subscriptions were authorized against the previous state; revoke them under the
@@ -847,25 +1020,27 @@ public sealed class BackupRestoreService(
     private async Task<SectionRestoreResult> RestoreNamedSectionAsync<TEntity>(
         RestoreState s,
         string section,
-        IDictionary<string, TEntity> byName,
+        Dictionary<string, TEntity> byName,
         Func<TEntity, Guid> idOf,
         HashSet<Guid> existingIds,
         IDictionary<Guid, Guid>? idMap,
         Action<TEntity> add,
         Func<JsonNode, NamedRestoreItem<TEntity>> read,
         CancellationToken ct,
-        bool preserveSourceIds = true)
+        bool preserveSourceIds = true,
+        Dictionary<string, TEntity>? byNameIgnoringCase = null) where TEntity : class
     {
         var policy = s.Policy(section);
         int created = 0, overwritten = 0, skipped = 0, renamed = 0;
-        var takenNames = new HashSet<string>(byName.Keys, StringComparer.Ordinal);
+        var takenNames = new HashSet<string>(byName.Keys, byNameIgnoringCase?.Comparer ?? byName.Comparer);
 
         foreach (var node in Items(s.Reader, section))
         {
             var item = read(node!);
             var name = item.Name;
 
-            if (byName.TryGetValue(name, out var existing))
+            // The exact name wins; the case-insensitive lookup only covers a row that differs in case.
+            if ((byName.GetValueOrDefault(name) ?? byNameIgnoringCase?.GetValueOrDefault(name)) is { } existing)
             {
                 if (policy == RestoreConflictPolicy.Skip)
                 {
@@ -1318,6 +1493,102 @@ public sealed class BackupRestoreService(
         return targets;
     }
 
+    // Windows match by their unique name like alerting rules. Nothing references a window by id,
+    // so a restored window always gets a fresh one.
+    private Task<SectionRestoreResult> RestoreMaintenanceWindowsAsync(RestoreState s, CancellationToken ct) =>
+        RestoreNamedSectionAsync(
+            s,
+            BackupSections.MaintenanceWindows,
+            s.MaintenanceWindows,
+            window => window.Id,
+            s.ExistingMaintenanceWindowIds,
+            idMap: null,
+            window => db.MaintenanceWindows.Add(window),
+            item =>
+            {
+                var name = item["name"]?.GetValue<string>()
+                    ?? throw new BackupRestoreException("A maintenance window in the backup has no name.");
+                return new NamedRestoreItem<MaintenanceWindow>(
+                    name,
+                    Guid.Empty,
+                    existing =>
+                    {
+                        ApplyMaintenanceWindowScalars(existing, item, name);
+                        db.MaintenanceWindowTargets.RemoveRange(existing.Targets);
+                        foreach (var target in RestoredMaintenanceTargets(item, name, s, existing.Id))
+                            db.MaintenanceWindowTargets.Add(target);
+                    },
+                    (id, finalName) =>
+                    {
+                        var window = new MaintenanceWindow { Id = id, Name = finalName };
+                        ApplyMaintenanceWindowScalars(window, item, name);
+                        window.Targets = RestoredMaintenanceTargets(item, name, s, id);
+                        return window;
+                    });
+            },
+            ct,
+            preserveSourceIds: false,
+            byNameIgnoringCase: s.MaintenanceWindowsIgnoringCase);
+
+    private static void ApplyMaintenanceWindowScalars(MaintenanceWindow window, JsonNode item, string name)
+    {
+        window.Description = item["description"]?.GetValue<string>();
+        window.IsEnabled = item["isEnabled"]?.GetValue<bool>() ?? false;
+        window.Mode = RequiredEnum<MaintenanceMode>(item, "mode", name);
+        window.ScopeKind = RequiredEnum<MaintenanceScopeKind>(item, "scopeKind", name);
+        window.Recurrence = RequiredEnum<MaintenanceRecurrenceKind>(item, "recurrence", name);
+        window.OneTimeStartUtc = UtcOrNull(item["oneTimeStartUtc"]);
+        window.OneTimeEndUtc = UtcOrNull(item["oneTimeEndUtc"]);
+        window.WeeklyDaysMask = item["weeklyDaysMask"]?.GetValue<int>() ?? 0;
+        window.WeeklyStartMinuteOfDay = item["weeklyStartMinuteOfDay"]?.GetValue<int?>();
+        window.WeeklyEndMinuteOfDay = item["weeklyEndMinuteOfDay"]?.GetValue<int?>();
+        window.CronExpression = item["cronExpression"]?.GetValue<string>();
+        window.DurationMinutes = item["durationMinutes"]?.GetValue<int?>();
+        window.TimeZoneId = item["timeZoneId"]?.GetValue<string>() ?? "UTC";
+        window.DeferralPolicy = RequiredEnum<MaintenanceDeferralPolicy>(item, "deferralPolicy", name);
+        window.UpdatedAt = DateTime.UtcNow;
+        window.UpdatedBy = "restore";
+    }
+
+    // A window that silently changed its mode or scope would gate the wrong runs, so an
+    // unreadable value aborts the restore instead of falling back to a default.
+    private static TEnum RequiredEnum<TEnum>(JsonNode item, string field, string name) where TEnum : struct, Enum =>
+        Enum.TryParse<TEnum>(item[field]?.GetValue<string>(), out var value) && Enum.IsDefined(value)
+            ? value
+            : throw new BackupRestoreException($"Maintenance window '{name}' has an unreadable '{field}' value.");
+
+    private static DateTime? UtcOrNull(JsonNode? node) => node?.GetValue<DateTime>() switch
+    {
+        null => null,
+        { Kind: DateTimeKind.Unspecified } value => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+        { } value => value.ToUniversalTime(),
+    };
+
+    // Remaps targets onto restored folder/workflow ids. A target that resolves to nothing pointed
+    // at a deleted folder or workflow in the source as well, so dropping it keeps the window's
+    // effective scope and does not abort the restore.
+    private static List<MaintenanceWindowTarget> RestoredMaintenanceTargets(
+        JsonNode item, string windowName, RestoreState s, Guid windowId)
+    {
+        var targets = new List<MaintenanceWindowTarget>();
+        var seen = new HashSet<(MaintenanceTargetKind, Guid)>();
+        foreach (var tn in ((item["targets"] as JsonArray) ?? []).OfType<JsonNode>())
+        {
+            var kind = RequiredEnum<MaintenanceTargetKind>(tn, "targetKind", windowName);
+            var sourceId = Gid(tn["targetId"]);
+            Guid? mapped = kind == MaintenanceTargetKind.Folder
+                ? s.ResolveFolder(sourceId)
+                : s.WorkflowMap.TryGetValue(sourceId, out var w) ? w
+                : s.ExistingWorkflowIds.Contains(sourceId) ? sourceId : null;
+            if (mapped is null || !seen.Add((kind, mapped.Value))) continue;
+            targets.Add(new MaintenanceWindowTarget
+            {
+                Id = Guid.NewGuid(), MaintenanceWindowId = windowId, TargetKind = kind, TargetId = mapped.Value,
+            });
+        }
+        return targets;
+    }
+
     private async Task<SectionRestoreResult> RestoreGrantsAsync(RestoreState s, CancellationToken ct)
     {
         var policy = s.Policy(BackupSections.Folders);
@@ -1558,6 +1829,14 @@ public sealed class BackupRestoreService(
         foreach (var w in await db.Workflows.OrderBy(w => w.CreatedAt).ThenBy(w => w.Id).ToListAsync(ct))
             s.AddExistingWorkflow(w);
         foreach (var r in await db.NotificationRules.Include(r => r.Routes).Include(r => r.Targets).ToListAsync(ct)) { s.NotificationRules[r.Name] = r; s.ExistingNotificationRuleIds.Add(r.Id); }
+        // Oldest first, so the case-insensitive fallback resolves to the same row on every run.
+        foreach (var w in await db.MaintenanceWindows.Include(w => w.Targets)
+                     .OrderBy(w => w.CreatedAt).ThenBy(w => w.Id).ToListAsync(ct))
+        {
+            s.MaintenanceWindows[w.Name] = w;
+            s.MaintenanceWindowsIgnoringCase.TryAdd(w.Name, w);
+            s.ExistingMaintenanceWindowIds.Add(w.Id);
+        }
     }
 
     private string RestoreDefinitionJson(JsonNode? definition, RestoreState s)

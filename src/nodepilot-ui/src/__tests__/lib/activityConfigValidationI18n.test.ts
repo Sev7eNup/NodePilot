@@ -105,7 +105,7 @@ describe('locale files', () => {
   });
 
   it('backup labels cover every section the manifest returns', () => {
-    const sections = ['folders', 'users', 'credentials', 'machines', 'globalVariableFolders', 'globalVariables', 'customActivities', 'workflows', 'alerting', 'settings'];
+    const sections = ['folders', 'users', 'credentials', 'machines', 'globalVariableFolders', 'globalVariables', 'customActivities', 'workflows', 'maintenanceWindows', 'alerting', 'settings'];
     for (const lang of ['de', 'en']) {
       const labels = namespace(lang, 'backup').sections as Record<string, string>;
       for (const section of sections) expect(labels[section], `${lang}: ${section}`).toBeTruthy();

@@ -95,7 +95,7 @@ Aktivieren durchsehen.
 
 ## System-Configuration Backup (ADR 0001)
 
-Ein Admin-only, portables **Konfigurations-Backup** mit Workflows + Folders/Sharing, Machines, Credentials, Globals + Global-Variable-Ordnern, Custom Activities, Alerting, Users und Settings. Es ist bewusst kein vollständiger Disaster-Recovery-Snapshot: Execution-History, Audit-Daten, Statistiken, die native Datenbank, Service-Konfiguration und Installationsdaten sind nicht enthalten. Diese Bestandteile separat sichern und den vollständigen Wiederanlauf testen.
+Ein Admin-only, portables **Konfigurations-Backup** mit Workflows + Folders/Sharing, Machines, Credentials, Globals + Global-Variable-Ordnern, Custom Activities, Alerting, Wartungsfenstern, Users und Settings. Es ist bewusst kein vollständiger Disaster-Recovery-Snapshot: Execution-History, Audit-Daten, Statistiken, die native Datenbank, Service-Konfiguration und Installationsdaten sind nicht enthalten. Diese Bestandteile separat sichern und den vollständigen Wiederanlauf testen.
 
 Das einzige unterstützte Envelope ist `nodepilot-system-backup/v4` (`.npbackup`). Kann eine angeforderte Sektion nicht vollständig exportiert werden, bricht der Export ab, statt ein Teil-Backup zu erzeugen. Ein Workflow-Export zieht Custom Activities automatisch als harte Abhängigkeit mit.
 
@@ -109,7 +109,8 @@ Der komplette Konfigurations-Payload inklusive Metadaten und Sektionsliste wird 
 
 - Die Vorschau benötigt die Passphrase und wird erst angezeigt, nachdem das komplette Archiv authentifiziert und entschlüsselt wurde.
 - Validiert Refs (Abbruch bei unresolvable).
-- Läuft in EF-Execution-Strategy-gekapselter Transaktion in Abhängigkeitsreihenfolge mit ID-Remap.
+- Listet Warnungen zu Referenzen per Name, die der Restore nicht umschreibt: `{{globals.NAME}}` und per Name aufgerufene Child-Workflows. Die Vorschau nennt jede Referenz, die nach dem Restore je nach Konflikt-Policy ein Objekt dieser Instanz statt der Kopie aus dem Backup erreichen würde, mehrdeutig würde oder weder im Backup noch hier existiert. Die Warnungen blockieren den Restore nicht.
+- Läuft in EF-Execution-Strategy-gekapselter Transaktion in Abhängigkeitsreihenfolge mit ID-Remap. Wartungsfenster werden in derselben Transaktion wie die Workflows wiederhergestellt, die sie steuern, und der Knoten, der den Restore ausgeführt hat, lädt sie sofort neu; Archive ohne Wartungsfenster lassen sich wie bisher einspielen.
 - Bricht den gesamten Restore ab und rollt ihn zurück, wenn eine gewählte Sektion eine Warnung erzeugt oder nicht vollständig wiederhergestellt werden kann; Settings-Dateiänderungen werden bei einem fehlgeschlagenen DB-Commit kompensiert.
 - Konflikt-Policy: `skip` / `rename` / `overwrite`. Die meisten Sektionen matchen per Name; Workflows matchen zuerst per Id und dann per Name innerhalb ihres Zielordners, weil Workflow-Namen nicht eindeutig sind. Eine unbekannte Policy oder ein unbekannter Sektionsname lehnt den Restore mit 400 ab, statt still auf `skip` zurückzufallen.
 - Die Einstellungen sind die Ausnahme: Die Laufzeit-Einstellungsdatei wird als Ganzes ersetzt oder gar nicht. Nur `overwrite` für die Sektion `settings` ersetzt sie; `skip` (der Standard) und `rename` lassen jede Laufzeit-Einstellung, wie sie ist. Die Vorschau nennt die Konfigurationsschlüssel, die ein Überschreiben ändern würde, und die, die es entfernen würde, weil das Backup sie nicht enthält, und liefert den Stand der Einstellungsdatei, mit dem sie verglichen hat (`settingsChanges.etag`). Ein Überschreiben muss diesen Wert als `settingsEtag` zurückschicken (CLI: `--settings-etag`); haben sich die Einstellungen seit der Vorschau geändert, wird der Restore mit `409` abgelehnt und eine neue Vorschau ist nötig.
