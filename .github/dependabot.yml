@@ -42,7 +42,35 @@ updates:
     # The PowerShell train (SDK + System.Management.Automation, which move together) targets
     # net11.0 from 7.7.0 on and does not restore against net10.0-windows: NU1202 in six
     # projects. Lift both entries when the target framework moves.
+    #
+    # The backend stays on .NET 10. Version 11 of the .NET band (ASP.NET Core, EF Core,
+    # Microsoft.Extensions.*, the System.* servicing packages and the Npgsql provider pair)
+    # belongs to .NET 11, and a grouped minor bump can drag it in as a dependency:
+    # Microsoft.Agents.AI 1.29.0 requires Microsoft.Extensions.AI 11. Lift these entries
+    # together when the target framework moves.
     ignore:
+      - dependency-name: "Microsoft.AspNetCore.*"
+        versions: [">=11.0.0"]
+      - dependency-name: "Microsoft.EntityFrameworkCore.*"
+        versions: [">=11.0.0"]
+      - dependency-name: "Microsoft.Extensions.*"
+        versions: [">=11.0.0"]
+      - dependency-name: "Microsoft.Data.Sqlite"
+        versions: [">=11.0.0"]
+      - dependency-name: "Microsoft.Bcl.Cryptography"
+        versions: [">=11.0.0"]
+      - dependency-name: "System.Diagnostics.EventLog"
+        versions: [">=11.0.0"]
+      - dependency-name: "System.DirectoryServices.Protocols"
+        versions: [">=11.0.0"]
+      - dependency-name: "System.Net.Http.WinHttpHandler"
+        versions: [">=11.0.0"]
+      - dependency-name: "System.Security.Cryptography.*"
+        versions: [">=11.0.0"]
+      - dependency-name: "Npgsql*"
+        versions: [">=11.0.0"]
+      - dependency-name: "Microsoft.Agents.AI*"
+        versions: [">=1.29.0"]
       - dependency-name: "Microsoft.PowerShell.SDK"
         versions: [">=7.7.0"]
       - dependency-name: "System.Management.Automation"

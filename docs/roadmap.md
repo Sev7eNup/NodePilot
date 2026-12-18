@@ -380,6 +380,7 @@ first verify it with the documented 500-parallel test, then commit. The gut-feel
 | `secret` input type for custom activities | Struck — secrets go through `{{globals.X}}` and credentials. |
 | R2 "only `manualTrigger` can be called as a child" | Withdrawn in favor of model C: `startWorkflow` calls **every** enabled workflow, regardless of trigger type. Known, deliberately accepted edge case: a child with multiple triggers fires all of them as roots on the call. |
 | Multi-tone node icons | Rejected on 2026-07-08 — flat silhouette + glyph stays. |
+| Moving to .NET 11 | Decided on 2026-12-18: the backend stays on .NET 10 (LTS) until .NET 12 (LTS) ships. .NET 11 is an STS release whose support ends on the same day as .NET 10 (2028-11-14), and moving the framework-dependent server to it would require every installation to install a new runtime on update. `.github/dependabot.yml` holds the .NET 11 package band until then. |
 | `dotnet pack` for CLI/MCP (global tools) | The tools depend transitively on `net10.0-windows`; `PackAsTool` forbids a platform TFM (NETSDK1146). Real tool packages would need multi-targeting of the whole chain. **Re-measured on 2026-08-02: `dotnet pack` fails reproducibly for both projects.** Until then the docs had given `dotnet tool install -g` as the installation path — i.e. a path that never existed; they now point to `dotnet publish` + `PATH`. The dead `PackAsTool`/`ToolCommandName`/`PackageId` properties have been removed from both `.csproj` files so the claim doesn't resurface. |
 
 ### Refactoring without a trigger
