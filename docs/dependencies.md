@@ -39,8 +39,9 @@ with a marker, because the view describes the stored state.
   machine default. An explicit credential replaces the default; agent service identity
   does not produce credential usage.
 - Global variables: `{{globals.NAME}}` in known configuration fields, edge conditions,
-  custom activity templates, and their input default values. Overridden default values are
-  not counted as indirect usage by the calling workflows.
+  custom activity templates, and their input default values, plus structured global operands
+  (`{"kind":"variable","source":"global","name":…}`) in edge conditions and decision cases.
+  Overridden default values are not counted as indirect usage by the calling workflows.
 - Dynamic targets, free hostnames, local execution, invalid or unresolvable
   references appear as notes. They do not produce invented resources.
 

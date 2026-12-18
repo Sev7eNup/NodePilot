@@ -159,7 +159,14 @@ public sealed record DependencyFacts(bool Valid, IReadOnlyList<DependencyReferen
             foreach (var child in value.EnumerateArray()) ScanGlobals(child, $"{path}[{i++}]", add);
         }
         else if (value.ValueKind == JsonValueKind.Object)
+        {
+            // Structured operand of an edge condition or decision case, as ConditionEvaluator reads it.
+            if (Text(value, "kind") == "variable"
+                && string.Equals(Text(value, "source"), "global", StringComparison.OrdinalIgnoreCase)
+                && Text(value, "name") is { Length: > 0 } name)
+                add(name, path);
             foreach (var child in value.EnumerateObject()) ScanGlobals(child.Value, path + "." + child.Name, add);
+        }
     }
 
     private static void ScanGlobals(string? value, string path, Action<string, string> add)
