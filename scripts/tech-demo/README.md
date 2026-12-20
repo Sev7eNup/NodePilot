@@ -87,4 +87,4 @@ Each Phase E branch in `main.json` is a condition that shows one or more of thes
 | Boolean truthiness | Empty, `"false"` (case-insensitive), `"0"` = falsy. Everything else truthy. PowerShell `[string]$true` = `"True"` → truthy ✓ |
 | `runScript` param capture | Variables the script assigns itself are exposed automatically as `param.*` (PowerShellScriptWrapper: injection in the outer scope, script and capture in the inner scope); passed-through upstream parameters and PowerShell automatic variables are not. No marker needed. |
 | `{{var.output}}` in script text | Inserted as a PowerShell single-quoted string (`'value'`). Do not add quotes yourself. |
-| `targetMachineId: "localhost"` | Triggers the localhost bypass → runs in-process without a WinRM session. Ideal for the demo. |
+| `targetMachineId: "localhost"` | Triggers the localhost bypass → runs locally on the API host without a WinRM session (built-in activities in-process; `runScript` with the default `engine: auto` as a separate Windows PowerShell 5.1 process). Ideal for the demo. |

@@ -78,14 +78,8 @@ All 14 operators as well as AND, OR and NOT are covered (validated in the genera
 
 ## Import
 
-1. **Child workflow first**: the child (`NodePilot Tech-Demo - Child` from [child.json](child.json)) must already be imported, otherwise the `startWorkflow` and `forEach` nodes fail at run time.
-2. **Import XL**: via the designer import button (workflows page, *Import*) or via the API:
-   ```bash
-   curl -X POST http://localhost:5000/api/workflows/import \
-        -H "Authorization: Bearer $TOKEN" \
-        -H "Content-Type: application/json" \
-        -d @xl.json
-   ```
+1. **Child workflow first**: the child (`NodePilot Tech-Demo - Child` from [child.json](child.json)) must already exist, otherwise the `startWorkflow` and `forEach` nodes fail at run time. [seed.ps1](seed.ps1) creates it before XL.
+2. **Create XL**: run `./scripts/tech-demo/seed.ps1`. When `xl.json` is present it creates and publishes `NodePilot Tech-Demo XL` via `POST /api/workflows`. `xl.json` is a plain definition, not an export envelope, so `POST /api/workflows/import` and the designer *Import* button reject it.
 3. **Visual check**: open in the designer, do **not** click auto layout — the workflow is hand-laid-out, Dagre would break up the 3-lane structure.
 
 ## Regenerating
