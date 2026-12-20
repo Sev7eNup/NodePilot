@@ -88,7 +88,7 @@ Imported workflows are always created disabled. Review the warnings before enabl
 
 ## System configuration backup (ADR 0001)
 
-An admin-only, portable **configuration backup** containing workflows + folders/sharing, machines, credentials, globals + global-variable folders, custom activities, alerting, users, and settings. It is deliberately not advertised as a complete disaster-recovery snapshot: execution history, audit data, statistics, the native database, service configuration, and installation data are not included. Back those up separately and test the complete recovery procedure.
+An admin-only, portable **configuration backup** containing workflows + folders/sharing, machines, credentials, globals + global-variable folders, custom activities, alerting, maintenance windows, users, and settings. It is deliberately not advertised as a complete disaster-recovery snapshot: execution history, audit data, statistics, the native database, service configuration, and installation data are not included. Back those up separately and test the complete recovery procedure.
 
 The only supported envelope is `nodepilot-system-backup/v4` (`.npbackup`). Export fails instead of producing a partial archive when any requested section cannot be exported. A workflow export automatically pulls in custom activities as a hard dependency.
 
@@ -102,7 +102,8 @@ The complete configuration payload, including its metadata and section list, is 
 
 - Preview requires the passphrase and is shown only after the complete archive was authenticated and decrypted.
 - Validates references (aborting on unresolvable ones).
-- Runs in a transaction wrapped by the EF execution strategy, in dependency order, with ID remapping.
+- Lists warnings for references by name, which the restore does not rewrite: `{{globals.NAME}}` and child workflows called by name. The preview names each one that after the restore would reach an object on this instance instead of the backup's copy (depending on the conflict policy), that would become ambiguous, or that exists neither in the backup nor here. The warnings do not block the restore.
+- Runs in a transaction wrapped by the EF execution strategy, in dependency order, with ID remapping. Maintenance windows are restored in the same transaction as the workflows they gate, and the node that ran the restore reloads them right away; archives without them restore as before.
 - Aborts and rolls back the complete restore if any selected part produces a warning or cannot be restored completely; settings-file changes are compensated if the database commit fails.
 - Conflict policy: `skip` / `rename` / `overwrite`. Most sections match by name; workflows match by id first and then by name within their target folder, because workflow names are not unique. An unknown policy or section name rejects the restore with 400 instead of falling back to `skip`.
 - Settings are the exception: the runtime settings file is replaced as a whole or not at all. Only `overwrite` for the `settings` section replaces it; `skip` (the default) and `rename` leave every runtime setting as it is. The preview lists the configuration keys an overwrite would change and the ones it would remove because the backup does not contain them, and returns the version of the settings file it compared against (`settingsChanges.etag`). An overwrite has to send that value back as `settingsEtag` (CLI: `--settings-etag`); if the settings changed since the preview, the restore is refused with `409` and a new preview is needed.

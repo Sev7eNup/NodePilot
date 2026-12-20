@@ -35,6 +35,10 @@ internal sealed class RestoreState
     public Dictionary<string, GlobalVariable> Globals { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, CustomActivityDefinition> CustomActivities { get; } = new(StringComparer.Ordinal); // by Key
     public Dictionary<string, NotificationRule> NotificationRules { get; } = new(StringComparer.Ordinal); // by Name
+    public Dictionary<string, MaintenanceWindow> MaintenanceWindows { get; } = new(StringComparer.Ordinal); // by Name
+    // SQL Server's unique name index ignores case, so a backup window whose name differs from an
+    // existing one only in case is a conflict too. Consulted only when no exact name matches.
+    public Dictionary<string, MaintenanceWindow> MaintenanceWindowsIgnoringCase { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     // Workflows carry no unique name, so their conflict key is the id first and the name within
     // the target folder second. Only rows that existed before the restore can be a conflict; two
@@ -50,6 +54,7 @@ internal sealed class RestoreState
     public HashSet<Guid> ExistingCustomActivityIds { get; } = [];
     public HashSet<Guid> ExistingWorkflowIds { get; } = [];
     public HashSet<Guid> ExistingNotificationRuleIds { get; } = [];
+    public HashSet<Guid> ExistingMaintenanceWindowIds { get; } = [];
 
     public Dictionary<Guid, Guid> UserMap { get; } = [];
     public Dictionary<Guid, Guid> FolderMap { get; } = [];

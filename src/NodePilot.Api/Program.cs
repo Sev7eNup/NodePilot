@@ -275,6 +275,7 @@ builder.Services.AddScoped<NodePilot.Api.Services.Backup.IBackupPart, NodePilot.
 builder.Services.AddScoped<NodePilot.Api.Services.Backup.IBackupPart, NodePilot.Api.Services.Backup.Parts.CustomActivityBackupPart>();
 builder.Services.AddScoped<NodePilot.Api.Services.Backup.IBackupPart, NodePilot.Api.Services.Backup.Parts.WorkflowBackupPart>();
 builder.Services.AddScoped<NodePilot.Api.Services.Backup.IBackupPart, NodePilot.Api.Services.Backup.Parts.AlertingBackupPart>();
+builder.Services.AddScoped<NodePilot.Api.Services.Backup.IBackupPart, NodePilot.Api.Services.Backup.Parts.MaintenanceWindowBackupPart>();
 builder.Services.AddScoped<NodePilot.Api.Services.Backup.IBackupPart, NodePilot.Api.Services.Backup.Parts.SettingsBackupPart>();
 builder.Services.AddScoped<NodePilot.Api.Services.Backup.BackupService>();
 builder.Services.AddScoped<NodePilot.Api.Services.Backup.BackupRestoreService>();

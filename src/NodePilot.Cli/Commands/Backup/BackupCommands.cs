@@ -163,7 +163,7 @@ public sealed class BackupPreviewCommand : BaseCommand<BackupPreviewSettings>
                 table.AddRow(Markup.Escape(s.Section), s.InBackup.ToString(), s.New.ToString(), s.Conflicts.ToString());
             console.Write(table);
         });
-        foreach (var w in result.Warnings) writer.Warning($"  ! {w}");
+        foreach (var w in result.Warnings) writer.Warning($"  ! {Markup.Escape(w)}");
         if (result.SettingsChanges is { } changes && changes.Changed.Count + changes.Removed.Count > 0)
         {
             writer.Warning("Runtime settings are kept unless the policy contains settings=overwrite. An overwrite would:");
@@ -239,7 +239,7 @@ public sealed class BackupRestoreCommand : BaseCommand<BackupRestoreSettings>
         });
         if (result.Settings is not null)
             writer.Info($"Settings: {(result.Settings.Applied ? "[green]applied[/]" : "[yellow]not applied[/]")} — {Markup.Escape(result.Settings.Message ?? "")}");
-        foreach (var w in result.Warnings) writer.Warning($"  ! {w}");
+        foreach (var w in result.Warnings) writer.Warning($"  ! {Markup.Escape(w)}");
         writer.Success("Restore complete.");
         return ExitCodes.Success;
     }
