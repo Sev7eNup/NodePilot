@@ -104,6 +104,7 @@ write actual PowerShell — no placeholders, TODOs, or pseudo-code.
 
 ## Variable / parameter conventions
 
-- For `manualTrigger` parameters: `type` is always the string literal `"string"`
-  even if the value is conceptually a number — the UI binds it as a typed input.
+- For `manualTrigger` parameters: `type` is `"string"`, `"number"` or `"boolean"`
+  (number and boolean only change the input field of the run dialog); the value itself
+  is always passed as a string.
 - Parameter `default` values must be strings (or null), not numbers/booleans.
