@@ -46,8 +46,9 @@ updates:
     # The backend stays on .NET 10. Version 11 of the .NET band (ASP.NET Core, EF Core,
     # Microsoft.Extensions.*, the System.* servicing packages and the Npgsql provider pair)
     # belongs to .NET 11, and a grouped minor bump can drag it in as a dependency:
-    # Microsoft.Agents.AI 1.29.0 requires Microsoft.Extensions.AI 11. Lift these entries
-    # together when the target framework moves.
+    # Microsoft.Agents.AI 1.29.0 requires Microsoft.Extensions.AI 11, ModelContextProtocol
+    # 2.5.0 requires Microsoft.Extensions.Logging.Abstractions 11 (NU1605 on restore). Lift
+    # these entries together when the target framework moves.
     ignore:
       - dependency-name: "Microsoft.AspNetCore.*"
         versions: [">=11.0.0"]
@@ -71,6 +72,8 @@ updates:
         versions: [">=11.0.0"]
       - dependency-name: "Microsoft.Agents.AI*"
         versions: [">=1.29.0"]
+      - dependency-name: "ModelContextProtocol*"
+        versions: [">=2.5.0"]
       - dependency-name: "Microsoft.PowerShell.SDK"
         versions: [">=7.7.0"]
       - dependency-name: "System.Management.Automation"
