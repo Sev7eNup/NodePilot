@@ -86,7 +86,7 @@ public class DatabaseTrigger : IActivityExecutor
             // The poll loop compares the first column of the first row against the previous poll.
             // Spell that out here so a manual run cannot leave the author believing the trigger
             // fires per returned row.
-            var sentinel = rows.Count > 0 ? rows[0].Values.FirstOrDefault()?.ToString() ?? "" : "";
+            var sentinel = rows.Count > 0 ? DatabaseTriggerSettings.FormatSentinel(rows[0].Values.FirstOrDefault()) : "";
             var header =
                 $"Poll interval: {settings.PollingIntervalSeconds}s (provider: {settings.Provider})\n" +
                 $"Sentinel (first column of first row): {(rows.Count > 0 ? $"'{sentinel}'" : "(no rows)")}\n" +

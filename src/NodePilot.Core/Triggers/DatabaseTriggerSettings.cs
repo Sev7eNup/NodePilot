@@ -115,6 +115,18 @@ public sealed class DatabaseTriggerSettings
             "DatabaseTrigger: either 'connectionRef' (preferred) or 'connectionString' is required.");
     }
 
+    /// <summary>
+    /// Text form of the sentinel used for comparison, checkpoint and preview. Binary values such as
+    /// <c>rowversion</c> are written as hex, because <c>byte[].ToString()</c> is the same for every
+    /// value.
+    /// </summary>
+    public static string FormatSentinel(object? value) => value switch
+    {
+        null or DBNull => "",
+        byte[] bytes => "0x" + Convert.ToHexString(bytes),
+        _ => value.ToString() ?? "",
+    };
+
     private static string? ReadString(JsonElement config, string key) =>
         config.ValueKind == JsonValueKind.Object && config.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString()

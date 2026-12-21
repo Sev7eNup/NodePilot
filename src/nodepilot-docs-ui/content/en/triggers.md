@@ -169,6 +169,8 @@ Output data:
 - `dbSentinel`: the new comparison value
 - `dbPrevious`: the previous comparison value
 
+A binary comparison value, for example a `rowversion`, appears as hex text such as `0x00000000000007D1`.
+
 ## Windows event log
 
 This trigger starts the workflow on a matching entry in the Windows event log.
@@ -178,7 +180,7 @@ Configurable:
 - The log, for example `Application` or `System`
 - The event type
 - An optional source
-- An optional event ID
+- An optional event ID, as shown in Event Viewer
 - An optional message pattern (a regular expression against the message text)
 - The look-back period
 

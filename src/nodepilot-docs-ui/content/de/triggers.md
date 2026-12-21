@@ -171,6 +171,8 @@ Ausgabedaten:
 - `dbSentinel`: neuer Vergleichswert
 - `dbPrevious`: vorheriger Vergleichswert
 
+Ein binärer Vergleichswert, zum Beispiel eine `rowversion`, erscheint als Hex-Text wie `0x00000000000007D1`.
+
 ## Windows-Ereignisprotokoll
 
 Dieser Trigger startet den Workflow bei einem passenden Eintrag im Windows-Ereignisprotokoll.
@@ -180,7 +182,7 @@ Konfigurierbar sind:
 - Protokoll, zum Beispiel `Application` oder `System`
 - Ereignistyp
 - optionale Quelle
-- optionale Ereignis-ID
+- optionale Ereignis-ID, wie sie die Ereignisanzeige zeigt
 - optionales Meldungsmuster (regulärer Ausdruck gegen den Meldungstext)
 - Suchzeitraum
 
