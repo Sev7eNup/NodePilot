@@ -250,8 +250,10 @@ public sealed class ExternalUserMapperTests : IDisposable
             .Select(x => x.GetString()).Should().Contain("S-1-5-21-1-1-1-513");
     }
 
-    [Fact]
-    public async Task ExistingMatch_GroupMembershipChangesWithoutRoleChange_InvalidatesSessions()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExistingMatch_GroupRemovedWithoutRoleChange_OffboardsOnlyWhenAFolderGrantIsLost(bool hasFolderGrant)
     {
         const string oldSid = "S-1-5-21-1-1-1-700";
         const string newSid = "S-1-5-21-1-1-1-701";
@@ -295,17 +297,29 @@ public sealed class ExternalUserMapperTests : IDisposable
                 GroupKey = oldSid, LastSeenAt = DateTime.UtcNow,
             },
             session, workflow, execution);
+        if (hasFolderGrant)
+        {
+            _db.Add(new SharedFolderPermission
+            {
+                Id = Guid.NewGuid(), FolderId = SharedWorkflowFolder.RootFolderId,
+                PrincipalType = FolderPrincipalType.Group,
+                PrincipalAuthority = ExternalIdentity.ActiveDirectoryAuthority, PrincipalKey = oldSid,
+                Role = SharedFolderRole.FolderViewer,
+            });
+        }
         await _db.SaveChangesAsync();
 
         var outcome = await NewMapper().MapAsync(Sample(groupSids: newSid), default);
 
         outcome.Result.Should().Be(ExternalUserMapResult.Mapped);
         outcome.User!.Role.Should().Be(UserRole.Viewer);
-        outcome.User.SecurityStamp.Should().Be(12);
+        outcome.User.SecurityStamp.Should().Be(hasFolderGrant ? 12 : 11);
         (await _db.AuthSessions.AsNoTracking().SingleAsync(x => x.Id == session.Id))
-            .RevokedAt.Should().NotBeNull();
+            .RevokedAt.HasValue.Should().Be(hasFolderGrant);
         (await _db.WorkflowExecutions.AsNoTracking().SingleAsync(x => x.Id == execution.Id))
-            .Status.Should().Be(ExecutionStatus.Cancelled);
+            .Status.Should().Be(hasFolderGrant ? ExecutionStatus.Cancelled : ExecutionStatus.Pending);
+        (await _db.DirectoryMemberships.AsNoTracking().Select(x => x.GroupKey).ToListAsync())
+            .Should().BeEquivalentTo(DefaultAllowedGroup, newSid);
 
         var audit = await _db.AuditLog.SingleAsync(c => c.Action == "USER_LDAP_JIT_UPDATED");
         using var details = System.Text.Json.JsonDocument.Parse(audit.Details!);
@@ -356,6 +370,13 @@ public sealed class ExternalUserMapperTests : IDisposable
             {
                 UserId = existing.Id, Authority = ExternalIdentity.ActiveDirectoryAuthority,
                 GroupKey = oldSid, LastSeenAt = DateTime.UtcNow,
+            },
+            new SharedFolderPermission
+            {
+                Id = Guid.NewGuid(), FolderId = SharedWorkflowFolder.RootFolderId,
+                PrincipalType = FolderPrincipalType.Group,
+                PrincipalAuthority = ExternalIdentity.ActiveDirectoryAuthority, PrincipalKey = oldSid,
+                Role = SharedFolderRole.FolderViewer,
             },
             session, workflow, execution);
         await _db.SaveChangesAsync();

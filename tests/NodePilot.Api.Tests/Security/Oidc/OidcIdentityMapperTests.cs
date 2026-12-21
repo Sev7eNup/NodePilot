@@ -318,6 +318,54 @@ public sealed class OidcIdentityMapperTests : IDisposable
             .Details.Should().Contain("Oidc");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompleteTokenLosingAnotherGroup_OffboardsOnlyWhenAFolderGrantIsLost(bool hasFolderGrant)
+    {
+        const string removedGroup = "removed-group";
+        var first = await Mapper().MapAsync(
+            Principal("subject-groups", "groups@example.test", AllowedGroup, removedGroup), default);
+        var userId = first.User!.Id;
+        var stamp = first.User.SecurityStamp;
+        var session = new AuthSession
+        {
+            Id = Guid.NewGuid(), UserId = userId, AuthenticationMethod = "Oidc",
+            CreatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow,
+            ExpiresAt = DateTime.UtcNow.AddHours(1), CurrentJti = "current-session",
+        };
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "oidc-groups", DefinitionJson = "{}" };
+        var execution = Execution(workflow, userId, ExecutionStatus.Running);
+        _db.AddRange(session, workflow, execution);
+        if (hasFolderGrant)
+        {
+            _db.Add(new SharedFolderPermission
+            {
+                Id = Guid.NewGuid(), FolderId = SharedWorkflowFolder.RootFolderId,
+                PrincipalType = FolderPrincipalType.Group, PrincipalAuthority = Issuer,
+                PrincipalKey = removedGroup, Role = SharedFolderRole.FolderViewer,
+            });
+        }
+        await _db.SaveChangesAsync();
+
+        var result = await Mapper().MapAsync(
+            Principal("subject-groups", "groups@example.test", AllowedGroup, "new-group"), default);
+
+        result.Succeeded.Should().BeTrue();
+        _db.ChangeTracker.Clear();
+        (await _db.Users.SingleAsync(candidate => candidate.Id == userId))
+            .SecurityStamp.Should().Be(hasFolderGrant ? stamp + 1 : stamp);
+        (await _db.AuthSessions.SingleAsync(candidate => candidate.Id == session.Id))
+            .RevokedAt.HasValue.Should().Be(hasFolderGrant);
+        (await _db.WorkflowExecutions.SingleAsync(candidate => candidate.Id == execution.Id))
+            .Status.Should().Be(hasFolderGrant ? ExecutionStatus.Cancelled : ExecutionStatus.Running);
+        (await _db.DirectoryMemberships.Where(membership => membership.UserId == userId)
+                .Select(membership => membership.GroupKey).ToListAsync())
+            .Should().BeEquivalentTo(AllowedGroup, "new-group");
+        (await _db.AuditLog.CountAsync(entry =>
+            entry.ResourceId == userId && entry.Action == AuditActions.UserDirectorySynced)).Should().Be(1);
+    }
+
     [Fact]
     public async Task LastOidcAdminDemotion_DeniesButStoresFreshGroupsAndOffboards()
     {

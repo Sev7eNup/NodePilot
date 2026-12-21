@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using NodePilot.Core.Audit;
+using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
@@ -220,13 +221,20 @@ public sealed class DirectorySynchronizationService(
         var desiredRole = snapshot is null
             ? user.Role
             : GlobalRoleResolver.Resolve(desiredGroups, state.Options.GlobalRoleMappings);
+        var groupsChanged = !oldGroupKeys.SetEquals(desiredGroups);
+        // An administrator reaches every folder, so folder grants do not matter then.
+        var folderAccess = groupsChanged && desiredRole != UserRole.Admin
+            ? await DirectoryGrantChange.CompareAsync(
+                db, user.Id, ExternalIdentity.ActiveDirectoryAuthority, oldGroupKeys, desiredGroups,
+                user.Role, desiredRole, ct)
+            : default;
         var authorizationReduced = !desiredActive
             || desiredRole < user.Role
-            || oldGroupKeys.Except(desiredGroups, StringComparer.OrdinalIgnoreCase).Any();
+            || folderAccess.Reduced;
         var securityChanged = user.IsActive != desiredActive
             || user.IsTombstoned != desiredTombstone
             || user.Role != desiredRole
-            || !oldGroupKeys.SetEquals(desiredGroups);
+            || folderAccess.Changed;
 
         user.IsActive = desiredActive;
         user.IsTombstoned = desiredTombstone;
@@ -273,7 +281,7 @@ public sealed class DirectorySynchronizationService(
         }
 
         AuditLogEntry? audit = null;
-        if (securityChanged)
+        if (securityChanged || groupsChanged)
         {
             audit = auditStager.Build(
                 desiredActive
@@ -284,7 +292,7 @@ public sealed class DirectorySynchronizationService(
                 user.Id,
                 AuditDetails.Json(
                     ("status", user.DirectorySyncStatus),
-                    ("authorizationChanged", true),
+                    ("authorizationChanged", securityChanged),
                     ("groupCount", desiredGroups.Count)));
             audit.Id = state.AuditId;
             db.AuditLog.Add(audit);
