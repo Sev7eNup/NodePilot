@@ -27,24 +27,48 @@ internal readonly record struct DirectoryGrantChange(bool Changed, bool Reduced)
         UserRole newGlobalRole,
         CancellationToken ct)
     {
-        var before = ToPrincipals(authority, oldGroups);
-        var after = ToPrincipals(authority, newGroups);
-        var candidates = await db.SharedFolderPermissions.AsNoTracking()
-            .Where(DirectoryGroupPrincipal.GrantPredicate(userId, before.Union(after).ToList()))
+        var principals = ToPrincipals(authority, oldGroups.Union(newGroups));
+        var grants = await db.SharedFolderPermissions.AsNoTracking()
+            .Where(DirectoryGroupPrincipal.GrantPredicate(userId, principals))
             .ToListAsync(ct);
-        var grantsBefore = DirectoryGroupPrincipal.ExactMatches(candidates, before);
-        var grantsAfter = DirectoryGroupPrincipal.ExactMatches(candidates, after);
+        var parents = await LoadFolderParentsAsync(db, ct);
+        return Compare(grants, parents, userId, authority, oldGroups, newGroups, oldGlobalRole, newGlobalRole);
+    }
+
+    public static Task<Dictionary<Guid, Guid?>> LoadFolderParentsAsync(NodePilotDbContext db, CancellationToken ct) =>
+        db.SharedWorkflowFolders.AsNoTracking()
+            .ToDictionaryAsync(folder => folder.Id, folder => folder.ParentFolderId, ct);
+
+    /// <summary>
+    /// The same comparison over loaded data, for callers that compare many users.
+    /// <paramref name="grants"/> may contain grants of other users and groups.
+    /// </summary>
+    public static DirectoryGrantChange Compare(
+        IReadOnlyCollection<SharedFolderPermission> grants,
+        Dictionary<Guid, Guid?> parents,
+        Guid userId,
+        string authority,
+        IReadOnlyCollection<string> oldGroups,
+        IReadOnlyCollection<string> newGroups,
+        UserRole oldGlobalRole,
+        UserRole newGlobalRole)
+    {
+        var userKey = userId.ToString("D");
+        var candidates = grants
+            .Where(grant => grant.PrincipalType != FolderPrincipalType.User
+                         || string.Equals(grant.PrincipalKey, userKey, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var grantsBefore = DirectoryGroupPrincipal.ExactMatches(candidates, ToPrincipals(authority, oldGroups));
+        var grantsAfter = DirectoryGroupPrincipal.ExactMatches(candidates, ToPrincipals(authority, newGroups));
         if (grantsBefore.Select(grant => grant.Id).ToHashSet()
             .SetEquals(grantsAfter.Select(grant => grant.Id)))
             return default;
 
-        var parents = await db.SharedWorkflowFolders.AsNoTracking()
-            .ToDictionaryAsync(folder => folder.Id, folder => folder.ParentFolderId, ct);
         var changed = false;
         var reduced = false;
         // A role can only change on or below a folder that carries one of these grants, and a
         // change below always shows on the granted folder too.
-        foreach (var folderId in candidates.Select(grant => grant.FolderId).Distinct())
+        foreach (var folderId in grantsBefore.Concat(grantsAfter).Select(grant => grant.FolderId).Distinct())
         {
             var oldRole = EffectiveRole(folderId, grantsBefore, parents, HighestUsableRole(oldGlobalRole));
             var newRole = EffectiveRole(folderId, grantsAfter, parents, HighestUsableRole(newGlobalRole));

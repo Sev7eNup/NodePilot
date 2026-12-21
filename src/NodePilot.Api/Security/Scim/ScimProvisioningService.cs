@@ -664,30 +664,47 @@ public sealed partial class ScimProvisioningService(
             .Any(mapping => string.Equals(mapping.GroupId, changedGroup, StringComparison.Ordinal));
         var authorizationGroupChanged = accessGroupChanged || roleGroupChanged;
         // Folder grants are authorization too, even when the group grants no global role.
-        // Use the full membership delta, not only the fresh global-authorization snapshot:
-        // existing folder subscriptions may still have been authorized by an older membership.
         var authority = GetAuthority();
         var folderGroupChanged = await db.SharedFolderPermissions.AsNoTracking().AnyAsync(
             grant => grant.PrincipalType == FolderPrincipalType.Group
                      && grant.PrincipalAuthority == authority
                      && grant.PrincipalKey == changedGroup, ct);
+        // Loaded once, because a group can have thousands of members.
+        List<SharedFolderPermission> folderGrants = [];
+        Dictionary<Guid, Guid?> folderParents = [];
+        if (folderGroupChanged)
+        {
+            folderGrants = await db.SharedFolderPermissions.AsNoTracking()
+                .Where(grant => grant.PrincipalType == FolderPrincipalType.User
+                             || grant.PrincipalAuthority == authority)
+                .ToListAsync(ct);
+            folderParents = await DirectoryGrantChange.LoadFolderParentsAsync(db, ct);
+        }
+
         foreach (var user in users)
         {
             var groups = membershipsBefore.GetValueOrDefault(user.Id) ?? [];
-            var hadMembership = groups.Contains(changedGroup);
+            var hadAccess = groups.Overlaps(oidcOptions.Value.AllowedGroupIds);
+            var wasMember = previousMemberIds.Contains(user.Id);
+            var isMember = newMemberIds.Contains(user.Id);
+            // The previous membership counts even when it is no longer fresh: open folder
+            // subscriptions may still have been authorized by it.
+            var folderGroupsBefore = wasMember ? groups.Append(changedGroup).ToHashSet() : groups.ToHashSet();
             groups.Remove(changedGroup);
-            if (newMemberIds.Contains(user.Id)) groups.Add(changedGroup);
+            if (isMember) groups.Add(changedGroup);
+            var hasAccess = groups.Overlaps(oidcOptions.Value.AllowedGroupIds);
             var role = OidcIdentityMapper.ResolveRole(groups, oidcOptions.Value.GlobalRoleMappings);
             postRoles[user.Id] = role;
-            var isMember = newMemberIds.Contains(user.Id);
-            if (user.Role != role
-                || authorizationGroupChanged
-                   && hadMembership != isMember
-                || folderGroupChanged
-                   && previousMemberIds.Contains(user.Id) != isMember)
+            // An administrator reaches every folder, so folder grants do not matter then.
+            var folderAccess = folderGroupChanged && wasMember != isMember && role != UserRole.Admin
+                ? DirectoryGrantChange.Compare(
+                    folderGrants, folderParents, user.Id, authority!, folderGroupsBefore, groups, user.Role, role)
+                : default;
+            // Another group can grant the same, so compare what the user may do, not the membership.
+            if (user.Role != role || hadAccess != hasAccess || folderAccess.Changed)
             {
                 changedUsers.Add(user.Id);
-                if (role < user.Role || (hadMembership || previousMemberIds.Contains(user.Id)) && !isMember)
+                if (role < user.Role || hadAccess && !hasAccess || folderAccess.Reduced)
                     reducedUsers.Add(user.Id);
             }
         }
