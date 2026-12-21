@@ -1,11 +1,11 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packager } from '@electron/packager';
 import { assertPackageBoundary } from './assert-package-boundary.mjs';
 import {
   assertElectronRuntimeVersion,
   readPinnedElectronVersion,
 } from './assert-electron-runtime-version.mjs';
+import { packager } from './electron-packager.mjs';
 import { hardenElectronFuses } from './harden-electron-fuses.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
