@@ -28,6 +28,7 @@
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" />
     <!-- MCP client for the stdio-process smoke test (spike). -->
     <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 
   <ItemGroup>
