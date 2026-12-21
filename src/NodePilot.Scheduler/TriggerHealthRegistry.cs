@@ -35,7 +35,8 @@ public sealed class TriggerHealthRegistry
             // measures, and restamping it on every retry would pin that number near zero forever.
             (_, existing) => existing with { Reason = reason, ConsecutiveFailures = consecutiveFailures });
 
-    public void MarkHealthy(string key) => _unhealthy.TryRemove(key, out _);
+    /// <summary>Returns true when the trigger was marked unhealthy until now.</summary>
+    public bool MarkHealthy(string key) => _unhealthy.TryRemove(key, out _);
 
     /// <summary>Drops everything — used when this node stops owning triggers at all (leadership
     /// loss, shutdown).</summary>
@@ -47,8 +48,8 @@ public sealed class TriggerHealthRegistry
 /// <param name="Reason">Operator-facing diagnostic — the source's fault reason or the registration
 /// error.</param>
 /// <param name="SinceUtc">When this trigger first went unhealthy, not when it last failed.</param>
-/// <param name="ConsecutiveFailures">Failed registration attempts so far; 0 while it has been
-/// evicted but not yet retried.</param>
+/// <param name="ConsecutiveFailures">Failed registration attempts so far; 0 while a first start is
+/// still running.</param>
 public sealed record TriggerHealthEntry(
     Guid WorkflowId,
     string NodeId,

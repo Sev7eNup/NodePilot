@@ -1174,11 +1174,9 @@ public class FileWatcherTriggerSourceTests
     }
 
     [Fact]
-    public async Task StartAsync_TakesTheBaselineBeforeArming_SoALiveFileIsStillSeen()
+    public async Task StartAsync_FileCreatedAfterStart_IsDeliveredAndNotPartOfTheBaseline()
     {
-        // The baseline has to predate arming. Captured afterwards, a file landing in the
-        // arm-to-publish window would be folded into the baseline while the identity guard still
-        // drops its event — and nothing would ever deliver it. Asserted on the delivery rather
+        // Asserted on the delivery rather
         // than on the snapshot: an accepted delivery folds the path into the snapshot too, so
         // reading the snapshot races the watcher.
         using var tempDir = new TempDirectory();
@@ -1497,17 +1495,17 @@ public class FileWatcherTriggerSourceTests
     }
 
     /// <summary>
-    /// Runs <paramref name="report"/> once inside the next snapshot scan, while reconciliation holds
-    /// the delivery gate, so the watcher's delivery queues behind it.
+    /// Runs <paramref name="report"/> once inside the next snapshot scan, so the watcher and the
+    /// scan both see the change.
     /// </summary>
     private static void ReportDuringNextScan(FileWatcherTriggerSource source, Action report)
     {
         var scan = source.SnapshotFiles;
         var reported = 0;
-        source.SnapshotFiles = (directory, filter, includeSubdirectories) =>
+        source.SnapshotFiles = (directory, filter, includeSubdirectories, ct) =>
         {
             if (Interlocked.Exchange(ref reported, 1) == 0) report();
-            return scan(directory, filter, includeSubdirectories);
+            return scan(directory, filter, includeSubdirectories, ct);
         };
     }
 

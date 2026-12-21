@@ -137,6 +137,10 @@ Shares ohne sicher ableitbaren Zielpfad werden bei `AllowSystemPaths=false` abge
 expliziten Systempfad-Freigabe bleiben sie nutzbar. Shares anderer Rechner bleiben unverändert
 unterstützt.
 
+### Große oder langsame Verzeichnisse
+
+NodePilot liest das Verzeichnis beim Start einmal ein und vergleicht es danach in regelmäßigen Abständen. Dauert der erste Durchlauf länger als einige Sekunden, läuft er im Hintergrund weiter; Dateien, die währenddessen eintreffen, starten den Workflow, sobald er fertig ist. Bis dahin gilt der Trigger im Alerting als nicht registriert. Treffen in diesem ersten Durchlauf so viele Dateien ein, dass Windows Benachrichtigungen verwirft, gelten die betroffenen Dateien als bereits vorhanden und starten nichts. Ein langsamer späterer Vergleich unterbricht die Überwachung nicht.
+
 ### Verhalten bei unerreichbarem Verzeichnis
 
 Wird das überwachte Verzeichnis unerreichbar — etwa weil eine Netzwerkfreigabe durch einen Neustart oder eine gelöschte Freigabe wegfällt — erkennt NodePilot das und versucht die Überwachung regelmäßig neu aufzubauen. Die Abstände wachsen dabei bis auf fünf Minuten. Sobald das Verzeichnis wieder erreichbar ist, läuft die Überwachung selbsttätig weiter; ein Neustart oder ein manueller Eingriff ist nicht nötig.

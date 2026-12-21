@@ -135,6 +135,10 @@ example `C:\` with subdirectories enabled). Named local shares with no safely de
 are rejected when `AllowSystemPaths=false`; with the explicit system-path permission they remain
 usable. Shares on other machines remain supported unchanged.
 
+### Large or slow directories
+
+NodePilot reads the directory once at the start and compares it again at regular intervals. If the first pass takes longer than a few seconds, it continues in the background; files that arrive in the meantime start the workflow as soon as it has finished. Until then the trigger counts as not registered in alerting. If so many files arrive during this first pass that Windows drops notifications, the affected files count as already present and start nothing. A slow later comparison does not interrupt the watch.
+
 ### Behaviour when the directory becomes unreachable
 
 If the watched directory becomes unreachable — for example because a network share disappears through a reboot or a deleted share — NodePilot detects that and tries to re-establish the watch periodically. The intervals grow up to five minutes. As soon as the directory is reachable again, the watch continues by itself; no restart or manual intervention is needed.

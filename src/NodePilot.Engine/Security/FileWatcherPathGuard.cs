@@ -105,7 +105,8 @@ public static class FileWatcherPathGuard
     public static IReadOnlyList<string> EnumerateFilesReparseFree(
         string root,
         string searchPattern,
-        bool includeSubdirectories)
+        bool includeSubdirectories,
+        CancellationToken ct = default)
     {
         var files = new List<string>();
         WalkReparseFree(
@@ -115,23 +116,16 @@ public static class FileWatcherPathGuard
             {
                 if (MatchesSearchPattern(searchPattern, Path.GetFileName(path)))
                     files.Add(path);
-            });
+            },
+            ct);
         return files;
     }
-
-    /// <summary>
-    /// Preflights the subtree used by <see cref="FileSystemWatcher.IncludeSubdirectories"/>.
-    /// This prevents a pre-existing child junction from extending a configured watched root.
-    /// A concurrent link creation/rename after the walk remains an OS-level race; emitted event
-    /// paths are revalidated by the scheduler before dispatch as a second line of defence.
-    /// </summary>
-    public static void ValidateReparseFreeSubtree(string root) =>
-        WalkReparseFree(root, includeSubdirectories: true, onFile: null);
 
     private static void WalkReparseFree(
         string root,
         bool includeSubdirectories,
-        Action<string>? onFile)
+        Action<string> onFile,
+        CancellationToken ct)
     {
         RejectWindowsDeviceNamespace(root, "directory");
         _ = PathGuard.ResolveLocalFinalPath(Path.GetFullPath(root));
@@ -146,6 +140,7 @@ public static class FileWatcherPathGuard
             foreach (var entry in Directory.EnumerateFileSystemEntries(
                          directory, "*", SearchOption.TopDirectoryOnly))
             {
+                ct.ThrowIfCancellationRequested();
                 FileAttributes attributes;
                 try { attributes = File.GetAttributes(entry); }
                 // The entry was removed between enumeration and inspection.
@@ -171,7 +166,7 @@ public static class FileWatcherPathGuard
                     continue;
                 }
 
-                onFile?.Invoke(entry);
+                onFile(entry);
             }
         }
     }

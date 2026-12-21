@@ -359,6 +359,7 @@ public class TriggerOrchestratorReconcileTests : IAsyncDisposable
         public TriggerHealth HealthValue = TriggerHealth.Healthy;
         public bool ThrowOnHealthRead;
         public bool ThrowOnStart;
+        public bool IsStarting { get; set; }
         public int DisposeCount;
         public int StartCount;
 
@@ -379,6 +380,17 @@ public class TriggerOrchestratorReconcileTests : IAsyncDisposable
             DisposeCount++;
             return ValueTask.CompletedTask;
         }
+    }
+
+    /// <summary>Moves every pending retry into the past, instead of waiting out the backoff.</summary>
+    private void ExpireBackoff()
+    {
+        var backoff = (System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime, int, string)>)
+            typeof(TriggerOrchestrator)
+                .GetField("_backoff", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(_orchestrator)!;
+        foreach (var (key, (_, failures, hash)) in backoff)
+            backoff[key] = (DateTime.MinValue, failures, hash);
     }
 
     /// <summary>Substitutes the source factory and records every instance it hands out.</summary>
@@ -411,6 +423,68 @@ public class TriggerOrchestratorReconcileTests : IAsyncDisposable
         created.Should().HaveCount(2);
         created[1].StartCount.Should().Be(1);
         created[1].DisposeCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SyncAsync_FaultWhileStillStarting_BacksOffAndStaysUnhealthyUntilAStartFinishes()
+    {
+        var created = new List<FakeTriggerSource>();
+        _orchestrator.SourceFactory = _ =>
+        {
+            var src = new FakeTriggerSource { IsStarting = true };
+            created.Add(src);
+            return src;
+        };
+        await InsertWorkflowAsync(DefinitionWithSchedule("trg1", "0 0/1 * * * ?"));
+
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().ContainSingle().Which.ConsecutiveFailures.Should().Be(0);
+        created[0].HealthValue = TriggerHealth.Faulted("first scan failed");
+        await _orchestrator.SyncAsync(CancellationToken.None);
+
+        created.Should().ContainSingle("a failed start is retried with backoff, not in the same pass");
+        created[0].DisposeCount.Should().Be(1);
+        var entry = _healthRegistry.Snapshot().Should().ContainSingle().Subject;
+        entry.Reason.Should().Contain("first scan failed");
+        entry.ConsecutiveFailures.Should().Be(1);
+
+        ExpireBackoff();
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        created.Should().HaveCount(2);
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().ContainSingle("the second start has not finished yet")
+            .Which.ConsecutiveFailures.Should().Be(1);
+
+        created[1].HealthValue = TriggerHealth.Faulted("first scan failed");
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().ContainSingle().Which.ConsecutiveFailures.Should().Be(2);
+
+        ExpireBackoff();
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        created[2].IsStarting = false;
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().BeEmpty();
+        created[2].DisposeCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SyncAsync_SlowStart_IsReportedAsNotRegisteredUntilItHasFinished()
+    {
+        FakeTriggerSource? source = null;
+        _orchestrator.SourceFactory = _ => source = new FakeTriggerSource { IsStarting = true };
+        await InsertWorkflowAsync(DefinitionWithSchedule("trg1", "0 0/1 * * * ?"));
+
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().ContainSingle()
+            .Which.Reason.Should().Contain("start is still running");
+
+        source!.IsStarting = false;
+        await _orchestrator.SyncAsync(CancellationToken.None);
+
+        _healthRegistry.Snapshot().Should().BeEmpty();
+        source.StartCount.Should().Be(1);
+        source.DisposeCount.Should().Be(0, "a slow start is no reason to start again");
     }
 
     [Fact]
