@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using NodePilot.Core.Net;
+using NodePilot.Engine.Activities;
 using NodePilot.Engine.Options;
 
 namespace NodePilot.Engine.Security;
@@ -106,7 +107,12 @@ public sealed class RestApiHttpClientProvider
             return _httpClientFactory.CreateClient("NodePilot");
 
         var handler = ResolveOverrideHandler(stepConfig, mode);
-        return new HttpClient(handler, disposeHandler: false);
+        var client = new HttpClient(handler, disposeHandler: false);
+        // The step enforces timeoutSeconds itself; HttpClient's 100 s default must not cut a longer
+        // one short. A step without timeoutSeconds keeps that default.
+        if (stepConfig.GetOptionalPositiveInt("timeoutSeconds") is not null)
+            client.Timeout = Timeout.InfiniteTimeSpan;
+        return client;
     }
 
     /// <summary>

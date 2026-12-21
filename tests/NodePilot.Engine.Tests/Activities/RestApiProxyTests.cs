@@ -138,6 +138,26 @@ public class RestApiProxyTests : IDisposable
         webProxy!.Address.Should().Be(new Uri("http://proxy.other:3128"));
     }
 
+    [Theory]
+    [InlineData("{\"proxyMode\":\"direct\",\"timeoutSeconds\":300}")]
+    [InlineData("{\"proxyMode\":\"custom\",\"proxyAddress\":\"http://proxy.corp:8080\",\"timeoutSeconds\":300}")]
+    public void GetClient_OverrideProxyModeWithTimeoutSeconds_LeavesTheDeadlineToTheStep(string step)
+    {
+        using var client = CreateProvider().GetClient(ParseConfig(step));
+
+        client.Timeout.Should().Be(Timeout.InfiniteTimeSpan);
+    }
+
+    [Theory]
+    [InlineData("{\"proxyMode\":\"direct\"}")]
+    [InlineData("{\"proxyMode\":\"custom\",\"proxyAddress\":\"http://proxy.corp:8080\"}")]
+    public void GetClient_OverrideProxyModeWithoutTimeoutSeconds_KeepsTheDefaultTimeout(string step)
+    {
+        using var client = CreateProvider().GetClient(ParseConfig(step));
+
+        client.Timeout.Should().Be(TimeSpan.FromSeconds(100));
+    }
+
     [Fact]
     public void StepProxyMode_Custom_MissingAddress_Throws()
     {
