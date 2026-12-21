@@ -1,4 +1,5 @@
 import { FuseV1Options } from '@electron/fuses';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -54,6 +55,20 @@ describe('desktop runtime dependency contract', () => {
     expect(lock.packages['node_modules/@electron-internal/extract-zip'].version).toBe('1.0.11');
     expect(lock.packages['node_modules/@electron-forge/cli']).toBeUndefined();
     expect(lock.packages['node_modules/extract-zip']).toBeUndefined();
+  });
+
+  it('loads the packager with the patched plist', () => {
+    const lock = readJson<PackageLock>('../package-lock.json');
+    const packagerModule = new URL('../scripts/electron-packager.mjs', import.meta.url).href;
+
+    const loaded = execFileSync(
+      process.execPath,
+      ['--input-type=module', '--eval', `const m = await import('${packagerModule}'); console.log(typeof m.packager);`],
+      { encoding: 'utf8' },
+    );
+
+    expect(lock.packages['node_modules/plist'].version).toBe('5.2.2');
+    expect(loaded.trim()).toBe('function');
   });
 
   it('validates the packaged runtime version after packager returns', () => {
