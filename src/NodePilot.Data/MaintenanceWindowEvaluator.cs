@@ -30,6 +30,12 @@ public sealed class MaintenanceWindowEvaluator : IMaintenanceWindowEvaluator
 
     private volatile Snapshot _snapshot = Snapshot.Empty;
 
+    // Refreshes can overlap: the interval loop and an administrator's save. Each one takes a
+    // number before it reads, and a result older than the published one is dropped.
+    private readonly object _gate = new();
+    private long _lastStarted;
+    private long _lastPublished;
+
     public MaintenanceWindowEvaluator(
         IServiceScopeFactory scopeFactory,
         ILogger<MaintenanceWindowEvaluator> logger)
@@ -111,6 +117,8 @@ public sealed class MaintenanceWindowEvaluator : IMaintenanceWindowEvaluator
 
     public async Task RefreshAsync(CancellationToken ct)
     {
+        var started = Interlocked.Increment(ref _lastStarted);
+
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NodePilotDbContext>();
 
@@ -171,7 +179,12 @@ public sealed class MaintenanceWindowEvaluator : IMaintenanceWindowEvaluator
                 tz, folderTargets, workflowTargets));
         }
 
-        _snapshot = new Snapshot(compiled, folderParents);
+        lock (_gate)
+        {
+            if (started < _lastPublished) return;
+            _lastPublished = started;
+            _snapshot = new Snapshot(compiled, folderParents);
+        }
     }
 
     // ---- matching ----

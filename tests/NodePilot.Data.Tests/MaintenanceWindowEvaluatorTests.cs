@@ -1,4 +1,7 @@
+using System.Data.Common;
 using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Core.Enums;
@@ -563,5 +566,67 @@ public class MaintenanceWindowEvaluatorTests
             .Should().ContainSingle(w => w.Name == "CronBadge" && w.ActiveNow);
         ev.GetWindowsAffecting(Guid.NewGuid(), Guid.NewGuid(), outside)
             .Should().ContainSingle(w => w.Name == "CronBadge" && !w.ActiveNow);
+    }
+
+    // Hands out one context per refresh, so two refreshes can overlap.
+    private sealed class QueuedContextScopeFactory(params NodePilotDbContext[] contexts) : IServiceScopeFactory
+    {
+        private readonly Queue<NodePilotDbContext> _contexts = new(contexts);
+        public IServiceScope CreateScope() => new SingleContextScopeFactory(_contexts.Dequeue());
+    }
+
+    // Holds a refresh between its window query and its folder query: it has read the old windows
+    // but has not published them yet.
+    private sealed class HoldFolderQuery : DbCommandInterceptor
+    {
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("SharedWorkflowFolders", StringComparison.Ordinal))
+            {
+                Reached.TrySetResult();
+                await Release.Task;
+            }
+            return result;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefreshAsync_OlderRefreshFinishesAfterTheSave_KeepsTheSavedWindows(bool windowAdded)
+    {
+        var (connection, db) = TestDbFactory.CreateWithConnection();
+        await using var ownedConnection = connection;
+        await using var ownedDb = db;
+        var now = new DateTime(2026, 6, 3, 23, 0, 0, DateTimeKind.Utc);
+        var window = Weekly("Nightly", MaintenanceMode.Blackout, DayBit(now.DayOfWeek), 22 * 60, 23 * 60 + 30,
+            enabled: !windowAdded);
+        db.MaintenanceWindows.Add(window);
+        await db.SaveChangesAsync();
+
+        var hold = new HoldFolderQuery();
+        await using var slowDb = new NodePilotDbContext(new DbContextOptionsBuilder<NodePilotDbContext>()
+            .UseSqlite(connection).AddInterceptors(hold).Options);
+        await using var fastDb = new NodePilotDbContext(new DbContextOptionsBuilder<NodePilotDbContext>()
+            .UseSqlite(connection).Options);
+        var evaluator = new MaintenanceWindowEvaluator(
+            new QueuedContextScopeFactory(slowDb, fastDb), NullLogger<MaintenanceWindowEvaluator>.Instance);
+
+        var intervalRefresh = evaluator.RefreshAsync(CancellationToken.None);
+        await hold.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        window.IsEnabled = windowAdded;
+        await db.SaveChangesAsync();
+        await evaluator.RefreshAsync(CancellationToken.None);
+
+        hold.Release.SetResult();
+        await intervalRefresh.WaitAsync(TimeSpan.FromSeconds(30));
+
+        evaluator.Evaluate(Guid.NewGuid(), Guid.NewGuid(), now).Blocked.Should().Be(windowAdded);
     }
 }
