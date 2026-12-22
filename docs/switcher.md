@@ -57,7 +57,7 @@ After the target services are running:
 
 - NodePilot permanently enables every listed workflow, disables every unlisted workflow, cancels
   running or pending executions of unlisted workflows, and then verifies that the enabled set
-  exactly matches the allowlist. A single live operations snapshot identifies which unlisted
+  exactly matches the allowlist. This covers every workflow, also on servers with more than 500. A single live operations snapshot identifies which unlisted
   workflows actually have active executions; inactive workflows no longer cause one redundant
   `cancel-all` process each. The switcher uses `np.exe` and its DPAPI-protected named session;
   the profile therefore needs an Admin or Operator login with access to every workflow.
