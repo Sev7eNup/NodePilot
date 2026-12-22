@@ -55,6 +55,13 @@ three stages, released in full once. [ADR 0017](adr/0017-parallel-team-delegatio
 adds parallel delegation bundles and live team hints; nested teams and
 resumption after restart remain excluded. Implemented and on `main` (`AiAgentActivity`, `AiAgentTeamActivity`).
 
+### File watcher: select several events (decided 2026-12-23)
+
+`fileWatcherTrigger` takes one event or all of them. Let users combine created, changed, deleted and
+renamed, as SCOrch's file monitors do. Affects the running trigger, the node's test run, the designer
+field, the config reference and the docs; existing workflows keep their single value. The SCOrch import
+then carries a combination over exactly instead of falling back to `any`.
+
 ### Browser demo entry (decided 2026-12-02, scheduled later)
 
 The demo at `/demo/` is the second-largest entry to the website after the home pages, but most visitors

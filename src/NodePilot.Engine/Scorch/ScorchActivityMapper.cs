@@ -1,6 +1,8 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using NodePilot.Core.Activities;
+using NodePilot.Core.Triggers;
 
 namespace NodePilot.Engine.Scorch;
 
@@ -73,7 +75,7 @@ internal static class ScorchActivityMapper
         ["Search and Replace Text"] = (_, p) => BuildTextFileEdit(p, "replace"),
         ["Restart System"] = (_, p) => BuildPowerManagement(p),
         ["Query WMI"] = (_, p) => BuildWmiQuery(p),
-        ["Monitor Folder"] = (_, p) => BuildFileWatcher(p),
+        ["Monitor Folder"] = (_, p) => BuildFolderWatcher(p),
         ["Monitor Event Log"] = (_, p) => BuildEventLogTrigger(p),
         ["Get Service Status"] = (_, p) => BuildService(p, forceAction: "status"),
     };
@@ -680,12 +682,13 @@ internal static class ScorchActivityMapper
     private static Mapping BuildFileWatcher(Dictionary<string, string> p)
     {
         var (watchType, narrowed) = MapWatchType(p);
-        return new Mapping(
+        var (filter, unsupported) = ExtractFileFilter(p);
+        var mapping = new Mapping(
             ActivityType: "fileWatcherTrigger",
             Config: new()
             {
                 ["directory"] = FirstNonEmpty(p, "Path", "DirectoryToMonitor", "Directory"),
-                ["filter"] = ExtractFileFilter(p),
+                ["filter"] = filter,
                 ["watchType"] = watchType,
                 ["includeSubdirectories"] = ParseBool(p, "IncludeSubFolders", ParseBool(p, "IncludeSubfolders", false)),
             },
@@ -693,33 +696,117 @@ internal static class ScorchActivityMapper
                 ? "SCOrch watched several file events at once; NodePilot's fileWatcherTrigger takes a " +
                   "single watchType, so this was imported as 'any'."
                 : null);
+        return DisableWhenIncomplete(mapping, unsupported);
     }
 
     /// <summary>
-    /// SCOrch keeps the file filter in a nested <c>&lt;Filters&gt;</c> XML document rather than in
-    /// a
-    /// plain string, so a flat property read returns the concatenated markup.
+    /// SCOrch folder monitors wait for a number of files or a total size. fileWatcherTrigger only
+    /// knows single file events, so without an explicit file event the node stays disabled.
     /// </summary>
-    private static string ExtractFileFilter(Dictionary<string, string> p)
+    private static Mapping BuildFolderWatcher(Dictionary<string, string> p)
+    {
+        var mapping = BuildFileWatcher(p);
+        return FileEventKeys.Any(key => ParseBool(p, key, false))
+            ? mapping
+            : DisableWhenIncomplete(mapping, ["the number of files or total size to wait for"]);
+    }
+
+    /// <summary>
+    /// Keeps a monitor whose conditions could not all be translated, but disabled: enabled, it would
+    /// start the workflow for events the runbook ignored.
+    /// </summary>
+    private static Mapping DisableWhenIncomplete(Mapping mapping, IReadOnlyCollection<string> unsupported)
+    {
+        if (unsupported.Count == 0) return mapping;
+        var note = $"these SCOrch conditions have no counterpart in {mapping.ActivityType}: " +
+                   $"{string.Join("; ", unsupported)}. The trigger was imported disabled, because it would " +
+                   "react to more events than the runbook did. Check its settings, then enable the node.";
+        return mapping with
+        {
+            Disabled = true,
+            Note = mapping.Note is null ? note : $"{mapping.Note} Also, {note}",
+        };
+    }
+
+    private sealed record MonitorFilter(string Field, string Test, string Value)
+    {
+        public string Describe() => string.Join(' ', new[] { Field, Test, $"'{Value}'" }.Where(part => part.Length > 0));
+    }
+
+    /// <summary>
+    /// Reads the conditions of a monitor. SCOrch keeps them in a nested <c>&lt;Filters&gt;</c> XML
+    /// document, and the runbook starts only when all of them match. Null when it is unreadable.
+    /// </summary>
+    private static List<MonitorFilter>? ReadMonitorFilters(Dictionary<string, string> p)
+    {
+        var raw = FirstNonEmpty(p, "Filters");
+        if (raw.Length == 0) return [];
+        try
+        {
+            var document = XElement.Parse(raw);
+            var filters = document.DescendantsAndSelf()
+                .Where(element => element.Elements().Any(child =>
+                    child.Name.LocalName is "FieldId" or "Test" or "FilterValue"))
+                .Select(entry => new MonitorFilter(
+                    FilterMarker.Replace(entry.Element("FieldId")?.Value ?? "", "").Trim(),
+                    (entry.Element("Test")?.Value ?? "").Trim(),
+                    (entry.Element("FilterValue")?.Value ?? "").Trim()))
+                .Where(filter => filter.Field.Length > 0 || filter.Value.Length > 0)
+                .ToList();
+            // Content without a recognised filter means a layout that is not known here.
+            return filters.Count == 0 && !string.IsNullOrWhiteSpace(document.Value) ? null : filters;
+        }
+        catch (System.Xml.XmlException)
+        {
+            return null;
+        }
+    }
+
+    // SCOrch wraps field names in \`~F/ markers.
+    private static readonly Regex FilterMarker =
+        new(@"\\?`~F/", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    private static (string Filter, List<string> Unsupported) ExtractFileFilter(Dictionary<string, string> p)
     {
         var direct = FirstNonEmpty(p, "FileFilter", "Filter");
-        if (direct.Length > 0) return direct;
+        if (ReadMonitorFilters(p) is not { } filters)
+            return (direct.Length > 0 ? direct : "*", ["a filter that could not be read"]);
 
-        var raw = FirstNonEmpty(p, "Filters");
-        if (raw.Length > 0 && raw.Contains('<'))
+        var pattern = direct.Length > 0 ? direct : null;
+        var unsupported = new List<string>();
+        foreach (var filter in filters)
         {
-            try
-            {
-                var value = XElement.Parse(raw).Descendants("FilterValue").FirstOrDefault()?.Value;
-                if (!string.IsNullOrWhiteSpace(value)) return value;
-            }
-            catch (System.Xml.XmlException)
-            {
-                // Not parseable as XML — fall through to the catch-all filter.
-            }
+            var candidate = ToFilePattern(filter);
+            // fileWatcherTrigger takes one pattern, so a second one cannot be added.
+            if (candidate is null || (pattern is not null && pattern != candidate))
+                unsupported.Add(filter.Describe());
+            else
+                pattern = candidate;
         }
-        return "*";
+        return (pattern ?? "*", unsupported);
     }
+
+    private static string? ToFilePattern(MonitorFilter filter)
+    {
+        if (filter.Value.Length == 0
+            || filter.Field.ToLowerInvariant() is not ("" or "filename" or "filenameext" or "file name"))
+            return null;
+        if (filter.Test.ToLowerInvariant() is "" or "matches pattern") return filter.Value;
+
+        // The other tests compare text literally, which a pattern cannot express for * and ?.
+        if (filter.Value.IndexOfAny(['*', '?']) >= 0) return null;
+        return filter.Test.ToLowerInvariant() switch
+        {
+            "equals" => filter.Value,
+            "contains" => $"*{filter.Value}*",
+            "starts with" => $"{filter.Value}*",
+            "ends with" => $"*{filter.Value}",
+            _ => null,
+        };
+    }
+
+    private static readonly string[] FileEventKeys =
+        ["NotifyIfCreated", "NotifyIfChanged", "NotifyIfDeleted", "NotifyIfRenamed"];
 
     private static (string WatchType, bool Narrowed) MapWatchType(Dictionary<string, string> p)
     {
@@ -865,16 +952,59 @@ internal static class ScorchActivityMapper
                 ["namespace"] = FirstNonEmpty(p, "Namespace", "WmiNamespace"),
             });
 
-    private static Mapping BuildEventLogTrigger(Dictionary<string, string> p) =>
-        new(
-            ActivityType: "eventLogTrigger",
-            Config: new()
-            {
-                ["logName"] = FirstNonEmpty(p, "LogName", "EventLog") is var l && l.Length > 0 ? l : "Application",
-                ["source"] = FirstNonEmpty(p, "Source", "EventSource"),
-                ["entryType"] = FirstNonEmpty(p, "EntryType", "Level", "Type"),
-                ["messagePattern"] = FirstNonEmpty(p, "Description", "MessagePattern"),
-            });
+    private static Mapping BuildEventLogTrigger(Dictionary<string, string> p)
+    {
+        var config = new Dictionary<string, object?>
+        {
+            ["logName"] = FirstNonEmpty(p, "LogName", "EventLog") is var l && l.Length > 0 ? l : "Application",
+            ["source"] = FirstNonEmpty(p, "Source", "EventSource"),
+            ["entryType"] = FirstNonEmpty(p, "EntryType", "Level", "Type"),
+            ["messagePattern"] = FirstNonEmpty(p, "Description", "MessagePattern"),
+        };
+        var unsupported = new List<string>();
+        // The trigger ignores an entry type it does not know and would then react to every type.
+        if (config["entryType"] is string { Length: > 0 } entryType
+            && EventLogTriggerSettings.ParseEntryType(entryType) is null)
+            unsupported.Add($"entry type '{entryType}'");
+
+        var eventId = FirstNonEmpty(p, "EventID");
+        var filters = eventId.Length > 0 ? [new MonitorFilter("EventID", "equals", eventId)] : new List<MonitorFilter>();
+        if (ReadMonitorFilters(p) is { } nested) filters.AddRange(nested);
+        else unsupported.Add("a filter that could not be read");
+
+        foreach (var filter in filters)
+        {
+            // eventLogTrigger has one value per field, so a second, different one cannot be added.
+            if (ToEventLogSetting(filter) is not var (key, value)
+                || (config.TryGetValue(key, out var existing) && !IsBlank(existing) && !Equals(existing, value)))
+                unsupported.Add(filter.Describe());
+            else
+                config[key] = value;
+        }
+        return DisableWhenIncomplete(new Mapping("eventLogTrigger", config), unsupported);
+    }
+
+    private static (string Key, object Value)? ToEventLogSetting(MonitorFilter filter)
+    {
+        if (filter.Value.Length == 0) return null;
+        var test = filter.Test.ToLowerInvariant();
+        switch (filter.Field.Replace(" ", "").ToLowerInvariant())
+        {
+            case "eventid" when test == "equals"
+                && long.TryParse(filter.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id):
+                return ("eventId", id);
+            case "source" or "eventsource" when test == "equals":
+                return ("source", filter.Value);
+            case "type" or "entrytype" or "eventtype" when test == "equals"
+                && EventLogTriggerSettings.ParseEntryType(filter.Value.Replace(" ", "")) is { } entryType:
+                return ("entryType", entryType.ToString());
+            // A reference to a variable is replaced after this step, so it must not be escaped.
+            case "description" when test == "contains" && !HoldsReference(filter.Value):
+                return ("messagePattern", Regex.Escape(filter.Value));
+            default:
+                return null;
+        }
+    }
 
     private static Mapping BuildXmlQuery(Dictionary<string, string> p)
     {

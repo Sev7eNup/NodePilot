@@ -385,14 +385,14 @@ public sealed class ScorchImporter
         var nodes = new List<object>();
         var nodeIds = new List<string>();
         var positionsById = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
-        var hasActiveTrigger = false;
+        var hasTrigger = false;
         foreach (var (obj, objId, mapping) in mapped)
         {
             var label = obj.Element("Name")?.Value ?? "(unnamed)";
             double x = ParseDouble(obj.Element("PositionX")?.Value);
             double y = ParseDouble(obj.Element("PositionY")?.Value);
-            var disabled = obj.Element("Enabled")?.Value?.Equals("FALSE", StringComparison.OrdinalIgnoreCase) == true
-                           || mapping.Disabled;
+            var disabledInScorch = obj.Element("Enabled")?.Value?.Equals("FALSE", StringComparison.OrdinalIgnoreCase) == true;
+            var disabled = disabledInScorch || mapping.Disabled;
 
             // The hybrids run on the NodePilot host when no target is set, which is silent and
             // surprising if the runbook meant a named server. The strictly-remote types are covered
@@ -404,8 +404,10 @@ public sealed class ScorchImporter
                              "run on the NodePilot host, not on a remote server.");
             }
 
-            if (!disabled && ActivityCatalog.TriggerTypes.Contains(mapping.ActivityType))
-                hasActiveTrigger = true;
+            // A monitor imported disabled is still the runbook's trigger. A manual trigger in its
+            // place would run a workflow that does nothing until the monitor is enabled.
+            if (!disabledInScorch && ActivityCatalog.TriggerTypes.Contains(mapping.ActivityType))
+                hasTrigger = true;
 
             nodeIds.Add(objId.ToString());
             positionsById[objId.ToString()] = (x, y);
@@ -490,7 +492,7 @@ public sealed class ScorchImporter
         }
 
         AddSyntheticTriggerIfMissing(
-            name, hasActiveTrigger, nodes, nodeIds, positionsById, edges, edgeTargets, ref linkIdx, warnings);
+            name, hasTrigger, nodes, nodeIds, positionsById, edges, edgeTargets, ref linkIdx, warnings);
 
         warnings.Add($"'{name}': {mapped.Count} activities, {edges.Count} links. " +
                      $"Heuristic mappings: {heuristicCount}, Placeholder fallbacks: {fallbackCount}.");
@@ -978,7 +980,7 @@ public sealed class ScorchImporter
     }
 
     /// <summary>
-    /// Gives a runbook an explicit entry point when the translation produced no active trigger.
+    /// Gives a runbook an explicit entry point when the translation produced no trigger.
     ///
     /// <para>NodePilot's roots are exclusively enabled trigger nodes; a definition with none yields
     /// zero roots and the execution fails on the spot. SCOrch has no equivalent rule — an invoked
@@ -988,7 +990,7 @@ public sealed class ScorchImporter
     /// </summary>
     private static void AddSyntheticTriggerIfMissing(
         string runbookName,
-        bool hasActiveTrigger,
+        bool hasTrigger,
         List<object> nodes,
         List<string> nodeIds,
         IReadOnlyDictionary<string, (double X, double Y)> positionsById,
@@ -997,7 +999,7 @@ public sealed class ScorchImporter
         ref int linkIdx,
         List<string> warnings)
     {
-        if (hasActiveTrigger || nodes.Count == 0) return;
+        if (hasTrigger || nodes.Count == 0) return;
 
         // Source-less activities are the runbook's real entry points. A runbook whose every node
         // has

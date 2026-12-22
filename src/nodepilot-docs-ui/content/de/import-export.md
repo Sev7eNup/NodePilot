@@ -63,6 +63,13 @@ Was die Übersetzung leistet:
 - **Trigger** — ein Runbook ohne eigenen Trigger (von einem anderen Runbook aufgerufene brauchen
   keinen) bekommt einen manuellen Trigger auf seine Einstiegsaktivitäten. Ohne Trigger-Node hat ein
   NodePilot-Workflow keinen Root und scheitert bei jedem Lauf.
+- **Monitor-Bedingungen** — Filter auf den Dateinamen und auf das Ereignisprotokoll (Ereignis-ID,
+  Quelle, Typ, Beschreibung) werden übernommen, wenn der NodePilot-Trigger dieselbe Bedingung kennt.
+  Gibt es kein Gegenstück, etwa für eine Dateigröße, einen zweiten Namensfilter oder die Dateianzahl,
+  auf die *Monitor Folder* wartet, wird das gemeldet und der Trigger **deaktiviert** importiert.
+  Aktiv würde er den Workflow auch bei Ereignissen starten, die das Runbook ignoriert hat. Prüfe
+  seine Einstellungen und aktiviere dann den Node. Ein Monitor, der mehrere Dateiereignisse zugleich
+  beobachtet, etwa erstellt und geändert, bleibt aktiv, wird auf alle Änderungen gestellt und gemeldet.
 - **Sub-Runbook-Aufrufe** — ein Aufruf wird über den vollen Pfad, den SCOrch speichert, seinem Kind
   zugeordnet. Beide Systeme erlauben gleichnamige Workflows in verschiedenen Ordnern. Der Import
   vergibt dennoch eindeutige Namen und passt die Aufrufer an, damit namensbasierte
