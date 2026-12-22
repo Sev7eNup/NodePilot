@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using NodePilot.Core.Interfaces;
@@ -22,7 +23,11 @@ namespace NodePilot.Engine.Activities;
 /// Every mutation is written to <c>&lt;path&gt;.nodepilot-tmp-&lt;guid&gt;</c> and then
 /// atomically replaces the original while retaining its access-control metadata.
 /// <c>backupSuffix</c> copies the file to a sibling <i>before</i> the mutation, which keeps the
-/// pre-edit content available even after a successful edit.
+/// pre-edit content available even after a successful edit. An edit whose result equals the
+/// current content leaves the file alone.
+///
+/// Edits of the same file run one after another, so no step overwrites what another step wrote
+/// between its read and its write.
 /// </summary>
 public class TextFileEditActivity : BaseRemoteActivity
 {
@@ -31,6 +36,9 @@ public class TextFileEditActivity : BaseRemoteActivity
     // A short marker token keeps the wrapper noise small for tooling that streams step output
     // incrementally (SignalR). PostProcess looks for these exact strings.
     private static readonly PowerShellOperationMarkers ResultMarkers = PowerShellOperation.Markers("TEXTEDIT");
+
+    // Process-wide, because every step gets its own activity instance.
+    private static readonly KeyedGate FileGate = new();
 
     private readonly IConfiguration _config;
 
@@ -61,6 +69,51 @@ public class TextFileEditActivity : BaseRemoteActivity
         : base(sessionFactory, credentialStore, db, engineFactory, config)
     {
         _config = config;
+    }
+
+    public override async Task<ActivityResult> ExecuteAsync(
+        StepExecutionContext context, JsonElement config, CancellationToken ct)
+    {
+        var machine = await ActivityTargetResolver.ResolveMachineAsync(context, _db, ct);
+        var path = config.GetStringOrNull("path");
+        // The base class reports a missing target or path.
+        if (machine is null || string.IsNullOrWhiteSpace(path))
+            return await base.ExecuteAsync(context, config, ct);
+
+        // The wait has the step's own time limit, so an edit that hangs cannot hold this one forever.
+        using var turn = await FileGate.TryEnterAsync(
+            FileKey(machine.Hostname, path),
+            PowerShellOperation.ToTimeSpan(TransportTimeoutSeconds(config)),
+            ct);
+        if (turn is null)
+            return new ActivityResult
+            {
+                Success = false,
+                ErrorOutput = $"Text File Edit: timed out waiting for another edit of '{path}' to finish. The file was not changed.",
+            };
+
+        return await base.ExecuteAsync(context, config, ct);
+    }
+
+    /// <summary>
+    /// Identifies a file on a machine. A DNS name counts by its first label, so the short and the
+    /// full name of a machine mean the same file; loopback addresses and this computer's name are
+    /// one key. Any other IP address or alias counts as a machine of its own.
+    /// </summary>
+    internal static string FileKey(string hostname, string path)
+    {
+        var host = hostname.Trim().TrimEnd('.');
+        if (IPAddress.TryParse(host.Trim('[', ']'), out var address))
+            host = IPAddress.IsLoopback(address) ? "localhost" : address.ToString();
+        else
+            host = host.Split('.')[0];
+        if (string.Equals(host, Environment.MachineName, StringComparison.OrdinalIgnoreCase))
+            host = "localhost";
+
+        // An unusable path is rejected with its own message when the script is built.
+        try { path = Path.GetFullPath(path); }
+        catch (ArgumentException) { }
+        return host + "|" + path;
     }
 
     protected override string BuildScript(JsonElement config, StepExecutionContext context)
@@ -357,6 +410,7 @@ public class TextFileEditActivity : BaseRemoteActivity
                 EncodingName = $detected
                 LineEnding = $ending
                 Text = $text
+                Bytes = $bytes
                 ExistedBefore = $true
             }
         }
@@ -375,10 +429,13 @@ public class TextFileEditActivity : BaseRemoteActivity
         }
 
         function Write-NpFile {
-            param([string]$Path, [string]$Text, [object]$Encoding, [bool]$DryRun)
+            param([string]$Path, [string]$Text, [object]$Encoding, [object]$OriginalBytes, [bool]$DryRun)
             if ($DryRun) { return }
             $tmp = $Path + '.nodepilot-tmp-' + ([guid]::NewGuid().ToString('N'))
-            $bytes = $Encoding.GetPreamble() + $Encoding.GetBytes($Text)
+            [byte[]]$bytes = $Encoding.GetPreamble() + $Encoding.GetBytes($Text)
+            # Nothing to change: replacing the file could only undo what someone else wrote to it.
+            if ($null -ne $OriginalBytes -and
+                [System.Linq.Enumerable]::SequenceEqual([byte[]]$OriginalBytes, $bytes)) { return }
             $existing = [System.IO.File]::Exists($Path)
             try {
                 if ($existing) {
@@ -435,6 +492,7 @@ public class TextFileEditActivity : BaseRemoteActivity
                 EncodingName = if ($__encodingMode -eq 'auto') { 'utf8' } else { $__encodingMode }
                 LineEnding = 'crlf'
                 Text = ''
+                Bytes = $null
                 ExistedBefore = $false
             }
             $__createdHere = $true
@@ -645,7 +703,12 @@ public class TextFileEditActivity : BaseRemoteActivity
             $__result.backupPath = $null
         }
 
-        Write-NpFile -Path $__path -Text $__final -Encoding $__file.Encoding -DryRun $__dryRun
+        # Without a change the file stays as it is, also when writing it back would alter its
+        # bytes (ANSI text, mixed line endings). A requested encoding or line ending still applies.
+        $__convert = $__encodingMode -ne 'auto' -or $__lineEndingMode -ne 'preserve'
+        if (-not $__file.ExistedBefore -or $__changed -gt 0 -or $__convert) {
+            Write-NpFile -Path $__path -Text $__final -Encoding $__file.Encoding -OriginalBytes $__file.Bytes -DryRun $__dryRun
+        }
 
         $__result.summary = if ($__dryRun) {
             "dryRun: " + $__op + " would change " + $__changed + " line(s) in " + $__path

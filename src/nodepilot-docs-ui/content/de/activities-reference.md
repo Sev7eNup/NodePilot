@@ -127,7 +127,7 @@ Jeder Step unterstützt `config.retry` mit `maxAttempts`, `backoff`, `initialDel
 
 ## `textFileEdit`
 
-**Remote.** BOM-aware, atomarer Write (tmp-Datei + `File.Replace`), der die Berechtigungen der Originaldatei beibehält.
+**Remote.** BOM-aware, atomarer Write (tmp-Datei + `File.Replace`), der die Berechtigungen der Originaldatei beibehält. Eine Bearbeitung ohne Änderung lässt die Datei unberührt, außer `encoding` oder `lineEnding` verlangt eine Umwandlung. Bearbeitungen derselben Datei laufen nacheinander, auch über Workflows hinweg; ein Schritt wartet höchstens so lange, wie sein `timeoutSeconds` angibt, und schlägt dann fehl, ohne die Datei zu ändern. Ohne `timeoutSeconds` wartet er, bis er an der Reihe ist. NodePilot erkennt dieselbe Maschine am Hostnamen, nicht aber, wenn ein Schritt den Namen und ein anderer die IP-Adresse verwendet.
 
 - **Config:** `operation` (append/prepend/insert/delete/replace/replaceLine), `path`, `content`, `lineNumber`, `lineRange` (`[from,to]`, Selektor für `delete`), `matchPattern`, `replace`, `useRegex`, `ignoreCase`, `occurrences`, `encoding` (auto/utf8/utf8-bom/utf16le/utf16be/ascii), `lineEnding` (preserve/crlf/lf), `createIfMissing`, `dryRun`, `backupSuffix`, `appendIfMissing`, `appendIfMissingExact` (default `true`), `maxFileSizeMB` (default 50)
 - **Outputs:** `param.operation`, `param.path`, `param.linesBefore`/`linesAfter`/`linesChanged`, `param.encoding`, `param.lineEnding`, `param.backupPath`, `param.dryRun`
