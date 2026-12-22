@@ -27,6 +27,9 @@
     <!-- Force the patched floor over WireMock.Net's transitive Microsoft.AspNetCore.WebUtilities 2.3.0
          (GHSA-6527-9fp8-r4x6). Version central in Directory.Packages.props. -->
     <PackageReference Include="Microsoft.AspNetCore.WebUtilities" />
+    <!-- Force the patched version over the YamlDotNet 18.1.0 that WireMock.Net.OpenApiParser brings in
+         (GHSA-r5w3-c3gf-w53h). Version central in Directory.Packages.props. -->
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 
   <ItemGroup>
