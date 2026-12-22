@@ -164,7 +164,7 @@ Output data:
 
 ## Database
 
-The database trigger checks a SQL query periodically. The value of the first column of the first row serves as the comparison value. The first retrieval establishes the baseline; every later change starts the workflow.
+The database trigger checks a SQL query periodically. The value of the first column of the first row serves as the comparison value. The first retrieval establishes the baseline; every later change starts the workflow. If the workflow cannot be started at that moment, NodePilot keeps the detected change and starts it later, even if the value has changed again in the meantime. A kept change is discarded when NodePilot restarts, another cluster node takes over, or the workflow is disabled or its trigger is changed.
 
 Configurable:
 

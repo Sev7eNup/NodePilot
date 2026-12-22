@@ -258,6 +258,7 @@ public class DatabaseTriggerSettingsTests
             .Should().Be("0x00000000000007D1");
         DatabaseTriggerSettings.FormatSentinel(Array.Empty<byte>()).Should().Be("0x");
         DatabaseTriggerSettings.FormatSentinel(42L).Should().Be("42");
+        DatabaseTriggerSettings.FormatSentinel("a\0b").Should().Be("ab", "PostgreSQL cannot store a NUL character");
         DatabaseTriggerSettings.FormatSentinel(null).Should().BeEmpty();
         DatabaseTriggerSettings.FormatSentinel(DBNull.Value).Should().BeEmpty();
     }

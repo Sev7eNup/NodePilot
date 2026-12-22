@@ -118,13 +118,13 @@ public sealed class DatabaseTriggerSettings
     /// <summary>
     /// Text form of the sentinel used for comparison, checkpoint and preview. Binary values such as
     /// <c>rowversion</c> are written as hex, because <c>byte[].ToString()</c> is the same for every
-    /// value.
+    /// value. NUL characters are dropped, because PostgreSQL cannot store them in the checkpoint.
     /// </summary>
     public static string FormatSentinel(object? value) => value switch
     {
         null or DBNull => "",
         byte[] bytes => "0x" + Convert.ToHexString(bytes),
-        _ => value.ToString() ?? "",
+        _ => value.ToString()?.Replace("\0", "") ?? "",
     };
 
     private static string? ReadString(JsonElement config, string key) =>

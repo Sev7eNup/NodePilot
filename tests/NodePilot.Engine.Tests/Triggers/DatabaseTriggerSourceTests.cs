@@ -421,4 +421,69 @@ public class DatabaseTriggerSourceTests
         saved.Should().ContainSingle().Which.Position.Should().Be("1",
             "the current value becomes the new baseline");
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PollLoop_DeliveryFailsAndValueChangesBack_DeliversTheObservedChangeOnce(bool deliveryThrows)
+    {
+        var connStr = $"DataSource=trg-pending-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        await using var holder = new SqliteConnection(connStr);
+        await holder.OpenAsync(TestContext.Current.CancellationToken);
+        async Task Exec(string sql)
+        {
+            await using var cmd = holder.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+        await Exec("CREATE TABLE Q (V TEXT); INSERT INTO Q VALUES ('idle');");
+
+        var attempts = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var admitted = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var available = false;
+        using var polls = new SemaphoreSlim(0);
+        await using var src = new DatabaseTriggerSource(
+            NullLogger<DatabaseTriggerSource>.Instance, PermissiveConfig())
+        {
+            OnPollCompletedForTest = () => polls.Release(),
+        };
+        async Task NextPoll() =>
+            (await polls.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken)).Should().BeTrue();
+
+        await src.StartAsync(new TriggerContext
+        {
+            WorkflowId = Guid.NewGuid(),
+            NodeId = "trg",
+            Config = ParseConfig($$"""{"connectionString":"{{connStr}}","provider":"sqlite","query":"SELECT V FROM Q","pollingIntervalSeconds":5}"""),
+            OnFire = _ => Task.CompletedTask,
+            OnDurableFire = signal =>
+            {
+                attempts.Enqueue(signal);
+                if (Volatile.Read(ref available))
+                {
+                    admitted.Enqueue(signal);
+                    return Task.FromResult(true);
+                }
+                return deliveryThrows
+                    ? Task.FromException<bool>(new TimeoutException("synthetic outage"))
+                    : Task.FromResult(false);
+            },
+            ReadCheckpoint = () => Task.FromResult<TriggerCheckpoint?>(new TriggerCheckpoint("idle", "v0")),
+        }, TestContext.Current.CancellationToken);
+
+        await NextPoll();
+        await Exec("UPDATE Q SET V = 'order-1';");
+        await NextPoll();
+        attempts.Should().ContainSingle("the change is detected, but its start fails");
+
+        await Exec("UPDATE Q SET V = 'idle';");
+        Volatile.Write(ref available, true);
+        await NextPoll();
+        await NextPoll();
+
+        admitted.Select(s => (s.Parameters["dbPrevious"], s.Parameters["dbSentinel"]))
+            .Should().Equal(("idle", "order-1"), ("order-1", "idle"));
+        admitted.First().EventKey.Should().Be(attempts.First().EventKey,
+            "a repeated delivery must be recognisable as the same event");
+    }
 }

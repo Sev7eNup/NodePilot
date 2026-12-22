@@ -166,7 +166,7 @@ Ausgabedaten:
 
 ## Datenbank
 
-Der Datenbank-Trigger prüft regelmäßig eine SQL-Abfrage. Der Wert der ersten Spalte der ersten Zeile dient als Vergleichswert. Der erste Abruf legt den Ausgangswert fest; jede spätere Änderung startet den Workflow.
+Der Datenbank-Trigger prüft regelmäßig eine SQL-Abfrage. Der Wert der ersten Spalte der ersten Zeile dient als Vergleichswert. Der erste Abruf legt den Ausgangswert fest; jede spätere Änderung startet den Workflow. Kann der Workflow in diesem Moment nicht gestartet werden, merkt sich NodePilot die erkannte Änderung und startet ihn später, auch wenn sich der Wert inzwischen erneut geändert hat. Eine gemerkte Änderung verfällt, wenn NodePilot neu startet, ein anderer Cluster-Knoten übernimmt, der Workflow deaktiviert oder sein Trigger geändert wird.
 
 Konfigurierbar sind:
 
