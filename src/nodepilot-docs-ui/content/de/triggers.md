@@ -78,6 +78,8 @@ Zwei Verfahren stehen zur Verfügung:
 
 HMAC v2 benötigt ein sicher erzeugtes Secret mit mindestens 32 UTF-8-Bytes. Der Sender muss außerdem `X-NodePilot-Timestamp`, `X-NodePilot-Delivery-Id` und die konfigurierte Signatur mitsenden. Die Signatur steht im Header `X-NodePilot-Signature` als `sha256=<hex>`; `signatureHeader` und `signaturePrefix` ändern Headername und Präfix (ein leeres Präfix sendet nur den Hex-Wert).
 
+Innerhalb von 15 Minuten startet jede Delivery-ID höchstens einen Lauf. Antwortet NodePilot mit `503`, kann die Anfrage mit derselben Delivery-ID erneut gesendet werden. Ist ihr Zeitstempel dann älter als fünf Minuten, braucht sie einen neuen Zeitstempel und eine neue Signatur.
+
 Native HMAC-Signaturen von GitHub, GitLab oder Alertmanager sind nicht direkt mit NodePilot HMAC v2 kompatibel. Dafür ist ein Adapter erforderlich, der die Anbieter-Signatur prüft und anschließend eine NodePilot-Anfrage erzeugt.
 
 Weitere Sicherheitseinstellungen enthält [Härtung](./security/hardening).

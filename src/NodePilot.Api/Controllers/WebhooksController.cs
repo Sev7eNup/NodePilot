@@ -323,16 +323,6 @@ public class WebhooksController : ControllerBase
             }
         }
 
-        // Claim only after every authentication, route, maintenance and body-validation gate.
-        // The database unique index makes this atomic across concurrent requests and HA nodes.
-        // A valid delivery remains single-use even if dispatch later fails.
-        if (useHmac
-            && !await new WebhookReplayStore(_db)
-                .TryClaimAsync(workflow.Id, replayClaimToken!, DateTime.UtcNow, ct))
-        {
-            return HiddenReject("replayed_delivery");
-        }
-
         static string Truncate(string v)
             => v.Length <= MaxForwardedHeaderValueLen ? v : v[..MaxForwardedHeaderValueLen];
 
@@ -402,15 +392,26 @@ public class WebhooksController : ControllerBase
             RequireWorkflowEnabled: true,
             MissingWorkflowMessage: "Webhook-triggered workflow no longer exists or was disabled before dispatch.");
 
+        // The delivery claim commits together with the dispatch request: an admitted delivery
+        // stays single-use across concurrent requests and HA nodes, and one whose admission
+        // failed can be sent again.
+        if (useHmac)
+            new WebhookReplayStore(_db).AddClaim(workflow.Id, replayClaimToken!, DateTime.UtcNow);
+
         WorkflowExecution pending;
         try
         {
             pending = await _dispatchService.DispatchAsync(dispatchIntent, ct);
         }
+        catch (DbUpdateException ex) when (useHmac && DbErrorClassifier.IsUniqueConstraintViolation(ex))
+        {
+            // Only the claim can collide here; the other rows carry fresh ids.
+            return HiddenReject("replayed_delivery");
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Webhook-triggered workflow {Wf} failed durable dispatch admission", workflow.Id);
-            // Pending row, if created, is terminally Cancelled by ExecutionDispatch. Surface 503.
+            // Nothing was stored, so the sender may repeat the same delivery. Surface 503.
             return StatusCode(StatusCodes.Status503ServiceUnavailable,
                 new { message = "Failed to persist webhook dispatch" });
         }
