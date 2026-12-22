@@ -365,19 +365,31 @@ public class TriggerOrchestrator : BackgroundService
             // in-memory read, but there is no reason to ask a corpse we are already burying.
             var health = isGone || changed ? TriggerHealth.Healthy : current.source.Health;
 
+            // An active trigger is only marked unhealthy while its start is still running, so this
+            // is the moment a slow start has finished and the registration counts as successful.
+            if (!isGone && !changed && health.IsHealthy && !current.source.IsStarting
+                && _health.MarkHealthy(key))
+            {
+                _backoff.TryRemove(key, out _);
+                LogRegistered(want.activityType, want.wfId, want.nodeId);
+            }
+
             if ((isGone || changed || !health.IsHealthy) && _active.TryRemove(key, out var old))
             {
-                if (!health.IsHealthy)
+                if (!health.IsHealthy && old.source.IsStarting)
+                    RecordRegistrationFailure(
+                        key, want.wfId, want.nodeId, want.activityType, want.hash,
+                        health.Reason ?? "start failed", exception: null);
+                else if (!health.IsHealthy)
                     _logger.LogWarning(
                         "Evicting unhealthy {Type} trigger {Key}: {Reason}. Re-registering; while the " +
                         "underlying resource stays unavailable, registration backs off up to 5 minutes.",
                         old.source.ActivityType, key, health.Reason);
                 else
                     // Deleted, disabled or reconfigured — whatever was wrong with it is moot now.
-                    // (No health write on the unhealthy branch: the add-loop below re-registers in
-                    // this same pass, so it always resolves to either MarkHealthy on success or
-                    // MarkUnhealthy with a real failure count. A marker here would only ever be
-                    // overwritten a few lines later.)
+                    // (No health write on the "Evicting unhealthy" branch: the add-loop below
+                    // re-registers in this same pass and always writes the new state. A marker here
+                    // would only ever be overwritten a few lines later.)
                     _health.MarkHealthy(key);
 
                 try { await old.source.DisposeAsync(); }
@@ -432,42 +444,62 @@ public class TriggerOrchestrator : BackgroundService
             {
                 await src.StartAsync(ctx, ct);
                 _active[key] = (src, want.hash);
-                // Clearing the backoff HERE, on success, is what lets a health-evicted source be
-                // re-created immediately: no _active entry can ever have a live _backoff entry,
-                // so the eviction above always lands in an add-loop that is free to retry at once.
-                // Moving this line would silently break re-arming after an eviction.
-                _backoff.TryRemove(key, out _);
-                _health.MarkHealthy(key);
-                _logger.LogInformation("Registered {Type} trigger for workflow {Wf} node {Node}",
-                    want.activityType, want.wfId, want.nodeId);
+                if (src.IsStarting)
+                {
+                    // Not able to fire yet, so it is reported like a trigger that is not registered.
+                    // It keeps its failure count until the start has finished.
+                    _health.MarkUnhealthy(key, want.wfId, want.nodeId, want.activityType,
+                        "its start is still running, for example the first scan of a large directory",
+                        _backoff.TryGetValue(key, out var previous) ? previous.consecutiveFailures : 0,
+                        DateTime.UtcNow);
+                }
+                else
+                {
+                    // Clearing the backoff on success lets a health-evicted source be re-created at
+                    // once: the eviction above then lands in an add-loop that is free to retry.
+                    _backoff.TryRemove(key, out _);
+                    _health.MarkHealthy(key);
+                    LogRegistered(want.activityType, want.wfId, want.nodeId);
+                }
                 SchedulerMetrics.OrchestratorSyncChanges.Add(1,
                     new KeyValuePair<string, object?>("change", "add"),
                     new KeyValuePair<string, object?>("trigger_type", want.activityType));
             }
             catch (Exception ex)
             {
-                // Compute exponential backoff: 5s, 10s, 20s, …, capped at 5 minutes.
-                var previousFailures = _backoff.TryGetValue(key, out var prev) && prev.hash == want.hash
-                    ? prev.consecutiveFailures
-                    : 0;
-                var failures = previousFailures + 1;
-                var delaySeconds = Math.Min(300, 5 * (int)Math.Pow(2, Math.Min(failures - 1, 6)));
-                _backoff[key] = (DateTime.UtcNow.AddSeconds(delaySeconds), failures, want.hash);
-                _health.MarkUnhealthy(key, want.wfId, want.nodeId, want.activityType,
-                    $"{ex.GetType().Name}: {ex.Message}", failures, DateTime.UtcNow);
-
-                // Log at Warning for the first failure (admin attention), Debug for subsequent
-                // ones while backing off — prevents log-spam for a persistently-broken trigger.
-                if (failures == 1)
-                    _logger.LogWarning(ex, "Failed to register trigger {Key} (attempt {N}); retrying in {Delay}s", key, failures, delaySeconds);
-                else
-                    _logger.LogDebug(ex, "Trigger {Key} still failing (attempt {N}); next retry in {Delay}s", key, failures, delaySeconds);
-
-                SchedulerMetrics.TriggerRegistrationFailures.Add(1,
-                    new KeyValuePair<string, object?>("trigger_type", want.activityType));
+                RecordRegistrationFailure(
+                    key, want.wfId, want.nodeId, want.activityType, want.hash,
+                    $"{ex.GetType().Name}: {ex.Message}", ex);
                 try { await src.DisposeAsync(); } catch { /* ignore */ }
             }
         }
+    }
+
+    private void LogRegistered(string activityType, Guid workflowId, string nodeId) =>
+        _logger.LogInformation("Registered {Type} trigger for workflow {Wf} node {Node}",
+            activityType, workflowId, nodeId);
+
+    private void RecordRegistrationFailure(
+        string key, Guid workflowId, string nodeId, string activityType, string hash,
+        string reason, Exception? exception)
+    {
+        // Compute exponential backoff: 5s, 10s, 20s, …, capped at 5 minutes.
+        var previousFailures = _backoff.TryGetValue(key, out var prev) && prev.hash == hash
+            ? prev.consecutiveFailures
+            : 0;
+        var failures = previousFailures + 1;
+        var delaySeconds = Math.Min(300, 5 * (int)Math.Pow(2, Math.Min(failures - 1, 6)));
+        _backoff[key] = (DateTime.UtcNow.AddSeconds(delaySeconds), failures, hash);
+        _health.MarkUnhealthy(key, workflowId, nodeId, activityType, reason, failures, DateTime.UtcNow);
+
+        // Log at Warning for the first failure (admin attention), Debug for subsequent
+        // ones while backing off — prevents log-spam for a persistently-broken trigger.
+        _logger.Log(failures == 1 ? LogLevel.Warning : LogLevel.Debug, exception,
+            "Failed to register trigger {Key} (attempt {N}): {Reason}; retrying in {Delay}s",
+            key, failures, reason, delaySeconds);
+
+        SchedulerMetrics.TriggerRegistrationFailures.Add(1,
+            new KeyValuePair<string, object?>("trigger_type", activityType));
     }
 
     private static List<TriggerDescriptor> ParseDescriptors(string definitionJson)

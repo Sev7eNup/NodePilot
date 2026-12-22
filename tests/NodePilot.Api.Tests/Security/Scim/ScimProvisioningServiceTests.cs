@@ -312,6 +312,73 @@ public sealed class ScimProvisioningServiceTests : IDisposable
         engine.Verify(x => x.CancelAsync(execution.Id, "scim-authorization-change", It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("access-a", "access-b")]
+    [InlineData("operators-a", "operators-b")]
+    [InlineData("readers-a", "readers-b")]
+    public async Task GroupRemoval_EndsSessionAndExecutionOnlyWithTheLastGroupThatGrantsTheRight(
+        string redundantGroup, string lastGroup)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var created = await Service().CreateUserAsync(new ScimUserWriteRequest
+        {
+            ExternalId = "redundant", UserName = "redundant@example.test", Active = true,
+        }, "https://nodepilot/scim/v2", ct);
+        var userId = Guid.Parse(created.Value!.Id);
+        async Task<Guid> JoinAsync(string group)
+        {
+            var result = await Service().CreateGroupAsync(new ScimGroupWriteRequest
+            {
+                ExternalId = group, DisplayName = group, Members = [new ScimMember { Value = userId.ToString() }],
+            }, "https://nodepilot/scim/v2", ct);
+            return Guid.Parse(result.Value!.Id);
+        }
+        if (redundantGroup != "access-a") await JoinAsync("nodepilot-users");
+        var redundantId = await JoinAsync(redundantGroup);
+        var lastId = await JoinAsync(lastGroup);
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "redundant", DefinitionJson = "{}" };
+        var execution = new WorkflowExecution
+        {
+            Id = Guid.NewGuid(), Workflow = workflow, WorkflowId = workflow.Id,
+            StartedByUserId = userId, Status = ExecutionStatus.Running, StartedAt = DateTime.UtcNow,
+        };
+        var session = new AuthSession
+        {
+            Id = Guid.NewGuid(), UserId = userId, AuthenticationMethod = "Oidc",
+            CreatedAt = DateTime.UtcNow, LastSeenAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddHours(1),
+        };
+        _db.AddRange(workflow, execution, session);
+        foreach (var group in new[] { "readers-a", "readers-b" })
+        {
+            _db.Add(new SharedFolderPermission
+            {
+                Id = Guid.NewGuid(), FolderId = SharedWorkflowFolder.RootFolderId,
+                PrincipalType = FolderPrincipalType.Group, PrincipalAuthority = Authority,
+                PrincipalKey = group, Role = SharedFolderRole.FolderViewer,
+            });
+        }
+        await _db.SaveChangesAsync(ct);
+        var stamp = (await _db.Users.SingleAsync(x => x.Id == userId, ct)).SecurityStamp;
+
+        async Task LeaveAsync(Guid groupId, string group)
+        {
+            (await Service(workflowEngine: EngineAccepting(execution.Id).Object).ReplaceGroupAsync(
+                groupId, new ScimGroupWriteRequest { DisplayName = group, Members = [] },
+                "https://nodepilot/scim/v2", ct)).Succeeded.Should().BeTrue();
+            _db.ChangeTracker.Clear();
+        }
+
+        await LeaveAsync(redundantId, redundantGroup);
+        (await _db.Users.SingleAsync(x => x.Id == userId, ct)).SecurityStamp.Should().Be(stamp);
+        (await _db.AuthSessions.SingleAsync(x => x.Id == session.Id, ct)).RevokedAt.Should().BeNull();
+        (await _db.WorkflowExecutions.SingleAsync(x => x.Id == execution.Id, ct)).Status.Should().Be(ExecutionStatus.Running);
+
+        await LeaveAsync(lastId, lastGroup);
+        (await _db.Users.SingleAsync(x => x.Id == userId, ct)).SecurityStamp.Should().BeGreaterThan(stamp);
+        (await _db.AuthSessions.SingleAsync(x => x.Id == session.Id, ct)).RevokedAt.Should().NotBeNull();
+        (await _db.WorkflowExecutions.SingleAsync(x => x.Id == execution.Id, ct)).Status.Should().Be(ExecutionStatus.Cancelled);
+    }
+
     private async Task<(Guid UserId, Guid ExecutionId, Guid SessionId)> SeedMemberWithRunningWorkAsync(
         string subject, CancellationToken ct)
     {
@@ -529,10 +596,12 @@ public sealed class ScimProvisioningServiceTests : IDisposable
         {
             Enabled = true,
             Authority = Authority,
-            AllowedGroupIds = ["nodepilot-users"],
+            AllowedGroupIds = ["nodepilot-users", "access-a", "access-b"],
             GlobalRoleMappings =
             [
                 new OidcRoleMapping { GroupId = "nodepilot-admins", Role = UserRole.Admin },
+                new OidcRoleMapping { GroupId = "operators-a", Role = UserRole.Operator },
+                new OidcRoleMapping { GroupId = "operators-b", Role = UserRole.Operator },
             ],
         }),
         Options.Create(new AuthenticationPolicyOptions

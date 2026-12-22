@@ -374,16 +374,20 @@ public sealed class OidcIdentityMapper(
                     : lastAdminDemotion
                         ? (groupsFromToken ? "OidcLastAdminRefused" : "ScimLastAdminRefused")
                         : groupsFromToken ? "OidcTokenCurrent" : "ScimCurrent";
+                // An administrator reaches every folder, so folder grants do not matter then.
+                var folderAccess = groupsChanged && desiredRole != UserRole.Admin
+                    ? await DirectoryGrantChange.CompareAsync(
+                        db, existing.Id, issuer, oldGroups, groups, oldRole, desiredRole, ct)
+                    : default;
                 var authorizationChanged = persistedRole != oldRole
-                                           || groupsChanged
+                                           || folderAccess.Changed
                                            || !string.Equals(
                                                existing.DirectorySyncStatus,
                                                targetAuthorizationStatus,
                                                StringComparison.Ordinal);
                 var authorizationReduced = !accessAssigned
                                            || desiredRole < oldRole
-                                           || (groupsFromToken
-                                               && oldGroups.Except(groups, StringComparer.Ordinal).Any());
+                                           || folderAccess.Reduced;
                 var now = DateTime.UtcNow;
 
                 existing.Role = persistedRole;
@@ -435,6 +439,7 @@ public sealed class OidcIdentityMapper(
                 }
 
                 if (authorizationChanged
+                    || groupsChanged
                     || revokedSessionCount > 0
                     || executionIdsToSignal.Count > 0)
                 {

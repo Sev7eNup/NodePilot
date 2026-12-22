@@ -552,7 +552,7 @@
       ],
       "configKeys": [
         { "key": "logName", "type": "string", "required": false, "description": "Log name (default Application)." },
-        { "key": "eventId", "type": "number", "required": false, "description": "Match a specific event id." },
+        { "key": "eventId", "type": "number", "required": false, "description": "Match a specific event id, as shown in Event Viewer (the full instance id also matches)." },
         { "key": "entryType", "type": "string", "required": false, "description": "Information | Warning | Error | …" },
         { "key": "level", "type": "string", "required": false, "description": "Alias for entryType." },
         { "key": "source", "type": "string", "required": false, "description": "Event source filter." },

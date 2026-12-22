@@ -135,6 +135,16 @@ example `C:\` with subdirectories enabled). Named local shares with no safely de
 are rejected when `AllowSystemPaths=false`; with the explicit system-path permission they remain
 usable. Shares on other machines remain supported unchanged.
 
+### One start per file
+
+With the event *created*, each new file starts the workflow once, even if it is renamed in the same directory afterwards. All other events start the workflow for each change, so one file can lead to several runs, for example when a program writes it in several steps.
+
+If subdirectories are included, a file that is moved to another subdirectory counts as a new file there. Move processed files to a directory outside the watched one.
+
+### Large or slow directories
+
+NodePilot reads the directory once at the start and compares it again at regular intervals. If the first pass takes longer than a few seconds, it continues in the background; files that arrive in the meantime start the workflow as soon as it has finished. Until then the trigger counts as not registered in alerting. If so many files arrive during this first pass that Windows drops notifications, the affected files count as already present and start nothing. A slow later comparison does not interrupt the watch.
+
 ### Behaviour when the directory becomes unreachable
 
 If the watched directory becomes unreachable — for example because a network share disappears through a reboot or a deleted share — NodePilot detects that and tries to re-establish the watch periodically. The intervals grow up to five minutes. As soon as the directory is reachable again, the watch continues by itself; no restart or manual intervention is needed.
@@ -169,6 +179,8 @@ Output data:
 - `dbSentinel`: the new comparison value
 - `dbPrevious`: the previous comparison value
 
+A binary comparison value, for example a `rowversion`, appears as hex text such as `0x00000000000007D1`.
+
 ## Windows event log
 
 This trigger starts the workflow on a matching entry in the Windows event log.
@@ -178,7 +190,7 @@ Configurable:
 - The log, for example `Application` or `System`
 - The event type
 - An optional source
-- An optional event ID
+- An optional event ID, as shown in Event Viewer
 - An optional message pattern (a regular expression against the message text)
 - The look-back period
 

@@ -40,6 +40,13 @@
     "plist has no release that moves off the affected range, so the transitive dependency is",
     "overridden to the patched 0.9.12. Packaging is the only consumer; nothing ships it at runtime."
   ],
+  "//plist-security": [
+    "@electron/packager, osx-sign and universal ask for plist 3. GHSA-rwwr-mcmf-whxp (denial of",
+    "service in the binary parser) covers every plist below 5.0.1, so npm audit fails on it, although",
+    "plist 3 has no binary parser. plist 5 has no default export, which these packages import, so",
+    "scripts/electron-packager.mjs adds it. Remove both once they use plist 5 themselves.",
+    "Packaging is the only consumer; nothing ships it at runtime."
+  ],
   "//minimatch-security": [
     "@electron/packager -> @electron/asar -> minimatch 10.x carries GHSA-g3hv-75wg-m249 (DoS via",
     "globparts amplification), fixed only in minimatch 11. glob 13 inside asar needs minimatch 10,",
@@ -48,6 +55,7 @@
   ],
   "overrides": {
     "@xmldom/xmldom": "0.9.12",
+    "plist": "5.2.2",
     "@electron/asar": {
       "glob": "14.0.7",
       "minimatch": "11.0.10"

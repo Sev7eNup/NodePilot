@@ -82,6 +82,20 @@ public class EventLogTriggerSettingsTests
         settings.Matches("Src", 4625, EventLogEntryTypeFilter.Information, "m").Should().Be(EventLogMatch.NoMatch);
     }
 
+    [Theory]
+    [InlineData(7031L, 0xC0001B77L, EventLogMatch.Match)] // id shown in Event Viewer
+    [InlineData(0xC0001B77L, 0xC0001B77L, EventLogMatch.Match)] // full instance id
+    [InlineData(7032L, 0xC0001B77L, EventLogMatch.NoMatch)]
+    [InlineData(0x80001B77L, 0xC0001B77L, EventLogMatch.NoMatch)] // other qualifier bits
+    public void Matches_InstanceIdWithQualifierBits_AcceptsVisibleOrFullId(
+        long filter, long instanceId, EventLogMatch expected)
+    {
+        var settings = EventLogTriggerSettings.Parse(Cfg($$"""{"eventId":{{filter}}}"""));
+
+        settings.Matches("Service Control Manager", instanceId, EventLogEntryTypeFilter.Error, "m")
+            .Should().Be(expected);
+    }
+
     [Fact]
     public void Matches_SourceFilter_IsCaseInsensitive()
     {
@@ -235,6 +249,17 @@ public class DatabaseTriggerSettingsTests
         var act = () => DatabaseTriggerSettings.Parse(Cfg("""{"query":"SELECT 1","provider":"oracle"}"""));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*provider 'oracle' is not supported*");
+    }
+
+    [Fact]
+    public void FormatSentinel_FormatsBinaryByContentAndOtherValuesAsText()
+    {
+        DatabaseTriggerSettings.FormatSentinel(new byte[] { 0, 0, 0, 0, 0, 0, 0x07, 0xD1 })
+            .Should().Be("0x00000000000007D1");
+        DatabaseTriggerSettings.FormatSentinel(Array.Empty<byte>()).Should().Be("0x");
+        DatabaseTriggerSettings.FormatSentinel(42L).Should().Be("42");
+        DatabaseTriggerSettings.FormatSentinel(null).Should().BeEmpty();
+        DatabaseTriggerSettings.FormatSentinel(DBNull.Value).Should().BeEmpty();
     }
 
     [Fact]

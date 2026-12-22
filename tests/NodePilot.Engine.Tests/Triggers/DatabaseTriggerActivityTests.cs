@@ -97,6 +97,21 @@ public class DatabaseTriggerActivityTests
     }
 
     [Fact]
+    public async Task Execute_ManualRun_BinarySentinel_ShowsTheValueThePollLoopCompares()
+    {
+        var trigger = new DatabaseTrigger(ConfigWith(("Trigger:Database:Connections:Probe", "DataSource=:memory:")));
+        var ctx = new StepExecutionContext { WorkflowExecutionId = Guid.NewGuid(), StepId = "trg" };
+
+        var result = await trigger.ExecuteAsync(
+            ctx,
+            Cfg("""{"query":"SELECT X'01AB' AS V","connectionRef":"Probe","provider":"sqlite"}"""),
+            CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorOutput);
+        result.Output.Should().Contain("'0x01AB'");
+    }
+
+    [Fact]
     public async Task Execute_ManualRun_BadConnectionString_SurfacesProviderError()
     {
         // connectionRef resolves via Trigger:Database:Connections:{name}. The connection string

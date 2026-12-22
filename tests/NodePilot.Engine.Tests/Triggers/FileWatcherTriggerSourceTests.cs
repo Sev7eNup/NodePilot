@@ -1174,11 +1174,9 @@ public class FileWatcherTriggerSourceTests
     }
 
     [Fact]
-    public async Task StartAsync_TakesTheBaselineBeforeArming_SoALiveFileIsStillSeen()
+    public async Task StartAsync_FileCreatedAfterStart_IsDeliveredAndNotPartOfTheBaseline()
     {
-        // The baseline has to predate arming. Captured afterwards, a file landing in the
-        // arm-to-publish window would be folded into the baseline while the identity guard still
-        // drops its event — and nothing would ever deliver it. Asserted on the delivery rather
+        // Asserted on the delivery rather
         // than on the snapshot: an accepted delivery folds the path into the snapshot too, so
         // reading the snapshot races the watcher.
         using var tempDir = new TempDirectory();
@@ -1467,20 +1465,305 @@ public class FileWatcherTriggerSourceTests
         }
     }
 
+    // ------------------------------------------------------------- one file, one delivery
+
+    [Theory]
+    [InlineData("created")]
+    [InlineData("changed")]
+    public async Task ReportArrivingAfterReconciliationDeliveredTheChange_IsNotDeliveredAgain(string watchType)
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        if (watchType == "changed") await File.WriteAllTextAsync(path, "start");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, watchType, deliveries);
+        await using var _ = src;
+
+        await File.AppendAllTextAsync(path, "order");
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        deliveries.Should().ContainSingle();
+
+        if (watchType == "created")
+        {
+            // Still being written when the late report arrives.
+            await File.AppendAllTextAsync(path, "more");
+            RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+        }
+        else RaiseWatcherEvent(watcher, "OnChanged", WatcherChangeTypes.Changed, tempDir.Path, "order.txt");
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().ContainSingle("the watcher reported the same change late");
+    }
+
+    [Fact]
+    public async Task FileNotReadableWhenReported_IsNotDeliveredAgainByReconciliation()
+    {
+        using var tempDir = new TempDirectory();
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+
+        // A share can still answer "not found" for a moment after it reported the file.
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+        await WaitUntilAsync(() => deliveries.Count == 1);
+        await File.WriteAllTextAsync(Path.Combine(tempDir.Path, "order.txt"), "order");
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessedFileRenamed_IsNotDeliveredUnderItsNewName(bool reportedDuringScan)
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+        await File.WriteAllTextAsync(path, "order");
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+        await WaitUntilAsync(() => deliveries.Count == 1);
+
+        void Rename() => File.Move(path, Path.Combine(tempDir.Path, "order.done.txt"));
+        if (reportedDuringScan)
+            ReportDuringNextScan(src, () => { Rename(); RaiseRenamed(watcher, tempDir.Path, "order.done.txt", "order.txt"); });
+        else Rename(); // The report is lost, as after a buffer overflow.
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().ContainSingle("the renamed file was already processed");
+        src.SnapshotPathsForTests().Should().Equal(Path.Combine(tempDir.Path, "order.done.txt"));
+    }
+
+    [Fact]
+    public async Task ProcessedFileChangedAndRenamed_WithBothReportsLost_IsNotDeliveredUnderItsNewName()
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        var renamed = Path.Combine(tempDir.Path, "order.done.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+        await File.WriteAllTextAsync(path, "");
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+        await WaitUntilAsync(() => deliveries.Count == 1);
+
+        await File.WriteAllTextAsync(path, "order");
+        File.Move(path, renamed);
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        // The same once more, now for a name the scan has taken over.
+        await File.AppendAllTextAsync(renamed, "more");
+        File.Move(renamed, Path.Combine(tempDir.Path, "order.archived.txt"));
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProcessedFileRenamedWhileTheScanReadsBothNames_IsNotDeliveredAgain(bool knownBeforeStart)
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        var renamed = Path.Combine(tempDir.Path, "order.done.txt");
+        if (knownBeforeStart) await File.WriteAllTextAsync(path, "order");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+        if (!knownBeforeStart)
+        {
+            await File.WriteAllTextAsync(path, "order");
+            RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+            await WaitUntilAsync(() => deliveries.Count == 1);
+        }
+        IEnumerable<string> Scan()
+        {
+            yield return path;
+            File.Move(path, renamed); // The report is lost.
+            yield return renamed;
+        }
+        var scan = src.SnapshotFiles;
+        src.SnapshotFiles = (_, _, _, _) => Scan();
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        src.SnapshotFiles = scan;
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().HaveCount(knownBeforeStart ? 0 : 1);
+        src.SnapshotPathsForTests().Should().Equal(renamed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissedFileRenamedWhileTheScanReadsBothNames_IsDeliveredOnce(bool renameReported)
+    {
+        using var tempDir = new TempDirectory();
+        var oldPath = Path.Combine(tempDir.Path, "order.part.txt");
+        var newPath = Path.Combine(tempDir.Path, "order.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+        await File.WriteAllTextAsync(oldPath, "order");
+        IEnumerable<string> Scan()
+        {
+            yield return oldPath;
+            File.Move(oldPath, newPath);
+            if (renameReported) RaiseRenamed(watcher, tempDir.Path, "order.txt", "order.part.txt");
+            yield return newPath;
+        }
+        var scan = src.SnapshotFiles;
+        src.SnapshotFiles = (_, _, _, _) => Scan();
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        src.SnapshotFiles = scan;
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().ContainSingle().Which.Parameters["filePath"].Should().Be(newPath);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeliveryWithUnknownOutcome_IsRepeatedWithTheSameEventKey(bool watcherReportsItLater)
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        // The connection breaks while the first run is saved: it may exist, but the answer is lost.
+        var (src, watcher) = await StartWithManualEventsAsync(
+            tempDir.Path, "created", deliveries, accept: _ => deliveries.Count > 1);
+        await using var _ = src;
+        await File.WriteAllTextAsync(path, "order");
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        // Another file moves the checkpoint on.
+        await File.WriteAllTextAsync(Path.Combine(tempDir.Path, "other.txt"), "other");
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "other.txt");
+        if (watcherReportsItLater)
+            RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        var attempts = deliveries.Where(signal => signal.Parameters["filePath"] == path).ToList();
+        attempts.Should().HaveCount(2);
+        attempts[1].EventKey.Should().Be(attempts[0].EventKey, "the receipt of the first run then prevents a second one");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task MissedCopyWithTheStampOfADeletedFile_IsDelivered(int secondsApart)
+    {
+        using var tempDir = new TempDirectory();
+        var first = Path.Combine(tempDir.Path, "first.txt");
+        var second = Path.Combine(tempDir.Path, "second.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+        await File.WriteAllTextAsync(first, "order");
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "first.txt");
+        await WaitUntilAsync(() => deliveries.Count == 1);
+
+        // Copying keeps size and write time, and copies made in one go share the creation time.
+        File.Copy(first, second);
+        File.SetCreationTimeUtc(second, File.GetCreationTimeUtc(first).AddSeconds(secondsApart));
+        File.Delete(first);
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Select(signal => signal.Parameters["filePath"]).Should().Equal(first, second);
+    }
+
+    [Fact]
+    public async Task NewFileUnderTheNameOfADeliveredOne_IsDelivered()
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "created", deliveries);
+        await using var _ = src;
+        await File.WriteAllTextAsync(path, "first");
+        var createdAt = File.GetCreationTimeUtc(path);
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        // The deletion report is lost. Windows gives a file recreated within seconds the old creation time.
+        File.Delete(path);
+        await File.WriteAllTextAsync(path, "second");
+        File.SetCreationTimeUtc(path, createdAt);
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, tempDir.Path, "order.txt");
+
+        await WaitUntilAsync(() => deliveries.Count == 2);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task ProcessedFileFoundInAnotherDirectory_IsDeliveredOnlyIfItWasMovedThere(
+        bool directoryRenamed, int expectedDeliveries)
+    {
+        using var tempDir = new TempDirectory();
+        var inbox = Directory.CreateDirectory(Path.Combine(tempDir.Path, "inbox")).FullName;
+        var next = Path.Combine(tempDir.Path, "next");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(
+            tempDir.Path, "created", deliveries, includeSubdirectories: true);
+        await using var _ = src;
+        await File.WriteAllTextAsync(Path.Combine(inbox, "order.txt"), "order");
+        RaiseWatcherEvent(watcher, "OnCreated", WatcherChangeTypes.Created, inbox, "order.txt");
+        await WaitUntilAsync(() => deliveries.Count == 1);
+
+        if (directoryRenamed) Directory.Move(inbox, next);
+        else
+        {
+            Directory.CreateDirectory(next);
+            File.Move(Path.Combine(inbox, "order.txt"), Path.Combine(next, "order.txt"));
+        }
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+
+        deliveries.Should().HaveCount(expectedDeliveries, "the watcher itself reports a move as a new file too");
+    }
+
+    [Fact]
+    public async Task FileDeletedAgainAfterItCameBack_IsDeliveredAgain()
+    {
+        using var tempDir = new TempDirectory();
+        var path = Path.Combine(tempDir.Path, "order.txt");
+        await File.WriteAllTextAsync(path, "first");
+        var deliveries = new System.Collections.Concurrent.ConcurrentQueue<TriggerSignal>();
+        var (src, watcher) = await StartWithManualEventsAsync(tempDir.Path, "deleted", deliveries);
+        await using var _ = src;
+        File.Delete(path);
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        deliveries.Should().ContainSingle();
+
+        // Its return is seen by the scan only.
+        await File.WriteAllTextAsync(path, "second");
+        await InvokePrivateAsync(src, "ReconcileAsync", CancellationToken.None);
+        File.Delete(path);
+        RaiseWatcherEvent(watcher, "OnDeleted", WatcherChangeTypes.Deleted, tempDir.Path, "order.txt");
+
+        await WaitUntilAsync(() => deliveries.Count == 2);
+    }
+
     /// <summary>
     /// Starts a source with durable delivery and no health probe, then detaches the native watcher
     /// so a test raises every event itself.
     /// </summary>
     private static async Task<(FileWatcherTriggerSource Source, FileSystemWatcher Watcher)> StartWithManualEventsAsync(
-        string directory, string watchType, System.Collections.Concurrent.ConcurrentQueue<TriggerSignal> deliveries)
+        string directory, string watchType, System.Collections.Concurrent.ConcurrentQueue<TriggerSignal> deliveries,
+        Func<TriggerSignal, bool>? accept = null, bool includeSubdirectories = false)
     {
         var ctx = new TriggerContext
         {
             WorkflowId = Guid.NewGuid(),
             NodeId = "trg",
-            Config = Cfg($$"""{"directory":"{{Esc(directory)}}","filter":"*.txt","watchType":"{{watchType}}"}"""),
+            Config = Cfg($$"""{"directory":"{{Esc(directory)}}","filter":"*.txt","watchType":"{{watchType}}","includeSubdirectories":{{(includeSubdirectories ? "true" : "false")}}}"""),
             OnFire = _ => Task.CompletedTask,
-            OnDurableFire = signal => { deliveries.Enqueue(signal); return Task.FromResult(true); },
+            OnDurableFire = signal =>
+            {
+                deliveries.Enqueue(signal);
+                return Task.FromResult(accept?.Invoke(signal) ?? true);
+            },
             ReadCheckpoint = () => Task.FromResult<TriggerCheckpoint?>(null),
             InitializeCheckpoint = _ => Task.FromResult(true),
             SaveCheckpoint = _ => Task.FromResult(true),
@@ -1497,17 +1780,17 @@ public class FileWatcherTriggerSourceTests
     }
 
     /// <summary>
-    /// Runs <paramref name="report"/> once inside the next snapshot scan, while reconciliation holds
-    /// the delivery gate, so the watcher's delivery queues behind it.
+    /// Runs <paramref name="report"/> once inside the next snapshot scan, so the watcher and the
+    /// scan both see the change.
     /// </summary>
     private static void ReportDuringNextScan(FileWatcherTriggerSource source, Action report)
     {
         var scan = source.SnapshotFiles;
         var reported = 0;
-        source.SnapshotFiles = (directory, filter, includeSubdirectories) =>
+        source.SnapshotFiles = (directory, filter, includeSubdirectories, ct) =>
         {
             if (Interlocked.Exchange(ref reported, 1) == 0) report();
-            return scan(directory, filter, includeSubdirectories);
+            return scan(directory, filter, includeSubdirectories, ct);
         };
     }
 
@@ -1516,6 +1799,11 @@ public class FileWatcherTriggerSourceTests
         => typeof(FileSystemWatcher)
             .GetMethod(method, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .Invoke(watcher, [new FileSystemEventArgs(kind, directory, name)]);
+
+    private static void RaiseRenamed(FileSystemWatcher watcher, string directory, string name, string oldName)
+        => typeof(FileSystemWatcher)
+            .GetMethod("OnRenamed", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(watcher, [new RenamedEventArgs(WatcherChangeTypes.Renamed, directory, name, oldName)]);
 
     private static System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> LastFirePerPath(
         FileWatcherTriggerSource source)

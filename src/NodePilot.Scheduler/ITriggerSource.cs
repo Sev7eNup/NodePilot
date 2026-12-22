@@ -27,6 +27,13 @@ public interface ITriggerSource : IAsyncDisposable
     /// </summary>
     TriggerHealth Health { get; }
 
+    /// <summary>
+    /// True while <see cref="StartAsync"/> has returned but the source still prepares in the
+    /// background. A fault in this state counts as a failed registration, so it is retried with
+    /// backoff. Same contract as <see cref="Health"/>: a pure in-memory read.
+    /// </summary>
+    bool IsStarting => false;
+
     /// <summary>Start listening. Must be idempotent — repeated calls with the same config
     /// no-op.</summary>
     Task StartAsync(TriggerContext context, CancellationToken ct);

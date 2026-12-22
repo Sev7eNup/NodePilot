@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using NodePilot.Engine.Security;
@@ -58,9 +59,18 @@ public class FileWatcherTriggerSource : ITriggerSource
     private long _nativeEventSeq;
     // Number of the last native event whose delivery ran. Read and written only under _deliveryGate.
     private long _nativeEventsDone;
-    // Changes reconciliation delivered whose native report may still be queued, by path.
+    // Changes reconciliation delivered whose native report may still arrive, by path.
     // Read and written only under _deliveryGate.
     private readonly Dictionary<string, ReconciledChange> _reconciled = new(StringComparer.OrdinalIgnoreCase);
+    // Changes whose delivery failed, by path. The run may have been stored all the same, so the next
+    // attempt keeps the event key and the stored receipt prevents a second run.
+    // Read and written only under _deliveryGate.
+    private readonly Dictionary<string, ReconciledChange> _unconfirmed = new(StringComparer.OrdinalIgnoreCase);
+
+    // Files that started the workflow with watchType "created", by current path. Lets a scan tell a
+    // renamed file from a new one when the watcher lost the reports about it.
+    // Read and written only under _deliveryGate.
+    private readonly Dictionary<string, FileIdentity> _started = new(StringComparer.OrdinalIgnoreCase);
 
     // null == healthy. Written by OnWatcherError and ProbeLoopAsync; read by the orchestrator's
     // sync pass on a different thread, hence volatile.
@@ -68,7 +78,22 @@ public class FileWatcherTriggerSource : ITriggerSource
 
     private CancellationTokenSource? _probeCts;
     private Task? _probeTask;
-    private TimeSpan _pathTimeout = TimeSpan.FromSeconds(5);
+
+    // Takes the first inventory of the directory. Runs on after StartAsync when it is slow.
+    private Task? _baselineTask;
+    private volatile bool _baselineReady;
+    private volatile bool _disposing;
+
+    /// <inheritdoc />
+    public bool IsStarting => !_baselineReady;
+
+    // One reconciliation at a time, at most one more waiting. The scan runs outside _deliveryGate,
+    // so native events keep firing while a large directory is read.
+    private readonly SemaphoreSlim _reconcileGate = new(1, 1);
+    // The scan that is waiting to start, and the one that is running. Native events are noted in
+    // them, which happens only under _deliveryGate.
+    private ScanWindow? _requestedScan;
+    private ScanWindow? _runningScan;
 
     // A single failed probe must never evict a healthy watcher — that would cause exactly the
     // event loss the probe exists to prevent. Not configurable: the cost is only detection
@@ -85,7 +110,7 @@ public class FileWatcherTriggerSource : ITriggerSource
     /// genuinely unreachable host. Production never assigns this.
     /// </summary>
     internal Func<string, bool> DirectoryProbe { get; set; } = Directory.Exists;
-    internal Func<string, string, bool, IEnumerable<string>> SnapshotFiles { get; set; }
+    internal Func<string, string, bool, CancellationToken, IEnumerable<string>> SnapshotFiles { get; set; }
         = FileWatcherPathGuard.EnumerateFilesReparseFree;
 
     // M-28: per-path debounce. A single DateTime was wrong because two simultaneous writes
@@ -118,7 +143,7 @@ public class FileWatcherTriggerSource : ITriggerSource
         _includeSubdirectories = includeSub;
         _deliveryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
-        // Every filesystem touch below happens off this thread under a hard deadline. Three calls
+        // Opening the directory happens off this thread under a hard deadline. Three calls
         // can block on the SMB redirector for tens of seconds against an unreachable host — the
         // explicit Directory.Exists, the FileSystemWatcher constructor (CheckPathValidity does its
         // own Directory.Exists), and the arming assignment (which opens the directory handle).
@@ -128,49 +153,78 @@ public class FileWatcherTriggerSource : ITriggerSource
         // inline, so by the time a Task exists to WaitAsync on, the blocking already happened.
         var pathTimeout = TimeSpan.FromSeconds(
             Math.Max(1, _config.GetValue<int?>("Trigger:FileWatcher:PathTimeoutSeconds") ?? 5));
-        _pathTimeout = pathTimeout;
 
         _checkpoint = await context.ReadCheckpointAsync();
 
-        FileSystemWatcher watcher;
-        Dictionary<string, FileStamp> initialSnapshot;
+        // Held until the baseline is in place. The event handlers take the same gate, so a file
+        // arriving after arming waits and is then delivered against the correct baseline.
+        var delivery = _deliveryCts;
+        await _deliveryGate.WaitAsync(ct);
         try
         {
-            // The baseline is taken inside this bounded call — see BuildAndArmWatcher.
-            var built = await RunBoundedAsync(
-                () =>
-                {
-                    var w = BuildAndArmWatcher(dir, filter, includeSub, out var snap);
-                    return (watcher: w, snapshot: snap);
-                },
-                pathTimeout, static b => b.watcher.Dispose(), ct);
-            watcher = built.watcher;
-            initialSnapshot = built.snapshot;
+            await RunBoundedAsync(
+                () => BuildAndArmWatcher(dir, filter, includeSub, delivery.Token),
+                pathTimeout, static w => w.Dispose(), ct);
         }
-        catch (TimeoutException)
+        catch (Exception ex)
         {
-            throw new TimeoutException(
-                $"FileWatcherTrigger: directory '{dir}' did not respond within {pathTimeout.TotalSeconds:F0}s " +
-                "(unreachable share or hung SMB redirector).");
-        }
-
-        // Held until the baseline is in place. The event handlers take the same gate, so a file
-        // arriving between arming and the assignment below waits and is then delivered against the
-        // correct baseline — instead of being diffed against an empty snapshot and delivered a
-        // second time by the next reconcile scan.
-        try { await _deliveryGate.WaitAsync(ct); }
-        catch
-        {
-            watcher.Dispose(); // Ownership has not yet transferred to the source.
+            // An abandoned build may still arm its watcher; its events must not be delivered.
+            await delivery.CancelAsync();
+            Volatile.Write(ref _watcher, null);
+            _deliveryGate.Release();
+            if (ex is TimeoutException)
+                throw new TimeoutException(
+                    $"FileWatcherTrigger: directory '{dir}' did not respond within {pathTimeout.TotalSeconds:F0}s " +
+                    "(unreachable share or hung SMB redirector).");
             throw;
         }
+
+        // The inventory grows with the directory, so it has no deadline. A quick one finishes here
+        // and its errors fail the registration; a slow one continues in the background.
+        var baseline = EstablishBaselineAsync(context, dir, delivery);
+        _baselineTask = baseline;
+        await Task.WhenAny(baseline, Task.Delay(pathTimeout, ct));
+        if (baseline.IsCompleted || ct.IsCancellationRequested)
+        {
+            try { await baseline; }
+            catch
+            {
+                await DisposeAsync();
+                throw;
+            }
+        }
+        else
+        {
+            _logger.LogInformation(
+                "FileWatcher: first scan of {Dir} is taking longer than {Seconds}s and continues in the background. "
+                + "Events are delivered once it has finished.", dir, pathTimeout.TotalSeconds);
+            _baselineTask = ObserveBackgroundBaselineAsync(baseline, dir, ct);
+        }
+
+        var probeSeconds = _config.GetValue<int?>("Trigger:FileWatcher:HealthProbeSeconds") ?? 60;
+        if (probeSeconds > 0)
+        {
+            _probeCts = new CancellationTokenSource();
+            _probeTask = ProbeLoopAsync(dir, TimeSpan.FromSeconds(probeSeconds), pathTimeout, _probeCts.Token);
+        }
+
+        _logger.LogInformation("FileWatcher: watching {Dir} filter={Filter} type={Type} sub={Sub}",
+            dir, filter, watchType, includeSub);
+    }
+
+    /// <summary>
+    /// Takes the first snapshot and stores it as the checkpoint. The caller holds
+    /// <c>_deliveryGate</c>; this method releases it. On failure every event waiting behind the gate
+    /// is dropped, because there is no baseline to deliver it against.
+    /// </summary>
+    private async Task EstablishBaselineAsync(
+        TriggerContext context, string dir, CancellationTokenSource delivery)
+    {
+        var ct = delivery.Token;
         try
         {
-            // Publishes the instance the event handlers gate on. Between the arming inside
-            // BuildAndArmWatcher and this assignment there is a sub-millisecond window in which an
-            // event is dropped by that identity guard — the safe direction, and the same class of
-            // gap as the failover window documented in docs/ha-active-passive.md.
-            Volatile.Write(ref _watcher, watcher);
+            var initialSnapshot = await RunBoundedAsync(
+                () => CaptureSnapshot(ct), Timeout.InfiniteTimeSpan, disposeAbandoned: null, ct);
 
             var position = JsonSerializer.Serialize(initialSnapshot);
             if (_checkpoint is null)
@@ -205,21 +259,35 @@ public class FileWatcherTriggerSource : ITriggerSource
                 }
             }
             _snapshot = initialSnapshot;
+            _baselineReady = true;
+        }
+        catch
+        {
+            await delivery.CancelAsync();
+            throw;
         }
         finally
         {
             _deliveryGate.Release();
         }
+    }
 
-        var probeSeconds = _config.GetValue<int?>("Trigger:FileWatcher:HealthProbeSeconds") ?? 60;
-        if (probeSeconds > 0)
+    private async Task ObserveBackgroundBaselineAsync(Task baseline, string dir, CancellationToken hostCt)
+    {
+        try
         {
-            _probeCts = new CancellationTokenSource();
-            _probeTask = ProbeLoopAsync(dir, TimeSpan.FromSeconds(probeSeconds), pathTimeout, _probeCts.Token);
+            await baseline;
+            _logger.LogInformation("FileWatcher: first scan of {Dir} finished.", dir);
         }
-
-        _logger.LogInformation("FileWatcher: watching {Dir} filter={Filter} type={Type} sub={Sub}",
-            dir, filter, watchType, includeSub);
+        catch (Exception ex)
+        {
+            if (_disposing || hostCt.IsCancellationRequested) return;
+            _faultReason ??= $"first scan of '{dir}' failed: {ex.Message}";
+            SchedulerMetrics.TriggerPollErrors.Add(1,
+                new KeyValuePair<string, object?>("trigger_type", ActivityType),
+                new KeyValuePair<string, object?>("error_class", ex.GetType().Name));
+            _logger.LogWarning(ex, "FileWatcher: first scan of {Dir} failed. The orchestrator re-creates the source.", dir);
+        }
     }
 
     /// <summary>
@@ -241,6 +309,8 @@ public class FileWatcherTriggerSource : ITriggerSource
     private async Task ProbeLoopAsync(string dir, TimeSpan interval, TimeSpan timeout, CancellationToken ct)
     {
         var consecutiveFailures = 0;
+        var reconciliation = Task.CompletedTask;
+        var slowScanLogged = false;
         using var timer = new PeriodicTimer(interval);
         try
         {
@@ -263,17 +333,22 @@ public class FileWatcherTriggerSource : ITriggerSource
                 if (reachable)
                 {
                     consecutiveFailures = 0;
-                    // The scan is both a silent-death probe and overflow recovery. Persistent
-                    // snapshots turn missed create/change/delete notifications into replayable
-                    // signals instead of relying solely on the finite kernel buffer.
-                    try { await ReconcileAsync(ct); }
-                    catch (IOException ex) { _logger.LogWarning(ex, "FileWatcher reconciliation scan failed for {Dir}.", dir); }
-                    catch (UnauthorizedAccessException ex) { _logger.LogWarning(ex, "FileWatcher reconciliation scan was denied for {Dir}.", dir); }
-                    catch (InvalidOperationException ex)
+                    // Recovers changes the watcher did not report, for example after a buffer overflow.
+                    // Not awaited: a long scan must not stop the reachability probe.
+                    if (reconciliation.IsCompleted)
                     {
-                        _faultReason = $"unsafe reconciliation path: {ex.Message}";
-                        _logger.LogWarning(ex, "FileWatcher reconciliation rejected an unsafe path in {Dir}.", dir);
-                        return;
+                        slowScanLogged = false;
+                        reconciliation = RunReconciliationAsync(dir, ct);
+                    }
+                    else if (!slowScanLogged)
+                    {
+                        slowScanLogged = true;
+                        _logger.LogWarning(
+                            "FileWatcher: scanning {Dir} takes longer than the {Interval}s probe interval. {Effect}",
+                            dir, interval.TotalSeconds,
+                            _baselineReady
+                                ? "The watcher stays active."
+                                : "This is the first scan; no workflow starts until it has finished.");
                     }
                     continue;
                 }
@@ -290,6 +365,22 @@ public class FileWatcherTriggerSource : ITriggerSource
             }
         }
         catch (OperationCanceledException) { /* disposal */ }
+        finally { await reconciliation; }
+    }
+
+    private async Task RunReconciliationAsync(string dir, CancellationToken ct)
+    {
+        try { await ReconcileAsync(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* disposal */ }
+        catch (InvalidOperationException ex)
+        {
+            _faultReason ??= $"unsafe reconciliation path: {ex.Message}";
+            _logger.LogWarning(ex, "FileWatcher reconciliation rejected an unsafe path in {Dir}.", dir);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "FileWatcher reconciliation scan failed for {Dir}.", dir);
+        }
     }
 
     /// <summary>
@@ -332,7 +423,7 @@ public class FileWatcherTriggerSource : ITriggerSource
     /// caller's deadline — everything here may block on an unreachable path.
     /// </summary>
     private FileSystemWatcher BuildAndArmWatcher(
-        string dir, string filter, bool includeSub, out Dictionary<string, FileStamp> baseline)
+        string dir, string filter, bool includeSub, CancellationToken deliveryCt)
     {
         // Keep canonicalization in the same bounded target-side operation as handle creation,
         // immediately before the first filesystem touch. A concurrent rename after this check
@@ -345,13 +436,8 @@ public class FileWatcherTriggerSource : ITriggerSource
         if (!DirectoryProbe(dir))
             throw new DirectoryNotFoundException($"FileWatcherTrigger: directory '{dir}' does not exist");
 
-        if (includeSub)
-            FileWatcherPathGuard.ValidateReparseFreeSubtree(dir);
-
-        // Revalidate the watched root after the subtree walk and immediately before the
-        // constructor obtains its native handle. This narrows, but path APIs cannot eliminate,
-        // a concurrent parent-directory replacement race.
-        ValidateDirectory(dir);
+        // The subtree is checked for reparse points by the baseline scan. No event is delivered
+        // before that scan has succeeded.
 
         var watcher = new FileSystemWatcher(dir, filter)
         {
@@ -443,13 +529,11 @@ public class FileWatcherTriggerSource : ITriggerSource
         watcher.Deleted += (_, e) => HandleEvent("deleted", e.FullPath);
         watcher.Renamed += (_, e) => HandleEvent("renamed", e.FullPath, e.OldFullPath);
 
-        // Baseline immediately before arming, inside the same bounded operation so it shares the
-        // path deadline and runs only after the directory validated. Captured after arming it
-        // would fold a file that landed in the arm-to-publish window into the baseline while the
-        // identity guard above still drops its event, and nothing would ever deliver it.
         try
         {
-            baseline = CaptureSnapshot();
+            // Published before arming, so the identity guard above drops no event.
+            deliveryCt.ThrowIfCancellationRequested();
+            Volatile.Write(ref _watcher, watcher);
             watcher.EnableRaisingEvents = true;
             return watcher;
         }
@@ -480,14 +564,15 @@ public class FileWatcherTriggerSource : ITriggerSource
             FileWatcherPathGuard.Validate(_config, path);
             if (oldPath is not null) FileWatcherPathGuard.Validate(_config, oldPath);
 
-            // The first native event on a path that reconciliation delivered, if raised before that
-            // delivery finished, is the watcher's report of the same change: it keeps that
-            // delivery's identity and only updates the baseline. Any other event ends the match.
+            // The first native event on a path that reconciliation delivered is the watcher's report
+            // of the same change if it was raised before that delivery finished or the file is still
+            // the delivered one. It then only updates the baseline. Any other event ends the match,
+            // and so does the deletion of a file that has come back since.
             if (_reconciled.Remove(path, out var reconciled)
                 && shouldFire
-                && sequence <= reconciled.CoversThrough
-                && reconciled.Action == action
-                && string.Equals(reconciled.OldPath, oldPath, StringComparison.OrdinalIgnoreCase))
+                && reconciled.IsAbout(action, oldPath)
+                && (sequence <= reconciled.CoversThrough
+                    || (IsLateReport(reconciled, path) && !(action == "deleted" && _snapshot.ContainsKey(path)))))
             {
                 shouldFire = false;
                 _logger.LogDebug(
@@ -495,24 +580,54 @@ public class FileWatcherTriggerSource : ITriggerSource
                     action, path, reconciled.EventKey);
             }
             if (oldPath is not null) _reconciled.Remove(oldPath);
+            if (_unconfirmed.Remove(path, out var unconfirmed)
+                && unconfirmed.IsAbout(action, oldPath) && IsLateReport(unconfirmed, path))
+                eventKey = unconfirmed.EventKey;
+            if (oldPath is not null && _started.Remove(oldPath, out var renamed)) _started[path] = renamed;
+
+            var creationLost = false;
+            var requested = Volatile.Read(ref _requestedScan);
+            if ((requested ?? _runningScan) is { } scan)
+            {
+                // An event of a kind the trigger does not watch must not hide a lost event of the
+                // kind it does watch, so the baseline takes it over only after the comparison. A
+                // rename of a known file hides nothing: it explains why the new name is there.
+                var knownRename = oldPath is not null && _snapshot.ContainsKey(oldPath);
+                if (!Watches(action) && !knownRename)
+                {
+                    scan.Defer(action, path, oldPath);
+                    return;
+                }
+
+                // A change to a file the baseline does not know: its "created" event was lost. The
+                // file stays unknown, so the comparison still delivers it.
+                creationLost = _watchType == "any" && action == "changed"
+                    && !_snapshot.ContainsKey(path) && !scan.Reported.Contains(path);
+                if (!creationLost)
+                {
+                    _runningScan?.Report(path, oldPath);
+                    requested?.Report(path, oldPath);
+                }
+            }
 
             // An event that does not fire only updates the in-memory baseline. The durable copy
             // is read only at restart, so it is written with the next fire or reconcile pass
             // instead of once per raw event.
             if (!shouldFire)
             {
-                if (ApplyEvent(_snapshot, action, path, oldPath)) _snapshotDirty = true;
+                if (!creationLost && ApplyEvent(_snapshot, action, path, oldPath)) _snapshotDirty = true;
                 return;
             }
 
             var next = new Dictionary<string, FileStamp>(_snapshot, StringComparer.OrdinalIgnoreCase);
-            ApplyEvent(next, action, path, oldPath);
+            if (!creationLost) ApplyEvent(next, action, path, oldPath);
             if (!string.IsNullOrWhiteSpace(oldPath)) parameters["fileOldPath"] = oldPath;
 
             // The admit transaction stores the signal position as the checkpoint, so this also
             // persists every earlier non-firing change.
             var position = JsonSerializer.Serialize(next);
             var signal = new TriggerSignal(eventKey, position, parameters);
+            var file = _watchType == "created" ? FileIdentity.TryRead(path) : null;
             while (!ct.IsCancellationRequested && !await _ctx!.DeliverAsync(signal))
                 await Task.Delay(TimeSpan.FromSeconds(5), ct);
 
@@ -521,6 +636,7 @@ public class FileWatcherTriggerSource : ITriggerSource
                 _snapshot = next;
                 _checkpoint = new TriggerCheckpoint(position, eventKey);
                 _snapshotDirty = false;
+                RememberStarted(path, file);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -532,114 +648,232 @@ public class FileWatcherTriggerSource : ITriggerSource
 
     private async Task ReconcileAsync(CancellationToken ct)
     {
+        // A scan that has not started yet also covers this request.
+        if (Interlocked.CompareExchange(ref _requestedScan, new ScanWindow(), null) is not null) return;
+        await _reconcileGate.WaitAsync(ct);
+        try
+        {
+            // Waits for the baseline and for events that are already being delivered.
+            await _deliveryGate.WaitAsync(ct);
+            try
+            {
+                if (_faultReason is not null) return;
+                _runningScan = Interlocked.Exchange(ref _requestedScan, null)!;
+                // This scan is newer than what was reported while it was waiting.
+                _runningScan.Reported.Clear();
+            }
+            finally { _deliveryGate.Release(); }
+
+            Dictionary<string, FileStamp>? current = null;
+            try
+            {
+                // No deadline: a slow scan of a reachable directory says nothing about the watcher.
+                // ProbeLoopAsync decides whether the directory is still reachable.
+                current = await RunBoundedAsync(
+                    () => CaptureSnapshot(ct), Timeout.InfiniteTimeSpan, disposeAbandoned: null, ct);
+            }
+            finally { await EndScanAsync(current, ct); }
+        }
+        finally { _reconcileGate.Release(); }
+    }
+
+    /// <summary>
+    /// Compares a finished scan with the baseline, then takes over the events that waited for it.
+    /// <paramref name="current"/> is null when the scan failed.
+    /// </summary>
+    private async Task EndScanAsync(Dictionary<string, FileStamp>? current, CancellationToken ct)
+    {
         await _deliveryGate.WaitAsync(ct);
         try
         {
-            if (_faultReason is not null) return;
-
-            // Every native event that could still report these changes has been delivered.
-            foreach (var stale in _reconciled.Where(item => item.Value.CoversThrough <= _nativeEventsDone)
-                         .Select(item => item.Key).ToList())
-                _reconciled.Remove(stale);
-
-            Dictionary<string, FileStamp> current;
-            try
-            {
-                // Only the local snapshot may outlive this wait. Delivery and checkpoint writes
-                // stay below the deadline so a late SMB response cannot mutate a disposed source.
-                current = await RunBoundedAsync(CaptureSnapshot, _pathTimeout, disposeAbandoned: null, ct);
-            }
-            catch (TimeoutException)
-            {
-                _faultReason ??= $"snapshot scan did not respond within {_pathTimeout.TotalSeconds:F0}s";
-                _logger.LogWarning(
-                    "FileWatcher reconciliation: {Reason}. Marking the source faulted so the orchestrator re-creates it.",
-                    _faultReason);
-                return;
-            }
-            ct.ThrowIfCancellationRequested();
-            var changes = new List<(string action, string path, string? oldPath)>();
-
-            var created = current.Keys.Except(_snapshot.Keys, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var deleted = _snapshot.Keys.Except(current.Keys, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            // A snapshot has no native rename identity. Pair only unique old/new stamps; an
-            // ambiguous match is left as create+delete for "any" and cannot safely be called a
-            // rename. Live watcher notifications still carry the exact old path.
-            if (_watchType is "renamed" or "any")
-            {
-                foreach (var oldPath in deleted.ToList())
-                {
-                    var candidates = created.Where(path => current[path] == _snapshot[oldPath]).ToList();
-                    if (candidates.Count != 1) continue;
-                    var newPath = candidates[0];
-                    if (deleted.Count(path => _snapshot[path] == current[newPath]) != 1) continue;
-                    changes.Add(("renamed", newPath, oldPath));
-                    deleted.Remove(oldPath);
-                    created.Remove(newPath);
-                }
-            }
-
-            if (_watchType is "created" or "any")
-                changes.AddRange(created.Select(path => ("created", path, (string?)null)));
-            if (_watchType is "changed" or "any")
-                changes.AddRange(current.Keys.Intersect(_snapshot.Keys, StringComparer.OrdinalIgnoreCase)
-                    .Where(path => current[path] != _snapshot[path])
-                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                    .Select(path => ("changed", path, (string?)null)));
-            if (_watchType is "deleted" or "any")
-                changes.AddRange(deleted.Select(path => ("deleted", path, (string?)null)));
-
-            foreach (var (action, path, oldPath) in changes)
-            {
-                ct.ThrowIfCancellationRequested();
-                FileWatcherPathGuard.Validate(_config, path);
-                if (oldPath is not null) FileWatcherPathGuard.Validate(_config, oldPath);
-                var next = new Dictionary<string, FileStamp>(_snapshot, StringComparer.OrdinalIgnoreCase);
-                if (oldPath is not null) next.Remove(oldPath);
-                if (action == "deleted") next.Remove(path);
-                else next[path] = current[path];
-                var basis = (_checkpoint?.Version ?? "none") + "\0" + action + "\0" + oldPath + "\0" + path;
-                var eventKey = "file-reconcile:" + Convert.ToHexString(
-                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(basis)));
-                var signal = BuildSignal(action, path, oldPath, eventKey, next);
-                if (!await _ctx!.DeliverAsync(signal)) return;
-                _snapshot = next;
-                _checkpoint = new TriggerCheckpoint(signal.Position, signal.EventKey);
-                _snapshotDirty = false;
-                // Native events raised until now happened before the run was admitted, so one of
-                // them may be the watcher's own report of this change.
-                _reconciled[path] = new ReconciledChange(
-                    action, oldPath, signal.EventKey, Interlocked.Read(ref _nativeEventSeq));
-            }
-
-            // Also the throttled write of non-firing changes: once per probe interval at most.
-            if (_snapshotDirty
-                || _snapshot.Count != current.Count
-                || _snapshot.Any(item => !current.TryGetValue(item.Key, out var stamp) || stamp != item.Value))
-            {
-                var position = JsonSerializer.Serialize(current);
-                var basis = (_checkpoint?.Version ?? "none") + "\0baseline\0" + position;
-                var baseline = new TriggerCheckpoint(
-                    position,
-                    "file-baseline:" + Convert.ToHexString(
-                        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(basis))));
-                if (await _ctx!.SaveCheckpointAsync(baseline))
-                {
-                    _snapshot = current;
-                    _checkpoint = baseline;
-                    _snapshotDirty = false;
-                }
-            }
+            if (current is not null && _faultReason is null) await ApplyScanAsync(current, _runningScan!, ct);
         }
         finally
         {
+            foreach (var (path, stamp) in _runningScan!.Deferred)
+            {
+                if (stamp is not { } latest) _snapshotDirty |= _snapshot.Remove(path);
+                else if (!_snapshot.TryGetValue(path, out var known) || (known != latest && latest != default))
+                {
+                    _snapshot[path] = latest;
+                    _snapshotDirty = true;
+                }
+            }
+            _runningScan = null;
             _deliveryGate.Release();
         }
+    }
+
+    /// <summary>
+    /// Delivers what a finished scan found and the watcher did not report. The caller holds
+    /// <c>_deliveryGate</c>.
+    /// </summary>
+    private async Task ApplyScanAsync(
+        Dictionary<string, FileStamp> current, ScanWindow scan, CancellationToken ct)
+    {
+        // Kept for a while, because the watcher can report a change long after the scan saw it.
+        var cutoff = DateTime.UtcNow - LateReportWindow;
+        foreach (var stale in _reconciled
+                     .Where(item => item.Value.CoversThrough <= _nativeEventsDone && item.Value.DeliveredAt < cutoff)
+                     .Select(item => item.Key).ToList())
+            _reconciled.Remove(stale);
+
+        // The scan can read a file under both names when it is renamed meanwhile.
+        foreach (var (newPath, oldPath) in scan.Renames)
+            if (current.ContainsKey(newPath)) current.Remove(oldPath);
+
+        // For these paths the native event is newer than the scan.
+        foreach (var path in scan.Reported)
+        {
+            if (_snapshot.TryGetValue(path, out var stamp)) current[path] = stamp;
+            else current.Remove(path);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        var changes = new List<(string action, string path, string? oldPath)>();
+
+        var created = current.Keys.Except(_snapshot.Keys, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var deleted = _snapshot.Keys.Except(current.Keys, StringComparer.OrdinalIgnoreCase)
+            .Where(path => _snapshot[path] != default)
+            .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (_watchType == "created")
+            RemoveRenamedFiles(created, current);
+
+        // A snapshot has no native rename identity. Pair only unique old/new stamps; an
+        // ambiguous match is left as create+delete for "any" and cannot safely be called a
+        // rename. Live watcher notifications still carry the exact old path.
+        if (_watchType is "renamed" or "any")
+        {
+            foreach (var oldPath in deleted.ToList())
+            {
+                var candidates = created.Where(path => current[path] == _snapshot[oldPath]).ToList();
+                if (candidates.Count != 1) continue;
+                var newPath = candidates[0];
+                if (deleted.Count(path => _snapshot[path] == current[newPath]) != 1) continue;
+                changes.Add(("renamed", newPath, oldPath));
+                deleted.Remove(oldPath);
+                created.Remove(newPath);
+            }
+        }
+
+        if (_watchType is "created" or "any")
+            changes.AddRange(created.Select(path => ("created", path, (string?)null)));
+        if (_watchType is "changed" or "any")
+            changes.AddRange(current.Keys.Intersect(_snapshot.Keys, StringComparer.OrdinalIgnoreCase)
+                .Where(path => current[path] != _snapshot[path] && _snapshot[path] != default)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .Select(path => ("changed", path, (string?)null)));
+        if (_watchType is "deleted" or "any")
+            changes.AddRange(deleted.Select(path => ("deleted", path, (string?)null)));
+
+        foreach (var (action, path, oldPath) in changes)
+        {
+            ct.ThrowIfCancellationRequested();
+            FileWatcherPathGuard.Validate(_config, path);
+            if (oldPath is not null) FileWatcherPathGuard.Validate(_config, oldPath);
+            var next = new Dictionary<string, FileStamp>(_snapshot, StringComparer.OrdinalIgnoreCase);
+            if (oldPath is not null) next.Remove(oldPath);
+            if (action == "deleted") next.Remove(path);
+            else next[path] = current[path];
+            var stamp = next.GetValueOrDefault(path);
+            var file = action is "created" or "renamed" ? FileIdentity.TryRead(path) : null;
+            var basis = (_checkpoint?.Version ?? "none") + "\0" + action + "\0" + oldPath + "\0" + path;
+            var eventKey = _unconfirmed.Remove(path, out var unconfirmed)
+                && unconfirmed.IsAbout(action, oldPath) && unconfirmed.IsSameState(stamp, file)
+                ? unconfirmed.EventKey
+                : "file-reconcile:" + Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(basis)));
+            var signal = BuildSignal(action, path, oldPath, eventKey, next);
+            if (!await _ctx!.DeliverAsync(signal))
+            {
+                _unconfirmed[path] = new ReconciledChange(
+                    action, oldPath, eventKey, CoversThrough: 0, stamp, file, DateTime.UtcNow);
+                return;
+            }
+            _snapshot = next;
+            _checkpoint = new TriggerCheckpoint(signal.Position, signal.EventKey);
+            _snapshotDirty = false;
+            if (_watchType == "created") RememberStarted(path, file);
+            // Native events raised until now happened before the run was admitted, so one of
+            // them may be the watcher's own report of this change.
+            _reconciled[path] = new ReconciledChange(
+                action, oldPath, signal.EventKey, Interlocked.Read(ref _nativeEventSeq),
+                stamp, file, DateTime.UtcNow);
+        }
+
+        foreach (var path in _started.Keys.Where(path => !current.ContainsKey(path)).ToList())
+            _started.Remove(path);
+
+        // Also the throttled write of non-firing changes: once per probe interval at most.
+        if (_snapshotDirty
+            || _snapshot.Count != current.Count
+            || _snapshot.Any(item => !current.TryGetValue(item.Key, out var stamp) || stamp != item.Value))
+        {
+            var position = JsonSerializer.Serialize(current);
+            var basis = (_checkpoint?.Version ?? "none") + "\0baseline\0" + position;
+            var baseline = new TriggerCheckpoint(
+                position,
+                "file-baseline:" + Convert.ToHexString(
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(basis))));
+            if (await _ctx!.SaveCheckpointAsync(baseline))
+            {
+                _snapshot = current;
+                _checkpoint = baseline;
+                _snapshotDirty = false;
+            }
+        }
+    }
+
+    private void RememberStarted(string path, FileIdentity? file)
+    {
+        if (file is { } started) _started[path] = started;
+        else _started.Remove(path);
+    }
+
+    // A renamed file is not a new one. A file that started the workflow is recognized by its
+    // identity only, because copies made in one go share size and times. For the others, which
+    // were there before the trigger, size and times have to do. The scan can also have read a file
+    // under both names when it was renamed meanwhile.
+    private void RemoveRenamedFiles(List<string> created, Dictionary<string, FileStamp> current)
+    {
+        if (created.Count == 0) return;
+        bool IsGone(string path) => !current.ContainsKey(path) || !File.Exists(path);
+
+        foreach (var sameStamp in created.GroupBy(path => current[path].Identity).Where(group => group.Count() > 1).ToList())
+        {
+            var gone = sameStamp.Where(IsGone).ToHashSet();
+            if (gone.Count == sameStamp.Count()) continue;
+            created.RemoveAll(gone.Contains);
+            foreach (var path in gone) current.Remove(path);
+        }
+
+        var started = _started.ToLookup(item => item.Value, item => item.Key);
+        var others = _snapshot.Where(item => !_started.ContainsKey(item.Key))
+            .ToLookup(item => item.Value.Identity, item => item.Key);
+        created.RemoveAll(path =>
+        {
+            var file = started.Count > 0 ? FileIdentity.TryRead(path) : null;
+            var candidates = others[current[path].Identity];
+            if (file is { } identity) candidates = started[identity].Concat(candidates);
+            if (candidates.FirstOrDefault(oldPath => IsRename(oldPath, path) && IsGone(oldPath)) is not { } known)
+                return false;
+            if (_started.Remove(known, out var moved)) _started[path] = moved;
+            current.Remove(known);
+            return true;
+        });
+    }
+
+    // As with the watcher's own events, a file moved to another directory is a new arrival there,
+    // unless its directory was renamed.
+    private static bool IsRename(string oldPath, string path)
+    {
+        var oldDirectory = Path.GetDirectoryName(oldPath);
+        return string.Equals(oldDirectory, Path.GetDirectoryName(path), StringComparison.OrdinalIgnoreCase)
+            || !Directory.Exists(oldDirectory);
     }
 
     private static TriggerSignal BuildSignal(
@@ -669,7 +903,7 @@ public class FileWatcherTriggerSource : ITriggerSource
     {
         var changed = !string.IsNullOrWhiteSpace(oldPath) && snapshot.Remove(oldPath);
         if (action == "deleted") return snapshot.Remove(path) || changed;
-        if (!TryReadStamp(path, out var stamp)) return changed;
+        if (!TryReadReportedStamp(path, out var stamp)) return changed;
         if (snapshot.TryGetValue(path, out var previous) && previous == stamp) return changed;
         snapshot[path] = stamp;
         return true;
@@ -708,19 +942,32 @@ public class FileWatcherTriggerSource : ITriggerSource
         return count;
     }
 
-    private Dictionary<string, FileStamp> CaptureSnapshot()
+    private Dictionary<string, FileStamp> CaptureSnapshot(CancellationToken ct)
     {
         var result = new Dictionary<string, FileStamp>(StringComparer.OrdinalIgnoreCase);
         if (_directory is null) return result;
         ValidateDirectory(_directory);
         foreach (var path in SnapshotFiles(
-                     _directory, _filter, _includeSubdirectories))
+                     _directory, _filter, _includeSubdirectories, ct))
         {
+            ct.ThrowIfCancellationRequested();
             FileWatcherPathGuard.Validate(_config, path);
             if (TryReadStamp(path, out var stamp)) result[path] = stamp;
         }
         return result;
     }
+
+    // For a path an event reported. A file that cannot be read yet is known all the same, with an
+    // empty stamp, so the next scan does not take it for a new one. Directories are not tracked.
+    private static bool TryReadReportedStamp(string path, out FileStamp stamp) =>
+        TryReadStamp(path, out stamp) || !Directory.Exists(path);
+
+    // The watcher can report a change after reconciliation has delivered it. A created or renamed
+    // file that is gone by now is still the delivered one.
+    private static bool IsLateReport(ReconciledChange delivered, string path) =>
+        TryReadStamp(path, out var now)
+            ? delivered.IsSameState(now, FileIdentity.TryRead(path))
+            : delivered.Action != "changed";
 
     private static bool TryReadStamp(string path, out FileStamp stamp)
     {
@@ -728,7 +975,10 @@ public class FileWatcherTriggerSource : ITriggerSource
         {
             var info = new FileInfo(path);
             if (!info.Exists) { stamp = default; return false; }
-            stamp = new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks);
+            stamp = new FileStamp(info.Length, info.LastWriteTimeUtc.Ticks)
+            {
+                CreationUtcTicks = info.CreationTimeUtc.Ticks,
+            };
             return true;
         }
         catch (IOException) { stamp = default; return false; }
@@ -742,14 +992,82 @@ public class FileWatcherTriggerSource : ITriggerSource
         return new Dictionary<string, FileStamp>(snapshot, StringComparer.OrdinalIgnoreCase);
     }
 
-    private readonly record struct FileStamp(long Length, long LastWriteUtcTicks);
+    private readonly record struct FileStamp(long Length, long LastWriteUtcTicks)
+    {
+        /// <summary>
+        /// Tells a renamed file from a new one. Not part of equality and not stored: a file server
+        /// that reports it inconsistently must not make a file look changed.
+        /// </summary>
+        [JsonIgnore]
+        public long CreationUtcTicks { get; init; }
+
+        [JsonIgnore]
+        public (long, long, long) Identity => (Length, LastWriteUtcTicks, CreationUtcTicks);
+
+        public bool Equals(FileStamp other) =>
+            Length == other.Length && LastWriteUtcTicks == other.LastWriteUtcTicks;
+
+        public override int GetHashCode() => HashCode.Combine(Length, LastWriteUtcTicks);
+    }
+
+    /// <summary>Native events that arrived since a scan was requested.</summary>
+    private sealed class ScanWindow
+    {
+        /// <summary>Paths whose event the baseline already contains. It is newer than the scan.</summary>
+        public HashSet<string> Reported { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Last state of the paths that events of an unwatched kind reported; null = gone.</summary>
+        public Dictionary<string, FileStamp?> Deferred { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Old name by new name, for files the baseline does not know.</summary>
+        public Dictionary<string, string> Renames { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public void Report(string path, string? oldPath)
+        {
+            Reported.Add(path);
+            Deferred.Remove(path);
+            if (oldPath is null) return;
+            Reported.Add(oldPath);
+            Deferred.Remove(oldPath);
+        }
+
+        public void Defer(string action, string path, string? oldPath)
+        {
+            if (oldPath is not null)
+            {
+                Deferred[oldPath] = null;
+                Renames[path] = oldPath;
+            }
+            if (action == "deleted") Deferred[path] = null;
+            else if (TryReadReportedStamp(path, out var stamp)) Deferred[path] = stamp;
+        }
+    }
 
     // CoversThrough: the last native event number raised before the delivery finished.
     private readonly record struct ReconciledChange(
-        string Action, string? OldPath, string EventKey, long CoversThrough);
+        string Action, string? OldPath, string EventKey, long CoversThrough,
+        FileStamp Stamp, FileIdentity? File, DateTime DeliveredAt)
+    {
+        public bool IsAbout(string action, string? oldPath) =>
+            Action == action && string.Equals(OldPath, oldPath, StringComparison.OrdinalIgnoreCase);
+
+        // A created or renamed file may have grown since. The creation time alone is not enough where
+        // the identity is known: Windows passes it on to a new file of the same name.
+        public bool IsSameState(FileStamp now, FileIdentity? file) => Action switch
+        {
+            "deleted" => true,
+            "changed" => now == Stamp,
+            _ => File is { } delivered && file is { } present
+                ? delivered == present
+                : now.CreationUtcTicks == Stamp.CreationUtcTicks,
+        };
+    }
+
+    private static readonly TimeSpan LateReportWindow = TimeSpan.FromMinutes(10);
 
     public async ValueTask DisposeAsync()
     {
+        _disposing = true;
         if (_probeCts is not null)
         {
             await _probeCts.CancelAsync();
@@ -769,6 +1087,8 @@ public class FileWatcherTriggerSource : ITriggerSource
         if (_deliveryCts is not null)
         {
             await _deliveryCts.CancelAsync();
+            // Reported by StartAsync or ObserveBackgroundBaselineAsync.
+            try { if (_baselineTask is not null) await _baselineTask; } catch { /* ignore */ }
             _deliveryCts.Dispose();
             _deliveryCts = null;
         }

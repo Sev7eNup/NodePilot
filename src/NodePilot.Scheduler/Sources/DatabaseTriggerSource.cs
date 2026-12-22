@@ -108,7 +108,7 @@ public class DatabaseTriggerSource : ITriggerSource
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandText = query;
                 var result = await cmd.ExecuteScalarAsync(ct);
-                var sentinel = result?.ToString() ?? "";
+                var sentinel = DatabaseTriggerSettings.FormatSentinel(result);
                 if (checkpoint is null)
                 {
                     var seeded = new TriggerCheckpoint(

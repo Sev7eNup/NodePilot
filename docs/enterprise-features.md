@@ -90,8 +90,8 @@ Existing local accounts are never automatically merged with external identities.
 
 **Multiple DCs require consensus, not login failover.** An unreachable or disagreeing DC
 makes login fail closed. Background membership refresh runs every one to five minutes;
-external authorization may be at most 15 minutes stale. Deactivation or access-group removal
-revokes sessions and stops affected automated and interactive executions.
+external authorization may be at most 15 minutes stale. Deactivation or the loss of access, role or
+folder rights revokes sessions and stops affected automated and interactive executions.
 
 **OIDC and SCIM:** use Authorization Code + PKCE for login and SCIM Users/Groups for provisioning.
 Issuer, subject and group IDs are opaque and case-sensitive; SCIM authority must match the

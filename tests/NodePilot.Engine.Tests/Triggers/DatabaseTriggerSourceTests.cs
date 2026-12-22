@@ -269,6 +269,55 @@ public class DatabaseTriggerSourceTests
     }
 
     [Fact]
+    public async Task PollLoop_BinarySentinel_FiresOnContentChangeOnly()
+    {
+        var connStr = $"DataSource=trg-binary-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        await using var holder = new SqliteConnection(connStr);
+        await holder.OpenAsync(TestContext.Current.CancellationToken);
+        async Task Exec(string sql)
+        {
+            await using var cmd = holder.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+        await Exec("CREATE TABLE Q (V BLOB); INSERT INTO Q VALUES (X'01AB');");
+
+        var fires = new System.Collections.Concurrent.ConcurrentQueue<Dictionary<string, string>>();
+        var saved = new System.Collections.Concurrent.ConcurrentQueue<TriggerCheckpoint>();
+        using var polls = new SemaphoreSlim(0);
+        await using var src = new DatabaseTriggerSource(
+            NullLogger<DatabaseTriggerSource>.Instance, PermissiveConfig())
+        {
+            OnPollCompletedForTest = () => polls.Release(),
+        };
+        async Task NextPoll() =>
+            (await polls.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken)).Should().BeTrue();
+
+        await src.StartAsync(new TriggerContext
+        {
+            WorkflowId = Guid.NewGuid(),
+            NodeId = "trg",
+            Config = ParseConfig($$"""{"connectionString":"{{connStr}}","provider":"sqlite","query":"SELECT V FROM Q","pollingIntervalSeconds":5}"""),
+            OnFire = parameters => { fires.Enqueue(parameters); return Task.CompletedTask; },
+            // The checkpoint an older version stored for any binary value.
+            ReadCheckpoint = () => Task.FromResult<TriggerCheckpoint?>(new TriggerCheckpoint("System.Byte[]", "prev")),
+            SaveCheckpoint = cp => { saved.Enqueue(cp); return Task.FromResult(true); },
+        }, TestContext.Current.CancellationToken);
+
+        await NextPoll();
+        fires.Should().BeEmpty("the first poll only takes the current value as the baseline");
+        saved.Should().ContainSingle().Which.Position.Should().Be("0x01AB");
+
+        await Exec("UPDATE Q SET V = X'01AC';");
+        await NextPoll();
+        await NextPoll();
+
+        var fire = fires.Should().ContainSingle("the second poll after the change sees the same value").Subject;
+        fire["dbSentinel"].Should().Be("0x01AC");
+        fire["dbPrevious"].Should().Be("0x01AB");
+    }
+
+    [Fact]
     public async Task DisposeAsync_StopsPollLoop_GracefullyWithoutPriorStart()
     {
         var src = new DatabaseTriggerSource(NullLogger<DatabaseTriggerSource>.Instance, EmptyConfig());

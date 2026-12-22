@@ -137,6 +137,16 @@ Shares ohne sicher ableitbaren Zielpfad werden bei `AllowSystemPaths=false` abge
 expliziten Systempfad-Freigabe bleiben sie nutzbar. Shares anderer Rechner bleiben unverändert
 unterstützt.
 
+### Ein Start pro Datei
+
+Beim Ereignis *erstellt* startet jede neue Datei den Workflow einmal, auch wenn sie danach im selben Verzeichnis umbenannt wird. Alle anderen Ereignisse starten den Workflow bei jeder Änderung. Eine Datei kann dann mehrere Läufe auslösen, zum Beispiel wenn ein Programm sie in mehreren Schritten schreibt.
+
+Sind Unterverzeichnisse einbezogen, gilt eine Datei, die in ein anderes Unterverzeichnis verschoben wird, dort als neue Datei. Verarbeitete Dateien gehören deshalb in ein Verzeichnis außerhalb des überwachten.
+
+### Große oder langsame Verzeichnisse
+
+NodePilot liest das Verzeichnis beim Start einmal ein und vergleicht es danach in regelmäßigen Abständen. Dauert der erste Durchlauf länger als einige Sekunden, läuft er im Hintergrund weiter; Dateien, die währenddessen eintreffen, starten den Workflow, sobald er fertig ist. Bis dahin gilt der Trigger im Alerting als nicht registriert. Treffen in diesem ersten Durchlauf so viele Dateien ein, dass Windows Benachrichtigungen verwirft, gelten die betroffenen Dateien als bereits vorhanden und starten nichts. Ein langsamer späterer Vergleich unterbricht die Überwachung nicht.
+
 ### Verhalten bei unerreichbarem Verzeichnis
 
 Wird das überwachte Verzeichnis unerreichbar — etwa weil eine Netzwerkfreigabe durch einen Neustart oder eine gelöschte Freigabe wegfällt — erkennt NodePilot das und versucht die Überwachung regelmäßig neu aufzubauen. Die Abstände wachsen dabei bis auf fünf Minuten. Sobald das Verzeichnis wieder erreichbar ist, läuft die Überwachung selbsttätig weiter; ein Neustart oder ein manueller Eingriff ist nicht nötig.
@@ -171,6 +181,8 @@ Ausgabedaten:
 - `dbSentinel`: neuer Vergleichswert
 - `dbPrevious`: vorheriger Vergleichswert
 
+Ein binärer Vergleichswert, zum Beispiel eine `rowversion`, erscheint als Hex-Text wie `0x00000000000007D1`.
+
 ## Windows-Ereignisprotokoll
 
 Dieser Trigger startet den Workflow bei einem passenden Eintrag im Windows-Ereignisprotokoll.
@@ -180,7 +192,7 @@ Konfigurierbar sind:
 - Protokoll, zum Beispiel `Application` oder `System`
 - Ereignistyp
 - optionale Quelle
-- optionale Ereignis-ID
+- optionale Ereignis-ID, wie sie die Ereignisanzeige zeigt
 - optionales Meldungsmuster (regulärer Ausdruck gegen den Meldungstext)
 - Suchzeitraum
 

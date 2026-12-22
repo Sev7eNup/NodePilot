@@ -74,6 +74,53 @@ public sealed class DirectorySynchronizationServiceTests : IDisposable
                          && execution.CancelledBy == "directory-offboarding");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sync_GroupRemovedWithoutRoleChange_OffboardsOnlyWhenAFolderGrantIsLost(bool hasFolderGrant)
+    {
+        const string subject = "S-1-5-21-1-2-3-1001";
+        const string allowedGroup = "S-1-5-21-1-2-3-2001";
+        const string removedGroup = "S-1-5-21-1-2-3-2002";
+        var user = SeedOperatorWithGroups(subject, allowedGroup, removedGroup);
+        var session = ActiveSession(user);
+        var workflow = new Workflow { Id = Guid.NewGuid(), Name = "running", DefinitionJson = "{}" };
+        var execution = new WorkflowExecution
+        {
+            Id = Guid.NewGuid(), WorkflowId = workflow.Id, TriggeredBy = "scheduleTrigger",
+            StartedByUserId = user.Id, Status = ExecutionStatus.Running, StartedAt = DateTime.UtcNow,
+        };
+        _db.AddRange(session, workflow, execution);
+        if (hasFolderGrant)
+        {
+            _db.Add(new SharedFolderPermission
+            {
+                Id = Guid.NewGuid(), FolderId = SharedWorkflowFolder.RootFolderId,
+                PrincipalType = FolderPrincipalType.Group,
+                PrincipalAuthority = ExternalIdentity.ActiveDirectoryAuthority, PrincipalKey = removedGroup,
+                Role = SharedFolderRole.FolderOperator,
+            });
+        }
+        await _db.SaveChangesAsync();
+        var adapter = new FakeLdapConnectionAdapter
+        {
+            Snapshot = new LdapDirectorySnapshot(subject, true, user.Username, user.Username, [allowedGroup]),
+        };
+
+        var changed = await Service(adapter, Options(allowedGroup, (allowedGroup, UserRole.Operator)))
+            .SyncOnceAsync(default);
+
+        changed.Should().Be(hasFolderGrant ? 1 : 0);
+        _db.ChangeTracker.Clear();
+        (await _db.Users.SingleAsync(u => u.Id == user.Id)).SecurityStamp.Should().Be(hasFolderGrant ? 1 : 0);
+        (await _db.AuthSessions.SingleAsync(s => s.Id == session.Id)).RevokedAt.HasValue.Should().Be(hasFolderGrant);
+        (await _db.WorkflowExecutions.SingleAsync(e => e.Id == execution.Id))
+            .Status.Should().Be(hasFolderGrant ? ExecutionStatus.Cancelled : ExecutionStatus.Running);
+        (await _db.DirectoryMemberships.Select(m => m.GroupKey).ToListAsync()).Should().Equal(allowedGroup);
+        (await _db.AuditLog.SingleAsync(entry => entry.Action == AuditActions.UserDirectorySynced))
+            .Details.Should().Contain($"\"authorizationChanged\":{(hasFolderGrant ? "true" : "false")}");
+    }
+
     [Fact]
     public async Task Sync_MissingDirectoryObject_TombstonesAndDeactivatesUser()
     {

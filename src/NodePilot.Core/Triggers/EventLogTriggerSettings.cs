@@ -115,13 +115,17 @@ public sealed class EventLogTriggerSettings
 
     /// <summary>
     /// Applies every filter to one entry. Both runtimes call this so a filter can never be honoured
-    /// on one path and skipped on the other.
+    /// on one path and skipped on the other. <paramref name="instanceId"/> is the full
+    /// <c>EventLogEntry.InstanceId</c>; the event id filter accepts it as is or as the id shown in
+    /// Event Viewer.
     /// </summary>
-    public EventLogMatch Matches(string? source, long eventId, EventLogEntryTypeFilter entryType, string? message)
+    public EventLogMatch Matches(string? source, long instanceId, EventLogEntryTypeFilter entryType, string? message)
     {
         if (Source is not null && !string.Equals(source, Source, StringComparison.OrdinalIgnoreCase))
             return EventLogMatch.NoMatch;
-        if (EventId is not null && eventId != EventId.Value)
+        // Event Viewer shows the low 16 bits. Classic sources also set severity and qualifier bits
+        // above them.
+        if (EventId is { } wanted && wanted != instanceId && wanted != (instanceId & 0xFFFF))
             return EventLogMatch.NoMatch;
         if (EntryType is not null && entryType != EntryType.Value)
             return EventLogMatch.NoMatch;

@@ -568,8 +568,13 @@ public sealed class ExternalUserMapper
             // force even after successful directory authentication.
             var roleChanged = oldRole != resolvedRole;
             var groupsChanged = !oldGroupSids.SequenceEqual(newGroupSids, StringComparer.OrdinalIgnoreCase);
-            var authorizationReduced = resolvedRole < oldRole
-                || oldGroupSids.Except(newGroupSids, StringComparer.OrdinalIgnoreCase).Any();
+            // An administrator reaches every folder, so folder grants do not matter then.
+            var folderAccess = groupsChanged && resolvedRole != UserRole.Admin
+                ? await DirectoryGrantChange.CompareAsync(
+                    _db, existing.Id, ExternalIdentity.ActiveDirectoryAuthority, oldGroupSids, newGroupSids,
+                    oldRole, resolvedRole, ct)
+                : default;
+            var authorizationReduced = resolvedRole < oldRole || folderAccess.Reduced;
             var identityChanged = canonicalIdentityChanged;
             if (canonicalIdentityChanged)
             {
@@ -582,7 +587,7 @@ public sealed class ExternalUserMapper
             existing.LastDirectorySyncAt = DateTime.UtcNow;
             existing.DirectorySyncStatus = "Current";
             await ReplaceDirectoryMembershipsAsync(existing.Id, newGroupSids, ct);
-            if (roleChanged || groupsChanged || identityChanged)
+            if (roleChanged || folderAccess.Changed || identityChanged)
                 UserSessionInvalidation.BumpSecurityStamp(existing);
             IReadOnlyList<Guid> executionIdsToSignal = [];
             if (authorizationReduced)
