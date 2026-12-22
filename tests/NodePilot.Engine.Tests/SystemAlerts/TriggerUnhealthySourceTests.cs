@@ -74,6 +74,24 @@ public class TriggerUnhealthySourceTests
     }
 
     [Fact]
+    public async Task Observe_RegisteredTriggerWithFailingChecks_SaysThatTheChecksFail()
+    {
+        await using var db = TestDbFactory.Create();
+        var wf = Wf(Guid.NewGuid(), "order-import");
+        db.Workflows.Add(wf);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var (registry, source) = Subject();
+        registry.MarkUnhealthy($"{wf.Id}:trg1", wf.Id, "trg1", "databaseTrigger",
+            "SqlException: login failed", consecutiveFailures: 4, DateTime.UtcNow, isRegistered: true);
+
+        var single = (await source.ObserveAsync(db, SystemAlertQuery.Empty, TestContext.Current.CancellationToken))
+            .Should().ContainSingle().Subject;
+
+        single.Title.Should().Be("Trigger check failing: order-import (databaseTrigger)");
+        single.Summary.Should().Contain("last 4 checks failed").And.Contain("login failed").And.NotContain("register");
+    }
+
+    [Fact]
     public async Task Observe_KeepsOriginalSince_WhenRetriesKeepFailing()
     {
         // unhealthySeconds is what a policy alerts on; restamping it on every retry would pin it

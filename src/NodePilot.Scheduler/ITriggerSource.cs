@@ -34,6 +34,14 @@ public interface ITriggerSource : IAsyncDisposable
     /// </summary>
     bool IsStarting => false;
 
+    /// <summary>
+    /// Set while the source runs but its checks keep failing, for example a database poll with an
+    /// outdated password. It is reported like an unhealthy trigger, but the source is not
+    /// re-created: it retries on its own, and a restart would drop a change it still has to
+    /// deliver. Same contract as <see cref="Health"/>: a pure in-memory read.
+    /// </summary>
+    TriggerPollFailure? PollFailure => null;
+
     /// <summary>Start listening. Must be idempotent — repeated calls with the same config
     /// no-op.</summary>
     Task StartAsync(TriggerContext context, CancellationToken ct);
@@ -49,6 +57,10 @@ public readonly record struct TriggerHealth(bool IsHealthy, string? Reason)
 
     public static TriggerHealth Faulted(string reason) => new(false, reason);
 }
+
+/// <param name="Reason">Short operator-facing diagnostic without secrets.</param>
+/// <param name="ConsecutiveFailures">Failed checks since the last successful one.</param>
+public sealed record TriggerPollFailure(string Reason, int ConsecutiveFailures);
 
 public sealed class TriggerContext
 {

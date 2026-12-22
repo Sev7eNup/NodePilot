@@ -170,6 +170,8 @@ Ausgabedaten:
 
 Der Datenbank-Trigger prüft regelmäßig eine SQL-Abfrage. Der Wert der ersten Spalte der ersten Zeile dient als Vergleichswert. Der erste Abruf legt den Ausgangswert fest; jede spätere Änderung startet den Workflow. Kann der Workflow in diesem Moment nicht gestartet werden, merkt sich NodePilot die erkannte Änderung und startet ihn später, auch wenn sich der Wert inzwischen erneut geändert hat. Eine gemerkte Änderung verfällt, wenn NodePilot neu startet, ein anderer Cluster-Knoten übernimmt, der Workflow deaktiviert oder sein Trigger geändert wird.
 
+Schlägt die Prüfung zweimal hintereinander fehl, zum Beispiel wegen eines geänderten Passworts, meldet NodePilot den Trigger über die [Alarmquelle](./alerting) „Trigger nicht registriert". Es prüft im eingestellten Intervall weiter und nimmt die Meldung nach der nächsten erfolgreichen Prüfung zurück.
+
 Konfigurierbar sind:
 
 - Name einer hinterlegten Datenbankverbindung

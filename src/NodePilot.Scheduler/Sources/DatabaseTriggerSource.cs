@@ -33,6 +33,12 @@ public class DatabaseTriggerSource : ITriggerSource
             ? TriggerHealth.Healthy
             : TriggerHealth.Faulted($"poll loop ended ({_loopTask.Status})");
 
+    // One failed poll can be a brief network problem, so only repeated failures are reported.
+    private const int FailedPollsBeforeReport = 2;
+    private volatile TriggerPollFailure? _pollFailure;
+
+    public TriggerPollFailure? PollFailure => _disposed ? null : _pollFailure;
+
     private readonly ILogger<DatabaseTriggerSource> _logger;
     private readonly IConfiguration _config;
     private CancellationTokenSource? _cts;
@@ -101,6 +107,7 @@ public class DatabaseTriggerSource : ITriggerSource
         // A detected change that is not admitted yet. It is delivered again before the next poll,
         // so it is not lost when the watched value changes back in the meantime.
         TriggerSignal? pending = null;
+        var failedPolls = 0;
 
         async Task DeliverPendingAsync()
         {
@@ -122,6 +129,12 @@ public class DatabaseTriggerSource : ITriggerSource
                 cmd.CommandText = query;
                 var result = await cmd.ExecuteScalarAsync(ct);
                 var sentinel = DatabaseTriggerSettings.FormatSentinel(result);
+                if (_pollFailure is not null)
+                    _logger.LogInformation(
+                        "DatabaseTrigger: polling works again after {Failures} failed polls (workflow {WorkflowId} node {NodeId})",
+                        failedPolls, _ctx!.WorkflowId, _ctx.NodeId);
+                failedPolls = 0;
+                _pollFailure = null;
                 if (checkpoint is null)
                 {
                     var seeded = new TriggerCheckpoint(
@@ -186,6 +199,9 @@ public class DatabaseTriggerSource : ITriggerSource
                 // exception's type + scrubbed message, but don't pass `ex` itself (which would
                 // let the Serilog/OTel sink re-serialize the original message).
                 var scrubbed = ScrubConnectionString(ex.Message);
+                failedPolls++;
+                if (failedPolls >= FailedPollsBeforeReport)
+                    _pollFailure = new TriggerPollFailure($"{ex.GetType().Name}: {scrubbed}", failedPolls);
                 _logger.LogWarning("DatabaseTrigger poll failed ({Type}): {Message}", ex.GetType().Name, scrubbed);
             }
             finally

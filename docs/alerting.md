@@ -232,7 +232,8 @@ The catalog currently ships **14** sources: `backlog`, `pending`, `cancel-rate`,
 `audit-event` (security: the audit log, category `Security`).
 
 `trigger-unhealthy` reports triggers the orchestrator cannot keep registered — a `fileWatcherTrigger`
-whose UNC share went away, a cron the scheduler rejects — exposing `unhealthySeconds`,
+whose UNC share went away, a cron the scheduler rejects — and registered `databaseTrigger`s whose last
+two or more polls failed (these keep polling and are not re-created), exposing `unhealthySeconds`,
 `consecutiveFailures` and `triggerType`, scoped to the owning workflow. Nothing else sees this state:
 `schedule-missed` only walks cron triggers and needs an expected fire time, which an event-driven
 trigger has none of, and `service-stale` only measures heartbeat age — the orchestrator keeps beating
