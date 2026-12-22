@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using NodePilot.Core.Interfaces;
 using NodePilot.Engine.PowerShell;
@@ -27,7 +28,8 @@ namespace NodePilot.Engine.Activities;
 ///   serviceName  string, required — service short name (not display name).
 ///
 /// Create-only config:
-///   binaryPath   string, required — fully-qualified path to the service executable.
+///   binaryPath   string, required — fully-qualified path to the service executable, optionally
+///                                   followed by arguments. An unquoted path with spaces is quoted.
 ///   displayName  string, optional — friendly name shown in services.msc.
 ///   description  string, optional.
 ///   startupType  string, optional — "Automatic" | "Manual" | "Disabled" | "AutomaticDelayedStart".
@@ -49,6 +51,17 @@ public class ServiceManagementActivity : BaseRemoteActivity
     };
 
     private static readonly char[] WildcardCharacters = ['*', '?', '[', ']'];
+
+    private static readonly Regex UnquotedExecutable = new(
+        @"^\s*(?<path>[^""\s][^""]*?\.exe)(?<arguments>\s.*)?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline,
+        TimeSpan.FromSeconds(1));
+
+    // A second path or a switch after a space: the .exe belongs to an argument, not to the program.
+    private static readonly Regex ArgumentStart = new(
+        @"\s(?:[a-z]:[\\/]|\\\\|[/-]\S)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
 
     public override string ActivityType => "serviceManagement";
 
@@ -133,7 +146,7 @@ public class ServiceManagementActivity : BaseRemoteActivity
 
         var sb = new StringBuilder();
         sb.Append("New-Service -Name ").Append(qServiceName)
-          .Append(" -BinaryPathName ").Append(PowerShellQuoter.Literal(binaryPath));
+          .Append(" -BinaryPathName ").Append(PowerShellQuoter.Literal(QuoteExecutablePath(binaryPath)));
         if (!string.IsNullOrWhiteSpace(displayName))
             sb.Append(" -DisplayName ").Append(PowerShellQuoter.Literal(displayName));
         if (!string.IsNullOrWhiteSpace(description))
@@ -152,6 +165,20 @@ public class ServiceManagementActivity : BaseRemoteActivity
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Quotes an unquoted path that contains spaces, up to and including <c>.exe</c>. Without the
+    /// quotes Windows tries every part before a space first, so <c>C:\Program Files\App\a.exe</c>
+    /// can start <c>C:\Program.exe</c>. Anything else is passed through unchanged.
+    /// </summary>
+    internal static string QuoteExecutablePath(string binaryPath)
+    {
+        var match = UnquotedExecutable.Match(binaryPath);
+        var path = match.Groups["path"].Value;
+        return match.Success && path.Any(char.IsWhiteSpace) && !ArgumentStart.IsMatch(path)
+            ? $"\"{path}\"{match.Groups["arguments"].Value}"
+            : binaryPath;
     }
 
     private static string BuildDeleteScript(string qServiceName)
