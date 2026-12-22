@@ -630,4 +630,181 @@ public sealed class TextFileEditActivityTests : IDisposable
             if (File.Exists(tmp)) File.Delete(tmp);
         }
     }
+
+    // ---- several steps edit the same file ----
+
+    [Fact]
+    public async Task ParallelAppends_ToTheSameFile_KeepEveryLine()
+    {
+        const int edits = 12;
+        var tmp = Path.Combine(Path.GetTempPath(), $"np-textedit-{Guid.NewGuid():N}.txt");
+        await File.WriteAllTextAsync(tmp, "seed\n");
+        try
+        {
+            var results = await Task.WhenAll(Enumerable.Range(1, edits).Select(async i =>
+            {
+                await using var db = TestDbContext.Create();
+                var activity = new TextFileEditActivity(
+                    _sessionFactory.Object, _credentialStore.Object, db, _engineFactory,
+                    new ConfigurationBuilder().Build());
+                return await activity.ExecuteAsync(
+                    // Different spellings of this host and of the path still mean the same file.
+                    LocalCtx(i % 2 == 0 ? "localhost" : "127.0.0.1"),
+                    JsonSerializer.SerializeToElement(new
+                    { operation = "append", path = i % 3 == 0 ? tmp.ToUpperInvariant() : tmp, content = $"line {i}" }),
+                    CancellationToken.None);
+            }));
+
+            results.Should().OnlyContain(r => r.Success, string.Join("; ", results.Select(r => r.ErrorOutput)));
+            (await File.ReadAllLinesAsync(tmp)).Should().BeEquivalentTo(
+                Enumerable.Range(1, edits).Select(i => $"line {i}").Prepend("seed"));
+        }
+        finally { File.Delete(tmp); }
+    }
+
+    private static StepExecutionContext LocalCtx(string hostname) => new()
+    {
+        WorkflowExecutionId = Guid.NewGuid(),
+        StepId = "step-1",
+        ResolvedMachine = new ManagedMachine { Id = Guid.Empty, Name = hostname, Hostname = hostname },
+    };
+
+    [Fact]
+    public async Task SecondEdit_WaitsForTheFirstOnTheSameFile_ButNotForOtherFilesOrMachines()
+    {
+        var path = @"C:\data\" + Guid.NewGuid().ToString("N") + ".txt";
+        var started = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _mockSession
+            .Setup(s => s.ExecuteScriptAsync(It.IsAny<string>(), It.IsAny<int?>(), It.IsAny<CancellationToken>()))
+            .Returns<string, int?, CancellationToken>(async (script, _, _) =>
+            {
+                if (script.Contains("first edit", StringComparison.Ordinal))
+                {
+                    firstStarted.SetResult();
+                    await releaseFirst.Task;
+                }
+                started.Enqueue(script);
+                return new RemoteExecutionResult { Success = true, Output = "OK" };
+            });
+        Task<ActivityResult> Edit(string host, string file, string content, int? timeoutSeconds = null)
+            => CreateActivity().ExecuteAsync(LocalCtx(host), JsonSerializer.SerializeToElement(new
+            { operation = "append", path = file, content, timeoutSeconds = timeoutSeconds ?? 0 }), CancellationToken.None);
+
+        var first = Edit("srv1.corp.test", path, "first edit");
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var second = Edit("SRV1", path.ToUpperInvariant(), "second edit");
+        await Edit("srv2.corp.test", path, "other machine").WaitAsync(TimeSpan.FromSeconds(30));
+        await Edit("srv1.corp.test", path + ".log", "other file").WaitAsync(TimeSpan.FromSeconds(30));
+
+        var impatient = await Edit("srv1", path, "third edit", timeoutSeconds: 1).WaitAsync(TimeSpan.FromSeconds(30));
+        impatient.Success.Should().BeFalse();
+        impatient.ErrorOutput.Should().Contain("timed out waiting for another edit").And.Contain("not changed");
+        second.IsCompleted.Should().BeFalse("the first edit of the file is still running");
+        started.Should().HaveCount(2).And.NotContain(s => s.Contains("second edit", StringComparison.Ordinal));
+
+        releaseFirst.SetResult();
+        await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(30));
+        started.Should().HaveCount(4);
+        started.Should().NotContain(s => s.Contains("third edit", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("srv1", "SRV1.corp.test", true)]
+    [InlineData("srv1", "srv1.", true)]
+    [InlineData("localhost", "[::1]", true)]
+    [InlineData("10.0.0.1", "10.0.0.2", false)]
+    [InlineData("srv1", "srv2", false)]
+    public void FileKey_RecognisesSpellingsOfOneMachine(string left, string right, bool same)
+        => string.Equals(
+                TextFileEditActivity.FileKey(left, @"C:\a\b.txt"),
+                TextFileEditActivity.FileKey(right, "c:/a/B.TXT"),
+                StringComparison.OrdinalIgnoreCase)
+            .Should().Be(same);
+
+    [Fact]
+    public void FileKey_ThisHostByName_EqualsLocalhost()
+        => TextFileEditActivity.FileKey(Environment.MachineName, @"C:\a.txt")
+            .Should().Be(TextFileEditActivity.FileKey("localhost", @"C:\a.txt"));
+
+    [Theory]
+    [InlineData("replace", "a\r\nb\r\n", "preserve", "a\r\nb\r\n", false)]
+    // Writing these back would change them: ANSI text, mixed line endings, no final line break.
+    [InlineData("replace", "M\u00FCll\r\n", "preserve", "M\u00FCll\r\n", false)]
+    [InlineData("delete", "a\nb\r\n", "preserve", "a\nb\r\n", false)]
+    [InlineData("append", "a\r\nb", "preserve", "a\r\nb", false)]
+    // The requested line ending still applies as before.
+    [InlineData("replace", "a\r\nb\r\n", "lf", "a\nb\n", true)]
+    [InlineData("replace", "a\nb\n", "lf", "a\nb\n", false)]
+    public async Task EditWithoutAChange_ReplacesTheFileOnlyForARequestedConversion(
+        string operation, string original, string lineEnding, string expected, bool replaced)
+    {
+        // Latin-1 maps every character to one byte, so the texts above are the exact file bytes.
+        var originalBytes = System.Text.Encoding.Latin1.GetBytes(original);
+        var tmp = Path.Combine(Path.GetTempPath(), $"np-textedit-{Guid.NewGuid():N}.txt");
+        await File.WriteAllBytesAsync(tmp, originalBytes);
+        var stamp = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(tmp, stamp);
+        try
+        {
+            await CreateActivity().ExecuteAsync(Ctx(), JsonSerializer.SerializeToElement(new
+            {
+                operation,
+                path = tmp,
+                matchPattern = "missing",
+                replace = "x",
+                content = "b",
+                appendIfMissing = true,
+                lineEnding,
+            }), CancellationToken.None);
+
+            // Windows PowerShell 5.1 is what a WinRM target runs; the in-process engine is PowerShell 7.
+            foreach (var run in new Func<string, Task<string>>[] { RunInProcessAsync, RunWindowsPowerShellAsync })
+            {
+                await File.WriteAllBytesAsync(tmp, originalBytes);
+                File.SetLastWriteTimeUtc(tmp, stamp);
+
+                var output = await run(_capturedScript!);
+
+                PowerShellOperation.TryParseJsonBlock(output, PowerShellOperation.Markers("TEXTEDIT"),
+                    out var document, out var error).Should().BeTrue(error ?? output);
+                using (document!)
+                {
+                    document!.RootElement.GetProperty("ok").GetBoolean().Should().BeTrue(output);
+                    document.RootElement.GetProperty("linesChanged").GetInt32().Should().Be(0);
+                }
+                System.Text.Encoding.Latin1.GetString(await File.ReadAllBytesAsync(tmp)).Should().Be(expected);
+                (File.GetLastWriteTimeUtc(tmp) != stamp).Should().Be(replaced);
+            }
+        }
+        finally { File.Delete(tmp); }
+    }
+
+    private static Task<string> RunInProcessAsync(string script)
+    {
+        using var shell = System.Management.Automation.PowerShell.Create();
+        shell.AddScript(script);
+        return Task.FromResult(string.Join("\n", shell.Invoke().Select(item => item.ToString())));
+    }
+
+    private static async Task<string> RunWindowsPowerShellAsync(string script)
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"np-textedit-{Guid.NewGuid():N}.ps1");
+        await File.WriteAllTextAsync(file, script, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+        try
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(
+                Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+                ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", file])
+            { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true };
+            // The in-process PowerShell 7 puts its own modules on this path; 5.1 cannot load them.
+            start.Environment.Remove("PSModulePath");
+            using var process = System.Diagnostics.Process.Start(start)!;
+            var output = await process.StandardOutput.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            return output;
+        }
+        finally { File.Delete(file); }
+    }
 }
