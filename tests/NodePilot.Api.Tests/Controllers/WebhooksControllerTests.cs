@@ -1,9 +1,11 @@
+using System.Data.Common;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -916,6 +918,119 @@ public class WebhooksControllerTests
         (await db.WorkflowExecutions.CountAsync(x => x.WorkflowId == workflowId)).Should().Be(1);
         (await db.IdempotencyKeys.CountAsync(x => x.WorkflowId == workflowId
                                                   && x.ExecutionId == Guid.Empty)).Should().Be(1);
+    }
+
+    // Fails the first dispatch request while its transaction is open, as a short database problem would.
+    private sealed class FailFirstDispatchInsert : DbCommandInterceptor
+    {
+        private bool _failed;
+
+        private void Check(DbCommand command)
+        {
+            if (_failed || !command.CommandText.Contains("INSERT INTO \"ExecutionDispatchOutbox\"", StringComparison.Ordinal))
+                return;
+            _failed = true;
+            throw new TimeoutException("synthetic admission failure");
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Check(command);
+            return ValueTask.FromResult(result);
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            Check(command);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    // Lets the first commit through, but reports a broken connection for it.
+    private sealed class LoseFirstCommitAnswer : DbTransactionInterceptor
+    {
+        private bool _lost;
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (_lost) return Task.CompletedTask;
+            _lost = true;
+            throw new TimeoutException("synthetic lost commit answer");
+        }
+    }
+
+    // SQLite has no retrying strategy of its own; PostgreSQL and SQL Server run with one.
+    private sealed class RetryOnTimeout(Microsoft.EntityFrameworkCore.Storage.ExecutionStrategyDependencies dependencies)
+        : Microsoft.EntityFrameworkCore.Storage.ExecutionStrategy(dependencies, maxRetryCount: 1, TimeSpan.Zero)
+    {
+        protected override bool ShouldRetryOn(Exception exception) => exception is TimeoutException;
+    }
+
+    [Fact]
+    public async Task Hit_CommitAnswerIsLost_ReportsTheAdmittedRunInsteadOfAReplay()
+    {
+        var (connection, seed) = NodePilot.TestCommons.TestDbFactory.CreateWithConnection();
+        await using var ownedConnection = connection;
+        await using var ownedSeed = seed;
+        var workflowId = Guid.NewGuid();
+        seed.Workflows.Add(new Workflow { Id = workflowId, Name = "Signed", DefinitionJson = HmacWebhookDefinition });
+        await seed.SaveChangesAsync();
+
+        var body = Encoding.UTF8.GetBytes("""{"action":"opened"}""");
+        var headers = SignedHeaders(body, deliveryId: "0d0f3a52-0d7b-4a63-8a4c-5f7f7c1f1a10");
+        await using var db = new NodePilotDbContext(new DbContextOptionsBuilder<NodePilotDbContext>()
+            .UseSqlite(connection, sqlite => sqlite.ExecutionStrategy(d => new RetryOnTimeout(d)))
+            .AddInterceptors(new LoseFirstCommitAnswer()).Options);
+
+        var result = await CreateController(db, bodyBytes: body, headers: headers)
+            .Hit("Signed", "hook", CancellationToken.None);
+
+        var execution = await seed.WorkflowExecutions.SingleAsync(x => x.WorkflowId == workflowId);
+        System.Text.Json.JsonSerializer.Serialize(result.Should().BeOfType<AcceptedResult>().Subject.Value)
+            .Should().Contain(execution.Id.ToString());
+        (await seed.ExecutionDispatchOutbox.CountAsync(x => x.WorkflowId == workflowId)).Should().Be(1);
+        db.ChangeTracker.HasChanges().Should().BeFalse("a later save must not insert the same rows again");
+        (await CreateController(seed, bodyBytes: body, headers: headers).Hit("Signed", "hook", CancellationToken.None))
+            .Should().BeOfType<NotFoundObjectResult>("the delivery is used up");
+    }
+
+    [Fact]
+    public async Task Hit_AdmissionFails_SameDeliveryCanBeSentAgainAndRunsOnce()
+    {
+        var (connection, seed) = NodePilot.TestCommons.TestDbFactory.CreateWithConnection();
+        await using var ownedConnection = connection;
+        await using var ownedSeed = seed;
+        var workflowId = Guid.NewGuid();
+        seed.Workflows.Add(new Workflow { Id = workflowId, Name = "Signed", DefinitionJson = HmacWebhookDefinition });
+        await seed.SaveChangesAsync();
+        var failure = new FailFirstDispatchInsert();
+
+        var body = Encoding.UTF8.GetBytes("""{"action":"opened"}""");
+        var headers = SignedHeaders(body, deliveryId: "b1f6c1a0-6a0e-4c0c-9f7e-7a1d0f0f3c55");
+        async Task<IActionResult> SendAsync()
+        {
+            // Every request has its own context, as in the API.
+            await using var db = new NodePilotDbContext(new DbContextOptionsBuilder<NodePilotDbContext>()
+                .UseSqlite(connection).AddInterceptors(failure).Options);
+            return await CreateController(db, bodyBytes: body, headers: headers)
+                .Hit("Signed", "hook", CancellationToken.None);
+        }
+
+        (await SendAsync()).Should().BeOfType<ObjectResult>()
+            .Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        (await seed.WorkflowExecutions.CountAsync()).Should().Be(0);
+        (await seed.IdempotencyKeys.CountAsync()).Should().Be(0, "nothing was admitted, so nothing is used up");
+
+        (await SendAsync()).Should().BeOfType<AcceptedResult>();
+        (await SendAsync()).Should().BeOfType<NotFoundObjectResult>("the delivery was admitted by now");
+
+        (await seed.WorkflowExecutions.CountAsync(x => x.WorkflowId == workflowId)).Should().Be(1);
+        (await seed.ExecutionDispatchOutbox.CountAsync(x => x.WorkflowId == workflowId)).Should().Be(1);
     }
 
     [Fact]

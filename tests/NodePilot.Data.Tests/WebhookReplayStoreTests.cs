@@ -8,7 +8,7 @@ namespace NodePilot.Data.Tests;
 public class WebhookReplayStoreTests
 {
     [Fact]
-    public async Task TryClaimAsync_SeparateContextsContendOnDatabaseUniqueIndex()
+    public async Task AddClaim_SeparateContextsContendOnDatabaseUniqueIndex()
     {
         await using var connection = new SqliteConnection("DataSource=:memory:");
         await connection.OpenAsync();
@@ -25,28 +25,28 @@ public class WebhookReplayStoreTests
         var claimToken = WebhookReplayStore.CreateClaimToken(new byte[32], deliveryId);
         var now = DateTime.UtcNow;
 
-        var first = await new WebhookReplayStore(firstDb)
-            .TryClaimAsync(workflowId, claimToken, now, CancellationToken.None);
-        var second = await new WebhookReplayStore(secondDb)
-            .TryClaimAsync(workflowId, claimToken, now, CancellationToken.None);
+        new WebhookReplayStore(firstDb).AddClaim(workflowId, claimToken, now);
+        await firstDb.SaveChangesAsync();
+        new WebhookReplayStore(secondDb).AddClaim(workflowId, claimToken, now);
+        var secondSave = () => secondDb.SaveChangesAsync();
 
-        first.Should().BeTrue();
-        second.Should().BeFalse("the unique constraint is shared by every API/HA node");
+        (await secondSave.Should().ThrowAsync<DbUpdateException>(
+                "the unique constraint is shared by every API/HA node"))
+            .Which.Should().Match<DbUpdateException>(ex => DbErrorClassifier.IsUniqueConstraintViolation(ex));
         (await secondDb.IdempotencyKeys.AsNoTracking().CountAsync()).Should().Be(1);
     }
 
     [Fact]
-    public async Task TryClaimAsync_StoresOnlyDigestAndAllowsSameDeliveryForDifferentWorkflow()
+    public async Task AddClaim_StoresOnlyDigestAndAllowsSameDeliveryForDifferentWorkflow()
     {
         await using var db = NodePilot.TestCommons.TestDbFactory.Create();
         const string deliveryId = "partner-ticket-20260713-000001";
         var claimToken = WebhookReplayStore.CreateClaimToken(new byte[32], deliveryId);
         var now = DateTime.UtcNow;
 
-        (await new WebhookReplayStore(db).TryClaimAsync(
-            Guid.NewGuid(), claimToken, now, CancellationToken.None)).Should().BeTrue();
-        (await new WebhookReplayStore(db).TryClaimAsync(
-            Guid.NewGuid(), claimToken, now, CancellationToken.None)).Should().BeTrue();
+        new WebhookReplayStore(db).AddClaim(Guid.NewGuid(), claimToken, now);
+        new WebhookReplayStore(db).AddClaim(Guid.NewGuid(), claimToken, now);
+        await db.SaveChangesAsync();
 
         var rows = await db.IdempotencyKeys.AsNoTracking().ToListAsync();
         rows.Should().HaveCount(2);

@@ -69,7 +69,7 @@ public sealed class ExecutionDispatchService : IWorkflowExecutionDispatcher
         var pending = AddPendingExecution(intent);
         try
         {
-            await _db.SaveChangesAsync(ct);
+            await SaveAdmissionAsync(pending.Id, ct);
         }
         catch
         {
@@ -78,6 +78,22 @@ public sealed class ExecutionDispatchService : IWorkflowExecutionDispatcher
         }
         _signal.Pulse();
         return pending;
+    }
+
+    private async Task SaveAdmissionAsync(Guid executionId, CancellationToken ct)
+    {
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (DbErrorClassifier.IsUniqueConstraintViolation(ex))
+        {
+            // When the connection breaks after the commit, the database retry saves the same rows
+            // again and collides with them. The run is admitted if its own row exists.
+            if (!await _db.WorkflowExecutions.AsNoTracking().AnyAsync(e => e.Id == executionId, ct))
+                throw;
+            _db.ChangeTracker.AcceptAllChanges();
+        }
     }
 
     private ExecutionDispatchOutboxItem BuildOutboxItem(Guid executionId, WorkflowDispatchIntent intent)

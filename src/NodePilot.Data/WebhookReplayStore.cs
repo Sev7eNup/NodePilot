@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using Microsoft.EntityFrameworkCore;
 using NodePilot.Core.Models;
 
 namespace NodePilot.Data;
@@ -23,21 +22,15 @@ public sealed class WebhookReplayStore
     }
 
     /// <summary>
-    /// Atomically claims an opaque, key-derived delivery token for a workflow. Returns false
-    /// when another request or cluster node already claimed it. A successful claim is never
-    /// rolled back on later dispatch failure: the sender must issue a new delivery ID to retry.
+    /// Adds the claim for an opaque, key-derived delivery token to the context without saving.
+    /// The caller saves it together with the dispatch request, so both exist or neither does. A
+    /// delivery that was already claimed fails that save with a unique constraint violation.
     /// </summary>
-    public async Task<bool> TryClaimAsync(
-        Guid workflowId,
-        string claimToken,
-        DateTime nowUtc,
-        CancellationToken ct)
-    {
-        var key = BuildStorageKey(claimToken);
-        _db.IdempotencyKeys.Add(new IdempotencyKey
+    public void AddClaim(Guid workflowId, string claimToken, DateTime nowUtc)
+        => _db.IdempotencyKeys.Add(new IdempotencyKey
         {
             Id = Guid.NewGuid(),
-            Key = key,
+            Key = BuildStorageKey(claimToken),
             WorkflowId = workflowId,
             // Replay claims do not represent an execution. Guid.Empty also prevents the
             // dispatch maintenance-window cleanup from mistaking them for trigger response
@@ -49,29 +42,6 @@ public sealed class WebhookReplayStore
             // unique claim alive beyond that entire window, with cleanup margin.
             ExpiresAt = nowUtc.Add(Retention),
         });
-
-        try
-        {
-            await _db.SaveChangesAsync(ct);
-            return true;
-        }
-        catch (DbUpdateException)
-        {
-            // A failed SaveChanges leaves the added entity tracked. Clear before querying so
-            // a subsequent dispatch cannot accidentally retry the rejected INSERT.
-            _db.ChangeTracker.Clear();
-
-            if (await _db.IdempotencyKeys.AsNoTracking()
-                    .AnyAsync(x => x.WorkflowId == workflowId && x.Key == key, ct))
-            {
-                return false;
-            }
-
-            // Not a unique-index race (for example, database connectivity or storage error).
-            // Preserve the operational failure rather than misreporting it as a replay.
-            throw;
-        }
-    }
 
     /// <summary>
     /// Derives an opaque claim token from the webhook key and delivery ID. Keying this digest
