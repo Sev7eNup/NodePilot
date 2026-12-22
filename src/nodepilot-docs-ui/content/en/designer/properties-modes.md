@@ -94,7 +94,7 @@ At a breakpoint, the debug run pauses before the step concerned. The following a
 - **Step over:** execute exactly one step and pause again
 - **Stop:** end the execution
 
-Before continuing, the variable inspector can change step results and run inputs (`manual.*`); global variables and engine keys stay read-only. The inspector lists only the global variables the paused step references, and secret ones show as `***`. Changes apply only to the current pause. After a page reload the paused step and its variables are shown again.
+Before continuing, the variable inspector can change step results and run inputs (`manual.*`); global variables and engine keys stay read-only. The inspector lists only the global variables the paused step references, and secret ones show as `***`. Changes apply only to the current pause. If the target machine or credential of the paused step comes from a changed value, the step runs with the new one. After a page reload the paused step and its variables are shown again.
 
 ## Saving, publishing and exporting
 

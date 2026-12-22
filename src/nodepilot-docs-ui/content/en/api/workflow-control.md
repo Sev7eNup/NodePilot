@@ -182,7 +182,7 @@ curl -s -b cookie.jar -H "X-CSRF-Token: $(csrf_token)" -X POST "$NP/api/executio
 curl -s -b cookie.jar -H "X-CSRF-Token: $(csrf_token)" -X POST "$NP/api/executions/7e3f.../resume" \
   -H 'Content-Type: application/json' \
   -d '{ "stepId":"runHealth", "mode":"stepOver",
-        "overrides": { "vars.targetHost":"srv02" } }' -i                        # 204
+        "overrides": { "vars.param.targetHost":"srv02" } }' -i                        # 204
 ```
 
 `resume` returns 409 `{"message":"No paused step with this id ..."}` if the pause is already over, and 403 if the caller is not the debug session's owner (and not an admin). An override of a `globals.*` or reserved `__*` key returns 400 and the step stays paused.
