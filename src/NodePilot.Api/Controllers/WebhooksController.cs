@@ -121,159 +121,33 @@ public class WebhooksController : ControllerBase
         if (!WorkflowDefinitionDocument.TryParse(workflow.DefinitionJson, out var definition) || definition is null)
             return HiddenReject("no_webhook_node");
 
-        var webhookTrigger = definition.FindFirstTrigger("webhookTrigger");
-        if (webhookTrigger is null || webhookTrigger.Config.ValueKind != JsonValueKind.Object)
-            return HiddenReject("no_webhook_node");
+        var webhookNodes = definition.TriggerDescriptors
+            .Where(node => node.ActivityType == "webhookTrigger" && node.Config.ValueKind == JsonValueKind.Object)
+            .Select(node => node.Config)
+            .ToList();
+        if (webhookNodes.Count == 0) return HiddenReject("no_webhook_node");
 
-        var cfg = webhookTrigger.Config;
-
-        // Optional shared secret
-        var secret = cfg.TryGetProperty("secret", out var s) ? s.GetString() : null;
-        var hasSecret = !string.IsNullOrWhiteSpace(secret);
-        // The mask of a redacted export is public knowledge and never a key. Rows stored before
-        // enable and publish rejected it are refused here.
-        if (WebhookHmacSecurity.IsRedactedSecret(secret))
+        // Only nodes whose path and method match can take the request. The first one in the
+        // definition that accepts its credentials wins. A node without a secret does not accept a
+        // request that an earlier node rejected. Without a match, the first node is still
+        // authenticated, so a rejected request takes the same way as before.
+        var matching = webhookNodes
+            .Where(config => RouteMismatch(config, path, Request.Method) is null)
+            .ToList();
+        var cfg = webhookNodes[0];
+        var authentication = WebhookAuthentication.Rejected("no_webhook_node");
+        string? firstRejection = null;
+        foreach (var candidate in matching.Count > 0 ? matching : [webhookNodes[0]])
         {
-            _logger.LogWarning(
-                "Webhook rejected for workflow {WorkflowId}: its secret is still the placeholder of a redacted export.",
-                workflow.Id);
-            return HiddenReject("redacted_secret");
+            cfg = candidate;
+            authentication = await AuthenticateAsync(workflow, candidate, ct);
+            if (authentication.RejectReason is null && firstRejection is not null && !authentication.HasSecret)
+                authentication = WebhookAuthentication.Rejected(firstRejection);
+            if (authentication.RejectReason is null) break;
+            firstRejection ??= authentication.RejectReason;
         }
-        var hasSignatureMode = cfg.TryGetProperty("signatureMode", out var sigMode);
-        if (hasSignatureMode && sigMode.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-            return HiddenReject("invalid_signature_mode");
-        var signatureMode = sigMode.ValueKind == JsonValueKind.String ? sigMode.GetString() : null;
-        var useHmac = WebhookHmacSecurity.IsV2Mode(signatureMode);
-        var useHeaderSecret = string.IsNullOrWhiteSpace(signatureMode)
-                              || string.Equals(signatureMode, "header", StringComparison.OrdinalIgnoreCase);
-        if (!useHmac && !useHeaderSecret)
-            return HiddenReject("unsupported_signature_mode");
-
-        var effectiveSignatureHeader = WebhookHmacSecurity.DefaultSignatureHeader;
-        if (useHmac && cfg.TryGetProperty("signatureHeader", out var configuredSignatureHeader))
-        {
-            if (configuredSignatureHeader.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                return HiddenReject("invalid_signature_header");
-            effectiveSignatureHeader = configuredSignatureHeader.GetString();
-            if (string.IsNullOrWhiteSpace(effectiveSignatureHeader))
-                effectiveSignatureHeader = WebhookHmacSecurity.DefaultSignatureHeader;
-        }
-
-        // M-13 invariant: no body bytes are buffered for a request that fails auth.
-        // The ONE exception is HMAC mode, whose signature is computed over the exact raw
-        // request bytes (Request.Body is forward-only), so the buffer must exist before
-        // verification. Bounded by RequestSizeLimit (1 MiB) either way; header mode
-        // buffers only after every auth/path/method gate passed (below).
-        async Task<byte[]> BufferBodyAsync()
-        {
-            if (!useHmac
-                && !HttpMethods.IsPost(Request.Method)
-                && !HttpMethods.IsPut(Request.Method)
-                && !HttpMethods.IsPatch(Request.Method))
-            {
-                return [];
-            }
-            using var buffer = new MemoryStream();
-            await Request.Body.CopyToAsync(buffer, ct);
-            return buffer.ToArray();
-        }
-        var rawBody = useHmac ? await BufferBodyAsync() : [];
-
-        // H-14: reject webhookTrigger nodes that were saved without a configured secret.
-        // Default-on since Phase 3: a missing Webhook:RequireSecret key behaves like "true"
-        // so a stripped-down deployment falls on the safe side. Dev environments that test
-        // secret-less webhooks set Webhook:RequireSecret=false in appsettings.Development.json.
-        // Secret-less webhooks always emit a warning log so the admin sees the exposure on
-        // every fire, regardless of whether the request is rejected.
-        string? deliveryId = null;
-        string? replayClaimToken = null;
-        if (useHmac)
-        {
-            // HMAC mode is always fail-closed, including development deployments that allow
-            // secret-less legacy header webhooks. Legacy database rows may predate the
-            // publish/import validators, so enforce the key floor again at request time.
-            if (!WebhookHmacSecurity.TryGetKeyBytes(secret, out var hmacKey))
-            {
-                _logger.LogWarning(
-                    "Webhook HMAC rejected for workflow {WorkflowId}: configured secret has fewer than {MinBytes} UTF-8 bytes.",
-                    workflow.Id, WebhookHmacSecurity.MinSecretBytes);
-                return HiddenReject("weak_hmac_secret");
-            }
-
-            try
-            {
-                if (!WebhookHmacSecurity.TryParseFreshnessHeaders(
-                        Request.Headers[WebhookHmacSecurity.TimestampHeader].ToString(),
-                        Request.Headers[WebhookHmacSecurity.DeliveryIdHeader].ToString(),
-                        DateTime.UtcNow,
-                        out var timestamp,
-                        out deliveryId))
-                {
-                    return HiddenReject("invalid_hmac_freshness");
-                }
-
-                if (!Request.Headers.TryGetValue(effectiveSignatureHeader, out var presentedSig))
-                    return HiddenReject("missing_signature");
-
-                replayClaimToken = WebhookReplayStore.CreateClaimToken(hmacKey, deliveryId);
-
-                var sigPrefix = "sha256=";
-                if (cfg.TryGetProperty("signaturePrefix", out var configuredPrefix))
-                {
-                    if (configuredPrefix.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
-                        return HiddenReject("invalid_signature_prefix");
-                    sigPrefix = configuredPrefix.GetString() ?? "";
-                }
-
-                var canonicalPath = WebhookHmacSecurity.CanonicalizePath(Request.PathBase, Request.Path);
-                var canonicalQuery = WebhookHmacSecurity.CanonicalizeQuery(Request.Query);
-                var mac = WebhookHmacSecurity.ComputeMac(
-                    hmacKey,
-                    timestamp,
-                    deliveryId,
-                    Request.Method,
-                    canonicalPath,
-                    canonicalQuery,
-                    rawBody);
-                try
-                {
-                    var expectedSig = sigPrefix.ToLowerInvariant()
-                                      + Convert.ToHexString(mac).ToLowerInvariant();
-                    if (!SecretComparer.FixedTimeEquals(
-                            presentedSig.ToString().Trim().ToLowerInvariant(), expectedSig))
-                    {
-                        return HiddenReject("bad_signature");
-                    }
-                }
-                finally
-                {
-                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(mac);
-                }
-            }
-            finally
-            {
-                System.Security.Cryptography.CryptographicOperations.ZeroMemory(hmacKey);
-            }
-        }
-        else if (!hasSecret)
-        {
-            _logger.LogWarning(
-                "Webhook fired on workflow {WorkflowId} ({Name}) with NO secret configured — anyone with the URL can trigger this workflow. Add a 'secret' to the webhookTrigger node.",
-                workflow.Id, workflow.Name);
-
-            if (RequireSecretEnabled())
-            {
-                return HiddenReject("missing_secret");
-                // Uniform 403 — do not distinguish "no secret configured" from
-                // "wrong secret" in the response body.
-            }
-        }
-        else
-        {
-            if (!Request.Headers.TryGetValue("X-Webhook-Secret", out var presented)
-                || !SecretComparer.FixedTimeEquals(presented.ToString(), secret!))
-            { return HiddenReject("bad_secret"); }
-        }
+        if (authentication.RejectReason is not null) return HiddenReject(firstRejection!);
+        var (_, useHmac, hasSecret, replayClaimToken) = authentication;
 
         if (!workflow.IsEnabled) return HiddenReject("workflow_disabled");
 
@@ -287,23 +161,17 @@ public class WebhooksController : ControllerBase
             return HiddenReject("maintenance_window");
         }
 
-        // Match path + method only after shared-secret validation so anonymous probes do not
-        // learn which workflow exists or which route shape it expects.
-        var expectedPath = cfg.TryGetProperty("path", out var p) ? p.GetString() : null;
-        if (!string.IsNullOrEmpty(expectedPath))
-        {
-            var actualPath = path ?? "";
-            if (!string.Equals(actualPath.TrimStart('/'), expectedPath.TrimStart('/'), StringComparison.Ordinal))
-                return HiddenReject("path_mismatch");
-        }
-
-        var expectedMethod = (cfg.TryGetProperty("method", out var m) ? m.GetString() : "POST")?.ToUpperInvariant() ?? "POST";
-        if (!string.Equals(Request.Method, expectedMethod, StringComparison.OrdinalIgnoreCase))
-            return HiddenReject("method_mismatch");
+        // Report a wrong path or method only after shared-secret validation so anonymous probes do
+        // not learn which workflow exists or which route shape it expects.
+        if (RouteMismatch(cfg, path, Request.Method) is { } mismatch) return HiddenReject(mismatch);
 
         // Header mode buffers here — after every auth/path/method gate (M-13). HMAC mode
         // already buffered before verification.
-        if (!useHmac) rawBody = await BufferBodyAsync();
+        var hasBody = useHmac
+            || HttpMethods.IsPost(Request.Method)
+            || HttpMethods.IsPut(Request.Method)
+            || HttpMethods.IsPatch(Request.Method);
+        var rawBody = hasBody ? await ReadBodyAsync(ct) : [];
 
         // M-13: strict UTF-8 so an attacker cannot smuggle invalid bytes into workflow
         // variables (e.g. script-interpreted locations) via a malformed multi-byte
@@ -434,6 +302,183 @@ public class WebhooksController : ControllerBase
             ct);
 
         return Accepted(new { workflowId = workflow.Id, executionId = pending.Id, message = "Triggered" });
+    }
+
+    private sealed record WebhookAuthentication(
+        string? RejectReason, bool UseHmac, bool HasSecret, string? ReplayClaimToken)
+    {
+        public static WebhookAuthentication Rejected(string reason) => new(reason, false, false, null);
+    }
+
+    private static string? RouteMismatch(JsonElement config, string? path, string method)
+    {
+        if (config.TryGetProperty("path", out var configuredPath))
+        {
+            if (configuredPath.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) return "path_mismatch";
+            var expectedPath = configuredPath.GetString();
+            if (!string.IsNullOrEmpty(expectedPath)
+                && !string.Equals((path ?? "").TrimStart('/'), expectedPath.TrimStart('/'), StringComparison.Ordinal))
+                return "path_mismatch";
+        }
+
+        var expectedMethod = "POST";
+        if (config.TryGetProperty("method", out var configuredMethod))
+        {
+            if (configuredMethod.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) return "method_mismatch";
+            expectedMethod = configuredMethod.GetString() ?? "POST";
+        }
+        return string.Equals(method, expectedMethod, StringComparison.OrdinalIgnoreCase) ? null : "method_mismatch";
+    }
+
+    // M-13 invariant: no body bytes are buffered for a request that fails auth. The ONE exception
+    // is HMAC mode, whose signature is computed over the exact raw request bytes, so the buffer
+    // must exist before verification. Request.Body is forward-only, so the bytes are kept for a
+    // second webhook node. Bounded by RequestSizeLimit (1 MiB) either way.
+    private byte[]? _body;
+
+    private async Task<byte[]> ReadBodyAsync(CancellationToken ct)
+    {
+        if (_body is null)
+        {
+            using var buffer = new MemoryStream();
+            await Request.Body.CopyToAsync(buffer, ct);
+            _body = buffer.ToArray();
+        }
+        return _body;
+    }
+
+    private async Task<WebhookAuthentication> AuthenticateAsync(Workflow workflow, JsonElement cfg, CancellationToken ct)
+    {
+        // Optional shared secret
+        var secret = cfg.TryGetProperty("secret", out var s) ? s.GetString() : null;
+        var hasSecret = !string.IsNullOrWhiteSpace(secret);
+        // The mask of a redacted export is public knowledge and never a key. Rows stored before
+        // enable and publish rejected it are refused here.
+        if (WebhookHmacSecurity.IsRedactedSecret(secret))
+        {
+            _logger.LogWarning(
+                "Webhook rejected for workflow {WorkflowId}: its secret is still the placeholder of a redacted export.",
+                workflow.Id);
+            return WebhookAuthentication.Rejected("redacted_secret");
+        }
+        var hasSignatureMode = cfg.TryGetProperty("signatureMode", out var sigMode);
+        if (hasSignatureMode && sigMode.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            return WebhookAuthentication.Rejected("invalid_signature_mode");
+        var signatureMode = sigMode.ValueKind == JsonValueKind.String ? sigMode.GetString() : null;
+        var useHmac = WebhookHmacSecurity.IsV2Mode(signatureMode);
+        var useHeaderSecret = string.IsNullOrWhiteSpace(signatureMode)
+                              || string.Equals(signatureMode, "header", StringComparison.OrdinalIgnoreCase);
+        if (!useHmac && !useHeaderSecret)
+            return WebhookAuthentication.Rejected("unsupported_signature_mode");
+
+        var effectiveSignatureHeader = WebhookHmacSecurity.DefaultSignatureHeader;
+        if (useHmac && cfg.TryGetProperty("signatureHeader", out var configuredSignatureHeader))
+        {
+            if (configuredSignatureHeader.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                return WebhookAuthentication.Rejected("invalid_signature_header");
+            effectiveSignatureHeader = configuredSignatureHeader.GetString();
+            if (string.IsNullOrWhiteSpace(effectiveSignatureHeader))
+                effectiveSignatureHeader = WebhookHmacSecurity.DefaultSignatureHeader;
+        }
+
+        // H-14: reject webhookTrigger nodes that were saved without a configured secret.
+        // Default-on since Phase 3: a missing Webhook:RequireSecret key behaves like "true"
+        // so a stripped-down deployment falls on the safe side. Dev environments that test
+        // secret-less webhooks set Webhook:RequireSecret=false in appsettings.Development.json.
+        // Secret-less webhooks always emit a warning log so the admin sees the exposure on
+        // every fire, regardless of whether the request is rejected.
+        string? deliveryId = null;
+        string? replayClaimToken = null;
+        if (useHmac)
+        {
+            // HMAC mode is always fail-closed, including development deployments that allow
+            // secret-less legacy header webhooks. Legacy database rows may predate the
+            // publish/import validators, so enforce the key floor again at request time.
+            if (!WebhookHmacSecurity.TryGetKeyBytes(secret, out var hmacKey))
+            {
+                _logger.LogWarning(
+                    "Webhook HMAC rejected for workflow {WorkflowId}: configured secret has fewer than {MinBytes} UTF-8 bytes.",
+                    workflow.Id, WebhookHmacSecurity.MinSecretBytes);
+                return WebhookAuthentication.Rejected("weak_hmac_secret");
+            }
+
+            try
+            {
+                if (!WebhookHmacSecurity.TryParseFreshnessHeaders(
+                        Request.Headers[WebhookHmacSecurity.TimestampHeader].ToString(),
+                        Request.Headers[WebhookHmacSecurity.DeliveryIdHeader].ToString(),
+                        DateTime.UtcNow,
+                        out var timestamp,
+                        out deliveryId))
+                {
+                    return WebhookAuthentication.Rejected("invalid_hmac_freshness");
+                }
+
+                if (!Request.Headers.TryGetValue(effectiveSignatureHeader, out var presentedSig))
+                    return WebhookAuthentication.Rejected("missing_signature");
+
+                replayClaimToken = WebhookReplayStore.CreateClaimToken(hmacKey, deliveryId);
+
+                var sigPrefix = "sha256=";
+                if (cfg.TryGetProperty("signaturePrefix", out var configuredPrefix))
+                {
+                    if (configuredPrefix.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+                        return WebhookAuthentication.Rejected("invalid_signature_prefix");
+                    sigPrefix = configuredPrefix.GetString() ?? "";
+                }
+
+                var canonicalPath = WebhookHmacSecurity.CanonicalizePath(Request.PathBase, Request.Path);
+                var canonicalQuery = WebhookHmacSecurity.CanonicalizeQuery(Request.Query);
+                var body = await ReadBodyAsync(ct);
+                var mac = WebhookHmacSecurity.ComputeMac(
+                    hmacKey,
+                    timestamp,
+                    deliveryId,
+                    Request.Method,
+                    canonicalPath,
+                    canonicalQuery,
+                    body);
+                try
+                {
+                    var expectedSig = sigPrefix.ToLowerInvariant()
+                                      + Convert.ToHexString(mac).ToLowerInvariant();
+                    if (!SecretComparer.FixedTimeEquals(
+                            presentedSig.ToString().Trim().ToLowerInvariant(), expectedSig))
+                    {
+                        return WebhookAuthentication.Rejected("bad_signature");
+                    }
+                }
+                finally
+                {
+                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(mac);
+                }
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(hmacKey);
+            }
+        }
+        else if (!hasSecret)
+        {
+            _logger.LogWarning(
+                "Webhook fired on workflow {WorkflowId} ({Name}) with NO secret configured — anyone with the URL can trigger this workflow. Add a 'secret' to the webhookTrigger node.",
+                workflow.Id, workflow.Name);
+
+            if (RequireSecretEnabled())
+            {
+                return WebhookAuthentication.Rejected("missing_secret");
+                // Uniform 403 — do not distinguish "no secret configured" from
+                // "wrong secret" in the response body.
+            }
+        }
+        else
+        {
+            if (!Request.Headers.TryGetValue("X-Webhook-Secret", out var presented)
+                || !SecretComparer.FixedTimeEquals(presented.ToString(), secret!))
+            { return WebhookAuthentication.Rejected("bad_secret"); }
+        }
+
+        return new WebhookAuthentication(null, useHmac, hasSecret, replayClaimToken);
     }
 
     private bool RequireSecretEnabled()

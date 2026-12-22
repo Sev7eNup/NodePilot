@@ -568,6 +568,112 @@ public class WebhooksControllerTests
         executionIdProp!.GetValue(accepted.Value).Should().Be(row.Id);
     }
 
+    // ---- Several webhook nodes in one workflow ---------------------------------
+
+    private const string SeveralWebhooksDefinition = """
+    {
+      "nodes": [
+        { "id": "off", "data": { "activityType": "webhookTrigger", "disabled": true, "config": { "path": "off", "secret": "s-off" } } },
+        { "id": "t1", "data": { "activityType": "webhookTrigger", "config": { "path": "orders", "method": "POST", "secret": "s-orders",
+            "fieldMappings": [ { "name": "id", "path": "$.orderId" } ] } } },
+        { "id": "t2", "data": { "activityType": "webhookTrigger", "config": { "path": "tickets", "method": "POST", "secret": "s-tickets",
+            "fieldMappings": [ { "name": "id", "path": "$.ticketId" } ] } } },
+        { "id": "t3", "data": { "activityType": "webhookTrigger", "config": { "path": "orders", "method": "GET", "secret": "s-get" } } },
+        { "id": "t4", "data": { "activityType": "webhookTrigger", "config": { "path": "orders", "method": "POST", "secret": "s-second" } } },
+        { "id": "t5", "data": { "activityType": "webhookTrigger", "config": { "path": "signed", "method": "POST",
+            "secret": "0123456789abcdef0123456789abcdef", "signatureMode": "nodepilot-hmac-v2" } } },
+        { "id": "t6", "data": { "activityType": "webhookTrigger", "config": { "path": "signed", "method": "POST",
+            "secret": "fedcba9876543210fedcba9876543210", "signatureMode": "nodepilot-hmac-v2" } } }
+      ]
+    }
+    """;
+
+    [Theory]
+    [InlineData("orders", "POST", "s-orders", true)]
+    [InlineData("tickets", "POST", "s-tickets", true)]
+    [InlineData("orders", "GET", "s-get", true)]
+    [InlineData("orders", "POST", "s-second", true)]
+    // The secret of one node must not open another one.
+    [InlineData("tickets", "POST", "s-orders", false)]
+    [InlineData("orders", "GET", "s-orders", false)]
+    [InlineData("orders", "POST", "s-tickets", false)]
+    [InlineData("unknown", "POST", "s-orders", false)]
+    [InlineData("tickets", "PUT", "s-tickets", false)]
+    [InlineData("off", "POST", "s-off", false)]
+    public async Task Hit_SeveralWebhookNodes_UsesTheNodeWhosePathMethodAndSecretMatch(
+        string path, string method, string secret, bool accepted)
+    {
+        var db = CreateContext();
+        db.Workflows.Add(new Workflow { Id = Guid.NewGuid(), Name = "Several", DefinitionJson = SeveralWebhooksDefinition });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var controller = CreateController(db, method: method,
+            headers: new Dictionary<string, string> { ["X-Webhook-Secret"] = secret });
+
+        var result = await controller.Hit("Several", path, TestContext.Current.CancellationToken);
+
+        if (accepted) result.Should().BeOfType<AcceptedResult>();
+        else result.Should().NotBeOfType<AcceptedResult>();
+        (await db.WorkflowExecutions.CountAsync(TestContext.Current.CancellationToken)).Should().Be(accepted ? 1 : 0);
+    }
+
+    [Theory]
+    [InlineData("s-first", true)]
+    [InlineData("wrong", false)]
+    public async Task Hit_SecondNodeWithoutSecret_DoesNotAcceptWhatTheFirstNodeRejected(string secret, bool accepted)
+    {
+        var db = CreateContext();
+        db.Workflows.Add(new Workflow { Id = Guid.NewGuid(), Name = "Open", DefinitionJson = """
+        {
+          "nodes": [
+            { "id": "t1", "data": { "activityType": "webhookTrigger", "config": { "path": "hook", "secret": "s-first" } } },
+            { "id": "t2", "data": { "activityType": "webhookTrigger", "config": { "path": "hook" } } }
+          ]
+        }
+        """ });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var controller = CreateController(db,
+            headers: new Dictionary<string, string> { ["X-Webhook-Secret"] = secret },
+            configValues: new Dictionary<string, string?> { ["Webhook:RequireSecret"] = "false" });
+
+        var result = await controller.Hit("Open", "hook", TestContext.Current.CancellationToken);
+
+        (result is AcceptedResult).Should().Be(accepted);
+    }
+
+    [Fact]
+    public async Task Hit_SeveralWebhookNodes_AppliesTheFieldMappingsOfTheMatchingNode()
+    {
+        var db = CreateContext();
+        db.Workflows.Add(new Workflow { Id = Guid.NewGuid(), Name = "Several", DefinitionJson = SeveralWebhooksDefinition });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var controller = CreateController(db, body: """{"orderId":"O-1","ticketId":"T-1"}""",
+            headers: new Dictionary<string, string> { ["X-Webhook-Secret"] = "s-tickets" });
+
+        await controller.Hit("Several", "tickets", TestContext.Current.CancellationToken);
+
+        var execution = await db.WorkflowExecutions.SingleAsync(TestContext.Current.CancellationToken);
+        JsonSerializer.Deserialize<Dictionary<string, string>>(execution.InputParametersJson!)!["id"].Should().Be("T-1");
+    }
+
+    [Fact]
+    public async Task Hit_SecondHmacNodeOnTheSamePath_VerifiesTheSignatureOverTheWholeBody()
+    {
+        var db = CreateContext();
+        db.Workflows.Add(new Workflow { Id = Guid.NewGuid(), Name = "Several", DefinitionJson = SeveralWebhooksDefinition });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        const string requestPath = "/api/webhooks/Several/signed";
+        var body = Encoding.UTF8.GetBytes("""{"action":"opened"}""");
+        var headers = SignedHeaders(body, secret: "fedcba9876543210fedcba9876543210", canonicalPath: requestPath);
+        var controller = CreateController(db, bodyBytes: body, headers: headers, requestPath: requestPath);
+
+        var result = await controller.Hit("Several", "signed", TestContext.Current.CancellationToken);
+
+        result.Should().BeOfType<AcceptedResult>();
+        var execution = await db.WorkflowExecutions.SingleAsync(TestContext.Current.CancellationToken);
+        JsonSerializer.Deserialize<Dictionary<string, string>>(execution.InputParametersJson!)!["webhookBody"]
+            .Should().Be("""{"action":"opened"}""");
+    }
+
     // ---- NodePilot HMAC v2 verification ---------------------------------------
 
     private const string HmacSecret = "0123456789abcdef0123456789abcdef";
