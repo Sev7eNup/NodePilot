@@ -299,6 +299,44 @@ internal sealed class StepRunner
                         configForExecution = ResolveConfigForExecution(
                             node.Type, node.Data.Config, overriddenResults, outputVariableToStepId,
                             globalVariables, overriddenInputs);
+                        context.PreviousResults = overriddenResults;
+                        context.InputParameters = overriddenInputs;
+
+                        // Scripts read one value under several names: alias, step id and short name.
+                        // An edit reaches all of them; an edited name itself keeps what was typed.
+                        foreach (var (name, value) in VariableResolver.BuildStepVariables(
+                                     overriddenInputs, globalVariables, overriddenResults, outputNameByStepId))
+                            variables[name] = value;
+                        foreach (var (name, value) in overrides)
+                            variables[name] = value;
+
+                        // The edited value may name the target or the credential, so the step must
+                        // run where the new value points, and its record must say so.
+                        resolvedTargetMachine = VariableResolver.ResolveStringValue(
+                            node.Data.TargetMachineRaw, overriddenResults, outputVariableToStepId,
+                            globalVariables, overriddenInputs);
+                        resolvedCredential = VariableResolver.ResolveStringValue(
+                            node.Data.CredentialRaw, overriddenResults, outputVariableToStepId,
+                            globalVariables, overriddenInputs);
+                        stepExecution.TargetMachine = resolvedTargetMachine;
+                        VariableResolver.RequireExplicitTarget(node.Data.TargetMachineRaw, resolvedTargetMachine);
+                        context.CredentialId = VariableResolver.ParseExplicitCredentialId(
+                            node.Data.CredentialRaw, resolvedCredential);
+
+                        resolvedMachine = await MachineResolver.ResolveAsync(
+                            stepDb, resolvedTargetMachine, _logger, ct);
+                        targetMachineId = resolvedMachine?.Id != Guid.Empty ? resolvedMachine?.Id : null;
+                        context.ResolvedMachine = resolvedMachine;
+                        context.TargetMachineId = targetMachineId;
+                        if (targetMachineId is { } overriddenMachineId)
+                            stepExecution.TargetMachine = overriddenMachineId.ToString();
+                        await PersistStepStateDurablyAsync(
+                            stepDb, stepExecution, "step.running", durabilityCancellation);
+
+                        stepActivity?.SetTag(TelemetryConstants.Attributes.StepTargetMachine, resolvedTargetMachine);
+                        stepActivity?.SetTag(
+                            TelemetryConstants.Attributes.StepHasCredential,
+                            context.CredentialId.HasValue || resolvedMachine?.DefaultCredentialId is not null);
                     }
                 }
             }

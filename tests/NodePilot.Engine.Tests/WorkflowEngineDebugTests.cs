@@ -9,6 +9,7 @@ using NodePilot.Core.Enums;
 using NodePilot.Core.Interfaces;
 using NodePilot.Core.Models;
 using NodePilot.Data;
+using NodePilot.Engine.Activities;
 using NodePilot.Engine.Tests.Helpers;
 using Xunit;
 
@@ -444,6 +445,7 @@ public class WorkflowEngineDebugOverrideTests
     private readonly NodePilotDbContext _db;
     private readonly WorkflowEngine _engine;
     private JsonElement? _capturedConfig;
+    private StepExecutionContext? _capturedContext;
 
     public WorkflowEngineDebugOverrideTests()
     {
@@ -452,16 +454,25 @@ public class WorkflowEngineDebugOverrideTests
         logExecutor.Setup(e => e.ActivityType).Returns("log");
         logExecutor.Setup(e => e.ExecuteAsync(
                 It.IsAny<StepExecutionContext>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
-            .Callback<StepExecutionContext, JsonElement, CancellationToken>((_, cfg, _) => _capturedConfig = cfg.Clone())
+            .Callback<StepExecutionContext, JsonElement, CancellationToken>((ctx, cfg, _) =>
+            {
+                _capturedContext = ctx;
+                _capturedConfig = cfg.Clone();
+            })
             .ReturnsAsync(new ActivityResult { Success = true, Output = "logged" });
 
         var manualTriggerExecutor = new Mock<IActivityExecutor>();
         manualTriggerExecutor.Setup(e => e.ActivityType).Returns("manualTrigger");
         manualTriggerExecutor.Setup(e => e.ExecuteAsync(
                 It.IsAny<StepExecutionContext>(), It.IsAny<JsonElement>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ActivityResult { Success = true, Output = "{}" });
+            .ReturnsAsync(new ActivityResult
+            {
+                Success = true,
+                Output = "{}",
+                OutputParameters = new() { ["region"] = "old" },
+            });
 
-        var registry = new ActivityRegistry(new[] { logExecutor.Object, manualTriggerExecutor.Object });
+        var registry = new ActivityRegistry(new[] { logExecutor.Object, manualTriggerExecutor.Object, new DecisionActivity() });
         (_db, var sp, _) = TestDbContext.CreateWithScopedServices(registry);
         _engine = new WorkflowEngine(_db, NullLogger<WorkflowEngine>.Instance, sp, Mock.Of<IExecutionNotifier>());
     }
@@ -509,5 +520,98 @@ public class WorkflowEngineDebugOverrideTests
         _capturedConfig!.Value.GetProperty("message").GetString()
             .Should().Be("target=GOODHOST",
                 "the config is resolved before the pause, so an override has to trigger a re-resolve");
+    }
+
+    private async Task<StepExecution> RunWithOverridesAsync(
+        string stepData, Dictionary<string, string> inputs, Dictionary<string, string> overrides)
+    {
+        var definition =
+            "{\"nodes\":[" +
+            "{\"id\":\"trigger-1\",\"type\":\"activity\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"activityType\":\"manualTrigger\",\"outputVariable\":\"vars\",\"config\":{}}}," +
+            "{\"id\":\"step-2\",\"type\":\"activity\",\"position\":{\"x\":0,\"y\":0},\"data\":{\"breakpoint\":true," + stepData + "}}" +
+            "],\"edges\":[{\"id\":\"te\",\"source\":\"trigger-1\",\"target\":\"step-2\"}]}";
+        var wf = new Workflow { Id = Guid.NewGuid(), Name = "OverrideWF", DefinitionJson = definition };
+        _db.Workflows.Add(wf);
+        await _db.SaveChangesAsync();
+
+        var runTask = _engine.ExecuteAsync(wf, "debug", CancellationToken.None,
+            inputParameters: inputs, debugEnabled: true);
+        await WaitFor(() => _db.WorkflowExecutions.AsNoTracking().FirstOrDefault() is { } exec
+                            && _engine.GetPausedSnapshots(exec.Id).Any(p => p.StepId == "step-2"));
+        var execution = _db.WorkflowExecutions.AsNoTracking().First();
+        _engine.Resume(execution.Id, "step-2", DebugResumeCommand.Continue, overrides).Should().BeTrue();
+        await runTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        return await _db.StepExecutions.AsNoTracking().SingleAsync(s => s.StepId == "step-2");
+    }
+
+    [Theory]
+    [InlineData("vars.param.region", "new", "new", "new")]
+    [InlineData("trigger-1.param.region", "new", "new", "new")]
+    // The short name is no published value of its own, so editing it changes only itself.
+    [InlineData("region", "old", "old", "new")]
+    public async Task Resume_WithOverride_ScriptVariablesFollowUnderEveryName(
+        string key, string byAlias, string byStepId, string byShortName)
+    {
+        await RunWithOverridesAsync(
+            "\"activityType\":\"log\",\"config\":{\"message\":\"x\"}", new(), new() { [key] = "new" });
+
+        var variables = _capturedContext!.Variables;
+        (variables["vars.param.region"], variables["trigger-1.param.region"], variables["region"])
+            .Should().Be((byAlias, byStepId, byShortName));
+    }
+
+    private const string TargetedStep =
+        "\"activityType\":\"log\",\"config\":{\"message\":\"on {{manual.target}}\"}," +
+        "\"targetMachineId\":\"{{manual.target}}\",\"credentialId\":\"{{manual.credential}}\"";
+
+    [Fact]
+    public async Task Resume_WithOverride_RunsAndRecordsTheStepOnTheNewTarget()
+    {
+        var oldMachine = new ManagedMachine { Id = Guid.NewGuid(), Name = "Old", Hostname = "old-" + Guid.NewGuid().ToString("N") };
+        var newMachine = new ManagedMachine { Id = Guid.NewGuid(), Name = "New", Hostname = "new-" + Guid.NewGuid().ToString("N") };
+        _db.ManagedMachines.AddRange(oldMachine, newMachine);
+        var newCredential = Guid.NewGuid();
+
+        var step = await RunWithOverridesAsync(TargetedStep,
+            new() { ["target"] = oldMachine.Hostname, ["credential"] = Guid.NewGuid().ToString() },
+            new() { ["manual.target"] = newMachine.Hostname, ["manual.credential"] = newCredential.ToString() });
+
+        step.Status.Should().Be(ExecutionStatus.Succeeded);
+        step.TargetMachine.Should().Be(newMachine.Id.ToString());
+        _capturedConfig!.Value.GetProperty("message").GetString().Should().Be("on " + newMachine.Hostname);
+        _capturedContext!.ResolvedMachine!.Id.Should().Be(newMachine.Id);
+        _capturedContext.TargetMachineId.Should().Be(newMachine.Id);
+        _capturedContext.CredentialId.Should().Be(newCredential);
+    }
+
+    [Theory]
+    [InlineData("manual.target", "", "resolved to an empty value")]
+    [InlineData("manual.credential", "not-a-guid", "explicit credential")]
+    public async Task Resume_WithUnusableTargetOrCredential_FailsInsteadOfRunningOnTheOldTarget(
+        string key, string value, string expectedError)
+    {
+        var step = await RunWithOverridesAsync(TargetedStep,
+            new() { ["target"] = "old-" + Guid.NewGuid().ToString("N"), ["credential"] = Guid.NewGuid().ToString() },
+            new() { [key] = value });
+
+        step.Status.Should().Be(ExecutionStatus.Failed);
+        step.ErrorOutput.Should().Contain(expectedError);
+        _capturedContext.Should().BeNull("the step must not run");
+    }
+
+    [Theory]
+    [InlineData("{\"kind\":\"variable\",\"source\":\"manual\",\"name\":\"stage\"}", "manual.stage")]
+    [InlineData("{\"kind\":\"variable\",\"stepId\":\"trigger-1\",\"field\":\"output\"}", "trigger-1.output")]
+    public async Task Resume_WithOverride_DecisionSeesTheNewValue(string operand, string key)
+    {
+        var step = await RunWithOverridesAsync(
+            "\"activityType\":\"decision\",\"config\":{\"cases\":[{\"name\":\"prod\",\"condition\":{\"type\":\"comparison\"," +
+            "\"left\":" + operand + ",\"op\":\"==\",\"right\":{\"kind\":\"literal\",\"value\":\"production\"}}}]}",
+            new() { ["stage"] = "test" },
+            new() { [key] = "production" });
+
+        step.Status.Should().Be(ExecutionStatus.Succeeded);
+        step.OutputParametersJson.Should().Contain("\"case\":\"prod\"");
     }
 }

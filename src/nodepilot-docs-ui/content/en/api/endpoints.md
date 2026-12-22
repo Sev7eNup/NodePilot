@@ -175,7 +175,7 @@ curl -s -b cookie.jar -H "X-CSRF-Token: $(csrf_token)" -X POST "$NP/api/executio
 curl -s -b cookie.jar -H "X-CSRF-Token: $(csrf_token)" -X POST "$NP/api/executions/7e3f.../retry"  -i   # 202 + Location
 ```
 
-The `resume` body (a debug pause): `{"stepId":"runHealth","mode":"continue|stepOver|stop","overrides":{"vars.targetHost":"srv02"}}` → 204.
+The `resume` body (a debug pause): `{"stepId":"runHealth","mode":"continue|stepOver|stop","overrides":{"vars.param.targetHost":"srv02"}}` → 204.
 
 ## Machines & credentials
 
