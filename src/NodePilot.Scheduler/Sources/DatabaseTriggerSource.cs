@@ -98,11 +98,24 @@ public class DatabaseTriggerSource : ITriggerSource
         // deliberately skip. Cleared only once a baseline is actually persisted, so a failed
         // first poll does not promote the second one into a catch-up fire.
         var awaitingBaseline = true;
+        // A detected change that is not admitted yet. It is delivered again before the next poll,
+        // so it is not lost when the watched value changes back in the meantime.
+        TriggerSignal? pending = null;
+
+        async Task DeliverPendingAsync()
+        {
+            if (pending is null || !await _ctx!.DeliverAsync(pending)) return;
+            checkpoint = new TriggerCheckpoint(pending.Position, pending.EventKey);
+            pending = null;
+        }
+
         while (!ct.IsCancellationRequested)
         {
             var pollSw = System.Diagnostics.Stopwatch.StartNew();
             try
             {
+                await DeliverPendingAsync();
+
                 await using var conn = CreateConnection(provider, connStr);
                 await conn.OpenAsync(ct);
                 await using var cmd = conn.CreateCommand();
@@ -146,20 +159,18 @@ public class DatabaseTriggerSource : ITriggerSource
                         awaitingBaseline = false;
                     }
                 }
-                else if (!string.Equals(sentinel, checkpoint.Position, StringComparison.Ordinal))
+                else if (pending is null
+                         && !string.Equals(sentinel, checkpoint.Position, StringComparison.Ordinal))
                 {
-                    var eventKey = BuildEventKey(checkpoint.Version, sentinel);
-                    var accepted = await _ctx!.DeliverAsync(
-                        new TriggerSignal(
-                            eventKey,
-                            sentinel,
-                            new Dictionary<string, string>
+                    pending = new TriggerSignal(
+                        BuildEventKey(checkpoint.Version, sentinel),
+                        sentinel,
+                        new Dictionary<string, string>
                         {
                             ["dbSentinel"] = sentinel,
                             ["dbPrevious"] = checkpoint.Position,
-                        }));
-                    if (accepted)
-                        checkpoint = new TriggerCheckpoint(sentinel, eventKey);
+                        });
+                    await DeliverPendingAsync();
                 }
             }
             catch (OperationCanceledException) { break; }
