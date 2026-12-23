@@ -8,7 +8,7 @@ namespace NodePilot.Switcher.Services;
 
 internal sealed record NodePilotWorkflow(Guid Id, string Name, bool IsEnabled);
 internal sealed record NodePilotOperationsGraph(IReadOnlyList<NodePilotOperationsNode> Nodes);
-internal sealed record NodePilotOperationsNode(Guid WorkflowId, int RunningCount);
+internal sealed record NodePilotOperationsNode(Guid WorkflowId, string Name, bool IsEnabled, int RunningCount);
 internal sealed record CommandResult(int ExitCode, string StandardOutput, string StandardError);
 internal sealed record NodePilotCredentials(string Username, string Password);
 
@@ -95,6 +95,9 @@ internal sealed class ProcessCommandRunner : ICommandRunner
 
 internal sealed class NodePilotWorkflowReconciler
 {
+    // GET /api/workflows returns at most this many rows.
+    private const int WorkflowListLimit = 500;
+
     private readonly ICommandRunner _runner;
     private readonly IActivityLogger _logger;
     private readonly INodePilotCredentialPrompt? _credentialPrompt;
@@ -117,8 +120,6 @@ internal sealed class NodePilotWorkflowReconciler
     {
         progress?.Report(new SwitchProgress(SwitchProgressKind.ReconcilingWorkloads, "NodePilot workflows"));
         var workflows = await ListAsync(configuration, cancellationToken, waitForStartup: true).ConfigureAwait(false);
-        if (workflows.Count >= 500)
-            throw new InvalidOperationException("NodePilot returned 500 workflows. Strict reconciliation is unsafe because the API result may be truncated.");
 
         var allowed = ResolveAllowList(workflows, allowList, "NodePilot workflow");
         var allowedIds = allowed.Select(workflow => workflow.Id).ToHashSet();
@@ -201,15 +202,25 @@ internal sealed class NodePilotWorkflowReconciler
         IReadOnlySet<Guid> expectedWorkflowIds,
         CancellationToken cancellationToken)
     {
+        var graph = await ReadOperationsGraphAsync(configuration, cancellationToken).ConfigureAwait(false);
+        var counts = graph.Nodes.ToDictionary(node => node.WorkflowId, node => node.RunningCount);
+        if (!expectedWorkflowIds.SetEquals(counts.Keys))
+            throw new InvalidOperationException("NodePilot operations graph is incomplete; running executions cannot be reconciled safely.");
+        return counts;
+    }
+
+    private async Task<NodePilotOperationsGraph> ReadOperationsGraphAsync(
+        NodePilotWorkloadConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
         var result = await RunAsync(
                 configuration,
                 ["operations", "graph", "-o", "json", "--no-color"],
                 cancellationToken)
             .ConfigureAwait(false);
-        NodePilotOperationsGraph graph;
         try
         {
-            graph = JsonSerializer.Deserialize<NodePilotOperationsGraph>(result.StandardOutput,
+            return JsonSerializer.Deserialize<NodePilotOperationsGraph>(result.StandardOutput,
                         new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
                     ?? throw new InvalidOperationException("NodePilot CLI returned an empty operations graph.");
         }
@@ -217,11 +228,6 @@ internal sealed class NodePilotWorkflowReconciler
         {
             throw new InvalidOperationException($"NodePilot CLI returned invalid operations JSON: {exception.Message}", exception);
         }
-
-        var counts = graph.Nodes.ToDictionary(node => node.WorkflowId, node => node.RunningCount);
-        if (!expectedWorkflowIds.SetEquals(counts.Keys))
-            throw new InvalidOperationException("NodePilot operations graph is incomplete; running executions cannot be reconciled safely.");
-        return counts;
     }
 
     internal static IReadOnlyList<NodePilotWorkflow> ResolveAllowList(
@@ -254,16 +260,24 @@ internal sealed class NodePilotWorkflowReconciler
     {
         var result = await RunAsync(configuration, ["workflow", "list", "-o", "json", "--no-color"], cancellationToken, waitForStartup)
             .ConfigureAwait(false);
+        List<NodePilotWorkflow> workflows;
         try
         {
-            return JsonSerializer.Deserialize<List<NodePilotWorkflow>>(result.StandardOutput,
-                       new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
-                   ?? throw new InvalidOperationException("NodePilot CLI returned an empty JSON document.");
+            workflows = JsonSerializer.Deserialize<List<NodePilotWorkflow>>(result.StandardOutput,
+                            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+                        ?? throw new InvalidOperationException("NodePilot CLI returned an empty JSON document.");
         }
         catch (JsonException exception)
         {
             throw new InvalidOperationException($"NodePilot CLI returned invalid workflow JSON: {exception.Message}", exception);
         }
+        if (workflows.Count < WorkflowListLimit) return workflows;
+
+        // The list may be cut off here. The operations graph contains every workflow.
+        var graph = await ReadOperationsGraphAsync(configuration, cancellationToken).ConfigureAwait(false);
+        return graph.Nodes
+            .Select(node => new NodePilotWorkflow(node.WorkflowId, node.Name, node.IsEnabled))
+            .ToList();
     }
 
     private Task<CommandResult> RunWorkflowCommandAsync(

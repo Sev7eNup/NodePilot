@@ -134,6 +134,43 @@ public sealed class NodePilotWorkflowReconcilerTests
         runner.Operations.Should().Contain("operations:graph");
     }
 
+    [Theory]
+    [InlineData(500)]
+    [InlineData(750)]
+    public async Task Reconcile_WorkflowListAtItsLimit_ReconcilesEveryWorkflow(int count)
+    {
+        var workflows = Enumerable.Range(0, count)
+            .Select(index => new NodePilotWorkflow(Guid.NewGuid(), $"Workflow {index}", index % 2 == 0))
+            .ToArray();
+        // Both are at the end, where the list of 750 is already cut off.
+        var allowed = workflows[^1];
+        var running = workflows[^3];
+        var runner = new StatefulNodePilotRunner(workflows, [running.Id]);
+
+        await new NodePilotWorkflowReconciler(runner, new RecordingLogger())
+            .ReconcileAsync(Configuration(), [allowed.Name], null, TestContext.Current.CancellationToken);
+
+        runner.Workflows.Where(workflow => workflow.IsEnabled).Should().ContainSingle()
+            .Which.Id.Should().Be(allowed.Id);
+        runner.ActiveWorkflowIds.Should().BeEmpty();
+        runner.Operations.Should().Contain($"cancel-all:{running.Id}");
+    }
+
+    [Fact]
+    public async Task Reconcile_NameIsAmbiguousBeyondTheListLimit_StopsBeforeMutation()
+    {
+        var workflows = Enumerable.Range(0, 600)
+            .Select(index => new NodePilotWorkflow(Guid.NewGuid(), index is 0 or 599 ? "Twice" : $"Workflow {index}", true))
+            .ToArray();
+        var runner = new StatefulNodePilotRunner(workflows);
+
+        var action = () => new NodePilotWorkflowReconciler(runner, new RecordingLogger())
+            .ReconcileAsync(Configuration(), ["Twice"], null, TestContext.Current.CancellationToken);
+
+        await action.Should().ThrowAsync<InvalidOperationException>().WithMessage("*ambiguous*");
+        runner.Operations.Should().OnlyContain(operation => operation == "operations:graph");
+    }
+
     [Fact]
     public async Task Reconcile_RejectsUnknownAllowlistEntryBeforeMutation()
     {
@@ -387,7 +424,8 @@ public sealed class NodePilotWorkflowReconcilerTests
             IReadOnlyDictionary<string, string>? environment = null)
         {
             if (arguments[0] == "workflow" && arguments[1] == "list")
-                return Task.FromResult(new CommandResult(0, JsonSerializer.Serialize(Workflows), string.Empty));
+                // GET /api/workflows returns at most 500 rows.
+                return Task.FromResult(new CommandResult(0, JsonSerializer.Serialize(Workflows.Take(500)), string.Empty));
 
             if (arguments[0] == "operations" && arguments[1] == "graph")
             {
@@ -397,6 +435,8 @@ public sealed class NodePilotWorkflowReconcilerTests
                     nodes = Workflows.Select(workflow => new
                     {
                         workflowId = workflow.Id,
+                        name = workflow.Name,
+                        isEnabled = workflow.IsEnabled,
                         runningCount = ActiveWorkflowIds.Contains(workflow.Id) ? 1 : 0,
                     }),
                 };
