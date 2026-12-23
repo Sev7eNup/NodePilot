@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace NodePilot.Scheduler;
 
 /// <summary>
-/// Process-local record of which trigger registrations are currently broken, written by
+/// Process-local record of which triggers currently cannot fire, written by
 /// <see cref="TriggerOrchestrator"/> and read by
 /// <see cref="SystemAlerts.Sources.TriggerUnhealthySource"/>.
 ///
@@ -27,16 +27,22 @@ public sealed class TriggerHealthRegistry
     // drift and nothing has to parse a key back into its parts.
     private readonly ConcurrentDictionary<string, TriggerHealthEntry> _unhealthy = new();
 
-    public void MarkUnhealthy(string key, Guid workflowId, string nodeId, string triggerType, string reason, int consecutiveFailures, DateTime nowUtc)
+    public void MarkUnhealthy(string key, Guid workflowId, string nodeId, string triggerType, string reason, int consecutiveFailures, DateTime nowUtc, bool isRegistered = false)
         => _unhealthy.AddOrUpdate(
             key,
-            _ => new TriggerHealthEntry(workflowId, nodeId, triggerType, reason, nowUtc, consecutiveFailures),
+            _ => new TriggerHealthEntry(workflowId, nodeId, triggerType, reason, nowUtc, consecutiveFailures, isRegistered),
             // SinceUtc must survive repeated failures — it is what "unhealthy for N seconds"
             // measures, and restamping it on every retry would pin that number near zero forever.
-            (_, existing) => existing with { Reason = reason, ConsecutiveFailures = consecutiveFailures });
+            (_, existing) => existing with
+            {
+                Reason = reason,
+                ConsecutiveFailures = consecutiveFailures,
+                IsRegistered = isRegistered,
+            });
 
-    /// <summary>Returns true when the trigger was marked unhealthy until now.</summary>
-    public bool MarkHealthy(string key) => _unhealthy.TryRemove(key, out _);
+    /// <summary>Returns the entry when the trigger was marked unhealthy until now.</summary>
+    public TriggerHealthEntry? MarkHealthy(string key) =>
+        _unhealthy.TryRemove(key, out var entry) ? entry : null;
 
     /// <summary>Drops everything — used when this node stops owning triggers at all (leadership
     /// loss, shutdown).</summary>
@@ -48,12 +54,14 @@ public sealed class TriggerHealthRegistry
 /// <param name="Reason">Operator-facing diagnostic — the source's fault reason or the registration
 /// error.</param>
 /// <param name="SinceUtc">When this trigger first went unhealthy, not when it last failed.</param>
-/// <param name="ConsecutiveFailures">Failed registration attempts so far; 0 while a first start is
-/// still running.</param>
+/// <param name="ConsecutiveFailures">Failed registration attempts or checks so far; 0 while a first
+/// start is still running.</param>
+/// <param name="IsRegistered">The trigger is running, but its checks keep failing.</param>
 public sealed record TriggerHealthEntry(
     Guid WorkflowId,
     string NodeId,
     string TriggerType,
     string Reason,
     DateTime SinceUtc,
-    int ConsecutiveFailures);
+    int ConsecutiveFailures,
+    bool IsRegistered);

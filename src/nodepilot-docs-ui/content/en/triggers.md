@@ -170,6 +170,8 @@ Output data:
 
 The database trigger checks a SQL query periodically. The value of the first column of the first row serves as the comparison value. The first retrieval establishes the baseline; every later change starts the workflow. If the workflow cannot be started at that moment, NodePilot keeps the detected change and starts it later, even if the value has changed again in the meantime. A kept change is discarded when NodePilot restarts, another cluster node takes over, or the workflow is disabled or its trigger is changed.
 
+If the check fails twice in a row, for example because of a changed password, NodePilot reports the trigger through the [alert source](./alerting) "Trigger not registered". It keeps checking at the configured interval and clears the report after the next successful check.
+
 Configurable:
 
 - The name of a stored database connection

@@ -52,7 +52,7 @@ System alerts monitor measurements NodePilot provides. Several policies with dif
 | System state | Machine unreachable | A failed stored connection test |
 | System state | Stale service heartbeat | A missing status from a background service |
 | System state | Alert delivery failed | Repeated errors when sending email or webhooks |
-| System state | Trigger not registered | A trigger that cannot become active, for example because a directory is unreachable |
+| System state | Trigger not registered | A trigger that cannot become active, for example because a directory is unreachable, or a database trigger whose checks keep failing |
 | Schedule | Missed schedule | An expected scheduled start with no matching execution |
 | Schedule | No recent workflow success | A scheduled workflow without a recent successful run |
 | Credentials | Credential expiring | An upcoming or already reached expiry date |

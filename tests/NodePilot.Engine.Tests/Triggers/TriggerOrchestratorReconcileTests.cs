@@ -360,6 +360,7 @@ public class TriggerOrchestratorReconcileTests : IAsyncDisposable
         public bool ThrowOnHealthRead;
         public bool ThrowOnStart;
         public bool IsStarting { get; set; }
+        public TriggerPollFailure? PollFailure { get; set; }
         public int DisposeCount;
         public int StartCount;
 
@@ -485,6 +486,34 @@ public class TriggerOrchestratorReconcileTests : IAsyncDisposable
         _healthRegistry.Snapshot().Should().BeEmpty();
         source.StartCount.Should().Be(1);
         source.DisposeCount.Should().Be(0, "a slow start is no reason to start again");
+    }
+
+    [Fact]
+    public async Task SyncAsync_ChecksKeepFailing_ReportsTheTriggerWithoutRestartingIt()
+    {
+        FakeTriggerSource? source = null;
+        _orchestrator.SourceFactory = _ => source = new FakeTriggerSource();
+        await InsertWorkflowAsync(DefinitionWithSchedule("trg1", "0 0/1 * * * ?"));
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().BeEmpty();
+
+        source!.PollFailure = new TriggerPollFailure("login failed", 2);
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        var first = _healthRegistry.Snapshot().Should().ContainSingle().Subject;
+        first.IsRegistered.Should().BeTrue();
+        first.Reason.Should().Be("login failed");
+
+        source.PollFailure = new TriggerPollFailure("login failed", 7);
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        var later = _healthRegistry.Snapshot().Should().ContainSingle().Subject;
+        later.ConsecutiveFailures.Should().Be(7);
+        later.SinceUtc.Should().Be(first.SinceUtc);
+
+        source.PollFailure = null;
+        await _orchestrator.SyncAsync(CancellationToken.None);
+        _healthRegistry.Snapshot().Should().BeEmpty();
+        source.StartCount.Should().Be(1);
+        source.DisposeCount.Should().Be(0);
     }
 
     [Fact]

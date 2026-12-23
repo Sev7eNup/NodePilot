@@ -234,7 +234,8 @@ public class TriggerOrchestrator : BackgroundService
             // and lands in _backoff, which covers both "never started" and "died and was evicted".
             // Reporting plain "ok" while a drop folder goes unwatched is the false green this
             // whole change exists to remove.
-            var retrying = _backoff.Count;
+            // A registered trigger whose checks keep failing cannot fire either.
+            var retrying = _backoff.Count + _active.Values.Count(entry => entry.source.PollFailure is not null);
             await WriteHeartbeat(ct, status: retrying == 0 ? "ok" : $"degraded: {retrying} trigger(s) retrying");
         }
         catch (Exception ex)
@@ -365,13 +366,19 @@ public class TriggerOrchestrator : BackgroundService
             // in-memory read, but there is no reason to ask a corpse we are already burying.
             var health = isGone || changed ? TriggerHealth.Healthy : current.source.Health;
 
-            // An active trigger is only marked unhealthy while its start is still running, so this
-            // is the moment a slow start has finished and the registration counts as successful.
-            if (!isGone && !changed && health.IsHealthy && !current.source.IsStarting
-                && _health.MarkHealthy(key))
+            if (!isGone && !changed && health.IsHealthy && !current.source.IsStarting)
             {
-                _backoff.TryRemove(key, out _);
-                LogRegistered(want.activityType, want.wfId, want.nodeId);
+                if (current.source.PollFailure is { } failure)
+                {
+                    _health.MarkUnhealthy(key, want.wfId, want.nodeId, want.activityType,
+                        failure.Reason, failure.ConsecutiveFailures, DateTime.UtcNow, isRegistered: true);
+                }
+                else if (_health.MarkHealthy(key) is { IsRegistered: false })
+                {
+                    // A slow start has finished, so the registration counts as successful.
+                    _backoff.TryRemove(key, out _);
+                    LogRegistered(want.activityType, want.wfId, want.nodeId);
+                }
             }
 
             if ((isGone || changed || !health.IsHealthy) && _active.TryRemove(key, out var old))

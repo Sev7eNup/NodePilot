@@ -7,8 +7,8 @@ using NodePilot.Data;
 namespace NodePilot.Scheduler.SystemAlerts.Sources;
 
 /// <summary>
-/// Trigger-registration health: one observation per trigger the orchestrator currently cannot keep
-/// registered, exposing <c>unhealthySeconds</c>, <c>consecutiveFailures</c> and <c>triggerType</c>.
+/// Trigger health: one observation per trigger that currently cannot fire, because it cannot be
+/// registered or because its checks keep failing. Exposes <c>unhealthySeconds</c>, <c>consecutiveFailures</c> and <c>triggerType</c>.
 ///
 /// Fills the blind spot that made a dead fileWatcherTrigger an invisible incident. Nothing else
 /// sees it: <c>schedule-missed</c> only walks cron triggers and needs an expected fire time, which
@@ -79,9 +79,14 @@ public sealed class TriggerUnhealthySource : ISystemAlertSource
             var name = wf?.Name ?? e.WorkflowId.ToString("D");
 
             return new SystemAlertObservation(SourceId, $"{e.WorkflowId:N}:{e.NodeId}", NotificationSeverity.Warning,
-                $"Trigger not registered: {name} ({e.TriggerType})",
-                $"The {e.TriggerType} on '{name}' has been unable to register for {unhealthySeconds}s " +
-                $"after {e.ConsecutiveFailures} attempt(s): {e.Reason}. It will not fire until this clears.",
+                e.IsRegistered
+                    ? $"Trigger check failing: {name} ({e.TriggerType})"
+                    : $"Trigger not registered: {name} ({e.TriggerType})",
+                (e.IsRegistered
+                    ? $"The {e.TriggerType} on '{name}' is running, but its last {e.ConsecutiveFailures} checks failed: "
+                    : $"The {e.TriggerType} on '{name}' has been unable to register for {unhealthySeconds}s " +
+                      $"after {e.ConsecutiveFailures} attempt(s): ") +
+                $"{e.Reason}. It will not fire until this clears.",
                 $"/workflows/{e.WorkflowId:D}",
                 new Dictionary<string, object?>
                 {

@@ -422,6 +422,49 @@ public class DatabaseTriggerSourceTests
             "the current value becomes the new baseline");
     }
 
+    [Fact]
+    public async Task PollLoop_PollsKeepFailing_ReportsThemUntilOneSucceeds()
+    {
+        var connStr = $"DataSource=trg-failing-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        await using var holder = new SqliteConnection(connStr);
+        await holder.OpenAsync(TestContext.Current.CancellationToken);
+        async Task Exec(string sql)
+        {
+            await using var cmd = holder.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        using var polls = new SemaphoreSlim(0);
+        await using var src = new DatabaseTriggerSource(
+            NullLogger<DatabaseTriggerSource>.Instance, PermissiveConfig())
+        {
+            OnPollCompletedForTest = () => polls.Release(),
+        };
+        async Task NextPoll() =>
+            (await polls.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken)).Should().BeTrue();
+
+        // The table does not exist yet, so every poll fails.
+        await src.StartAsync(new TriggerContext
+        {
+            WorkflowId = Guid.NewGuid(),
+            NodeId = "trg",
+            Config = ParseConfig($$"""{"connectionString":"{{connStr}}","provider":"sqlite","query":"SELECT V FROM Q","pollingIntervalSeconds":5}"""),
+            OnFire = _ => Task.CompletedTask,
+        }, TestContext.Current.CancellationToken);
+
+        await NextPoll();
+        src.PollFailure.Should().BeNull("a single failed poll can be a brief network problem");
+        await NextPoll();
+        src.PollFailure!.ConsecutiveFailures.Should().Be(2);
+        src.PollFailure.Reason.Should().Contain("no such table").And.NotContain(connStr);
+        src.Health.IsHealthy.Should().BeTrue("a restart would drop a change that is still to be delivered");
+
+        await Exec("CREATE TABLE Q (V TEXT); INSERT INTO Q VALUES ('idle');");
+        await NextPoll();
+        src.PollFailure.Should().BeNull();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

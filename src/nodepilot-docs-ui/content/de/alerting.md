@@ -52,7 +52,7 @@ System-Alarme überwachen von NodePilot bereitgestellte Messwerte. Für eine Que
 | Systemzustand | Maschine nicht erreichbar | fehlgeschlagener gespeicherter Verbindungstest |
 | Systemzustand | Dienst-Heartbeat veraltet | ausbleibender Status eines Hintergrunddienstes |
 | Systemzustand | Alarm-Zustellung fehlgeschlagen | wiederholte Fehler beim E-Mail- oder Webhook-Versand |
-| Systemzustand | Trigger nicht registriert | Trigger, der nicht aktiv werden kann, etwa wegen eines unerreichbaren Verzeichnisses |
+| Systemzustand | Trigger nicht registriert | Trigger, der nicht aktiv werden kann, etwa wegen eines unerreichbaren Verzeichnisses, oder Datenbank-Trigger, dessen Prüfungen wiederholt fehlschlagen |
 | Zeitplan | Zeitplan verpasst | erwarteter geplanter Start ohne passende Ausführung |
 | Zeitplan | Kein aktueller Workflow-Erfolg | geplanter Workflow ohne aktuellen erfolgreichen Lauf |
 | Credentials | Credential läuft ab | bevorstehendes oder bereits erreichtes Ablaufdatum |
