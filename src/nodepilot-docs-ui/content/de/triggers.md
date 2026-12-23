@@ -67,6 +67,8 @@ Ein Webhook startet einen Workflow durch eine Anfrage an:
 
 HTTP-Methode und Pfad müssen mit der Trigger-Konfiguration übereinstimmen. In der Web-UI stehen `POST`, `PUT` und `GET` zur Auswahl.
 
+Ein Workflow kann mehrere Webhook-Trigger enthalten, zum Beispiel einen Pfad je Absender. NodePilot verwendet den Trigger, dessen Pfad, Methode und Secret zur Anfrage passen, und wendet dessen Feld-Mappings an. Passen mehrere, gilt der erste in der Definition. Die Anfrage startet einen Lauf, und wie bei jedem Start laufen darin alle aktiven Trigger des Workflows. Soll nur der aufgerufene Pfad weiterlaufen, setze auf die Kante hinter jedem Webhook-Trigger eine Bedingung, die dessen Ausgabe `webhookPath` mit dem Pfad vergleicht.
+
 ### Zugriff absichern
 
 Zwei Verfahren stehen zur Verfügung:
