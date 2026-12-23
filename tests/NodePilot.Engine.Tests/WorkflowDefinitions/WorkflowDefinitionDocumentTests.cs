@@ -118,7 +118,7 @@ public class WorkflowDefinitionDocumentTests
     }
 
     [Fact]
-    public void FindFirstTrigger_IgnoresDisabledTriggersAndReturnsConfig()
+    public void TriggerDescriptors_IgnoreDisabledTriggersAndCarryTheConfig()
     {
         var definition = WorkflowDefinitionDocument.Parse("""
         {
@@ -130,10 +130,9 @@ public class WorkflowDefinitionDocumentTests
         }
         """);
 
-        var trigger = definition.FindFirstTrigger("webhookTrigger");
+        var trigger = definition.TriggerDescriptors.Should().ContainSingle().Subject;
 
-        trigger.Should().NotBeNull();
-        trigger!.NodeId.Should().Be("enabledWebhook");
+        trigger.NodeId.Should().Be("enabledWebhook");
         trigger.Config.GetProperty("path").GetString().Should().Be("hook");
     }
 

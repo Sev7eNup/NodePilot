@@ -33,9 +33,6 @@ public sealed record WorkflowDefinitionDocument(
     public WorkflowNode? FindNode(string stepId)
         => NodesById.TryGetValue(stepId, out var node) ? node : null;
 
-    public WorkflowTriggerDescriptor? FindFirstTrigger(string activityType)
-        => TriggerDescriptors.FirstOrDefault(d => string.Equals(d.ActivityType, activityType, StringComparison.Ordinal));
-
     public HashSet<string> FindAncestorNodeIds(string stepId, bool includeDisabledEdges = false)
     {
         var ancestors = new HashSet<string>(StringComparer.Ordinal);
