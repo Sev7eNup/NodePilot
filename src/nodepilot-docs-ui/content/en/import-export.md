@@ -59,6 +59,13 @@ What the translation does:
 - **Triggers** — a runbook without one (SCOrch runbooks invoked by another need none) is given a
   manual trigger wired to its entry activities, because a NodePilot workflow with no trigger node
   has no root and fails on every run.
+- **Monitor conditions** — file name filters and event log filters (event ID, source, type,
+  description) are carried over when the NodePilot trigger has the same condition. If one has no
+  counterpart, for example a file size, a second name filter or the number of files *Monitor Folder*
+  waits for, it is reported and the trigger is imported **disabled**: enabled, it would start the
+  workflow for events the runbook ignored. Check its settings, then enable the node. A monitor that
+  watches several file events at once, for example created and changed, stays active, is set to all
+  changes and is reported.
 - **Sub-runbook calls** — a call is matched to its child by the full path SCOrch stores. That
   matters when importing a whole estate: both systems allow workflows with the same name in
   different folders. The importer nevertheless assigns unique names and updates callers so that

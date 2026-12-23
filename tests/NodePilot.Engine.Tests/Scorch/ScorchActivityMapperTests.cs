@@ -466,6 +466,161 @@ public class ScorchActivityMapperTests
         result.Config["cronExpression"].Should().Be("0 0 * * * ?");
     }
 
+    private static string Filters(params (string Field, string Test, string Value)[] filters) =>
+        new XElement("ItemRoot", filters.Select(filter => new XElement("Entry",
+            new XElement("FieldId", $@"\`~F/{filter.Field}\`~F/"),
+            new XElement("Test", filter.Test),
+            new XElement("FilterValue", filter.Value)))).ToString();
+
+    [Theory]
+    [InlineData("matches pattern", "*.csv", "*.csv")]
+    [InlineData("equals", "orders.csv", "orders.csv")]
+    [InlineData("contains", "order", "*order*")]
+    [InlineData("starts with", "order", "order*")]
+    [InlineData("ends with", ".csv", "*.csv")]
+    public void Map_MonitorFile_FileNameFilter_BecomesThePattern(string test, string value, string expected)
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor File"), new()
+        {
+            ["Path"] = @"C:\Inbox",
+            ["Filters"] = Filters(("FileName", test, value)),
+            ["NotifyIfCreated"] = "True",
+        });
+
+        result.Config["filter"].Should().Be(expected);
+        result.Disabled.Should().BeFalse();
+        result.Note.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("FileName", "does not contain", "tmp")]
+    [InlineData("FileSize", "greater than", "1024")]
+    [InlineData("FileName", "contains", "a*b")]
+    public void Map_MonitorFile_FilterWithoutCounterpart_ImportsTheTriggerDisabled(string field, string test, string value)
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor File"), new()
+        {
+            ["Path"] = @"C:\Inbox",
+            ["Filters"] = Filters((field, test, value)),
+            ["NotifyIfCreated"] = "True",
+        });
+
+        result.ActivityType.Should().Be("fileWatcherTrigger");
+        result.Disabled.Should().BeTrue();
+        result.Note.Should().Contain(field).And.Contain(test).And.Contain(value).And.Contain("disabled");
+    }
+
+    [Fact]
+    public void Map_MonitorFile_SecondFilter_KeepsTheFirstAndImportsTheTriggerDisabled()
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor File"), new()
+        {
+            ["Path"] = @"C:\Inbox",
+            ["Filters"] = Filters(("FileName", "matches pattern", "*.csv"), ("FileName", "starts with", "order")),
+            ["NotifyIfCreated"] = "True",
+        });
+
+        result.Config["filter"].Should().Be("*.csv");
+        result.Disabled.Should().BeTrue();
+        result.Note.Should().Contain("starts with 'order'").And.NotContain("*.csv");
+    }
+
+    [Theory]
+    [InlineData("NotifyIfCreated", "created")]
+    [InlineData("NotifyIfCreated,NotifyIfChanged", "any")]
+    public void Map_MonitorFile_FileEvents_KeepTheTriggerActive(string events, string watchType)
+    {
+        var props = events.Split(',').ToDictionary(key => key, _ => "True");
+        props["Path"] = @"C:\Inbox";
+
+        var result = ScorchActivityMapper.Map(Obj("Monitor File"), props);
+
+        result.Disabled.Should().BeFalse();
+        result.Config["watchType"].Should().Be(watchType);
+        if (watchType == "any") result.Note.Should().Contain("single watchType");
+    }
+
+    [Theory]
+    [InlineData("<ItemRoot><Entry>")]
+    [InlineData("<ItemRoot><Entry><Name>*.csv</Name></Entry></ItemRoot>")]
+    public void Map_MonitorFile_UnreadableFilters_ImportsTheTriggerDisabled(string filters)
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor File"), new()
+        {
+            ["Path"] = @"C:\Inbox",
+            ["Filters"] = filters,
+        });
+
+        result.Config["filter"].Should().Be("*");
+        result.Disabled.Should().BeTrue();
+        result.Note.Should().Contain("could not be read");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("NotifyIfCreated", false)]
+    public void Map_MonitorFolder_WithoutAFileEvent_ImportsTheTriggerDisabled(string? fileEvent, bool disabled)
+    {
+        var props = new Dictionary<string, string> { ["Path"] = @"C:\Inbox" };
+        if (fileEvent is not null) props[fileEvent] = "True";
+
+        var result = ScorchActivityMapper.Map(Obj("Monitor Folder"), props);
+
+        result.ActivityType.Should().Be("fileWatcherTrigger");
+        result.Disabled.Should().Be(disabled);
+        if (disabled) result.Note.Should().Contain("number of files or total size");
+    }
+
+    [Fact]
+    public void Map_MonitorEventLog_TranslatesEveryFilter()
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor Event Log"), new()
+        {
+            ["LogName"] = "System",
+            ["Filters"] = Filters(("EventID", "equals", "7036"), ("Source", "equals", "Service Control Manager"),
+                ("Type", "equals", "Error"), ("Description", "contains", "stopped (1)")),
+        });
+
+        result.Disabled.Should().BeFalse();
+        result.Config["eventId"].Should().Be(7036L);
+        result.Config["source"].Should().Be("Service Control Manager");
+        result.Config["entryType"].Should().Be("Error");
+        result.Config["messagePattern"].Should().Be(@"stopped\ \(1\)");
+        var settings = NodePilot.Core.Triggers.EventLogTriggerSettings.Parse(
+            System.Text.Json.JsonSerializer.SerializeToElement(result.Config));
+        settings.EventId.Should().Be(7036L);
+    }
+
+    [Theory]
+    [InlineData("EventID", "does not equal", "7036")]
+    [InlineData("EventID", "greater than", "100")]
+    [InlineData("Computer", "equals", "SRV01")]
+    [InlineData("Type", "equals", "Strange")]
+    public void Map_MonitorEventLog_FilterWithoutCounterpart_ImportsTheTriggerDisabled(string field, string test, string value)
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor Event Log"), new()
+        {
+            ["LogName"] = "System",
+            ["Filters"] = Filters((field, test, value)),
+        });
+
+        result.Disabled.Should().BeTrue();
+        result.Note.Should().Contain(field).And.Contain(value);
+    }
+
+    [Fact]
+    public void Map_MonitorEventLog_PlainProperties_StayAnActiveTrigger()
+    {
+        var result = ScorchActivityMapper.Map(Obj("Monitor Event Log"), new()
+        {
+            ["LogName"] = "System", ["Source"] = "MyApp", ["EntryType"] = "Warning", ["EventID"] = "42",
+        });
+
+        result.Disabled.Should().BeFalse();
+        result.Config["eventId"].Should().Be(42L);
+        result.Config["source"].Should().Be("MyApp");
+    }
+
     [Fact]
     public void Map_MonitorFile_ResolvesWatchType()
     {

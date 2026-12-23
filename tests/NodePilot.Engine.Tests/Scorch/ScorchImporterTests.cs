@@ -400,6 +400,29 @@ public class ScorchImporterTests
     }
 
     [Fact]
+    public void Parse_MonitorWithUnsupportedCondition_StaysTheOnlyTriggerAndIsDisabled()
+    {
+        var monitor = Guid.NewGuid();
+        var step = Guid.NewGuid();
+        var xml = BuildExport(PolicyWith("RB",
+            objects: new[]
+            {
+                ActivityXml(monitor, "Watch", "Monitor Folder", props: new[] { ("Path", @"C:\Inbox") }),
+                ActivityXml(step, "Work", "Run .Net Script", props: new[] { ("ScriptBody", "x") }),
+                LinkXml(Guid.NewGuid(), monitor, step),
+            }));
+
+        var result = Importer.Parse(xml);
+
+        var nodes = JsonSerializer.Deserialize<JsonElement>(result.Workflows[0].DefinitionJson)
+            .GetProperty("nodes").EnumerateArray().Select(node => node.GetProperty("data")).ToList();
+        nodes.Should().HaveCount(2, "a manual trigger would only start the disabled monitor");
+        var trigger = nodes.Single(data => data.GetProperty("activityType").GetString() == "fileWatcherTrigger");
+        trigger.GetProperty("disabled").GetBoolean().Should().BeTrue();
+        result.Warnings.Should().Contain(warning => warning.Contains("'Watch'") && warning.Contains("imported disabled"));
+    }
+
+    [Fact]
     public void Parse_DisabledLink_SurfacesDisabledFlagOnEdge()
     {
         var srcId = Guid.NewGuid();
