@@ -136,6 +136,34 @@ public sealed class BuildScriptTests : IDisposable
         script.Should().Be("New-Service -Name 'MySvc' -BinaryPathName 'C:\\Tools\\my.exe' -StartupType Automatic");
     }
 
+    [Theory]
+    [InlineData(@"C:\Program Files\App\app.exe", @"""C:\Program Files\App\app.exe""")]
+    [InlineData(@"C:\Program Files\App\app.exe --mode run", @"""C:\Program Files\App\app.exe"" --mode run")]
+    [InlineData(@"C:\Program Files\App\APP.EXE -c ""C:\my data\a.json""", @"""C:\Program Files\App\APP.EXE"" -c ""C:\my data\a.json""")]
+    // Only the first .exe that ends a path part belongs to the executable.
+    [InlineData(@"C:\My Tools\host.exe C:\Other Tools\job.exe", @"""C:\My Tools\host.exe"" C:\Other Tools\job.exe")]
+    [InlineData(@"C:\My - Tools\a.exe", @"""C:\My - Tools\a.exe""")]
+    [InlineData(@"C:\My.exeTools\run me.exe", @"""C:\My.exeTools\run me.exe""")]
+    // Unchanged: the .exe belongs to an argument of a program written without one.
+    [InlineData(@"C:\nssm\nssm run C:\app\job.exe", @"C:\nssm\nssm run C:\app\job.exe")]
+    [InlineData(@"C:\Windows\System32\cmd /c start job.exe", @"C:\Windows\System32\cmd /c start job.exe")]
+    [InlineData(@"C:\Tools\host -f \\srv\share\job.exe", @"C:\Tools\host -f \\srv\share\job.exe")]
+    // Unchanged: no space in the path, already quoted, or no .exe.
+    [InlineData(@"C:\Tools\my.exe", @"C:\Tools\my.exe")]
+    [InlineData(@"C:\Tools\my.exe --name ""a b""", @"C:\Tools\my.exe --name ""a b""")]
+    [InlineData(@"""C:\Program Files\App\app.exe"" --mode run", @"""C:\Program Files\App\app.exe"" --mode run")]
+    [InlineData(@"C:\Program Files\App\driver.sys", @"C:\Program Files\App\driver.sys")]
+    public async Task ServiceManagement_Create_QuotesAnUnquotedPathWithSpaces(string binaryPath, string expected)
+    {
+        var activity = new ServiceManagementActivity(_sessionFactory.Object, _credentialStore.Object, _db, _engineFactory, _configuration);
+        var config = ParseConfig(System.Text.Json.JsonSerializer.Serialize(
+            new { serviceName = "MySvc", action = "create", binaryPath }));
+
+        var script = await ExecuteAndCaptureScript(activity, config);
+
+        script.Should().Be($"New-Service -Name 'MySvc' -BinaryPathName '{expected}' -StartupType Automatic");
+    }
+
     [Fact]
     public async Task ServiceManagement_Create_FullArgs_IncludesDisplayNameAndDescription()
     {
