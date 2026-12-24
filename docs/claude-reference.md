@@ -89,7 +89,8 @@ The fileWatcher filter defaults are spelled `*.*` and `*`; both match every file
 Trigger liveness: on every scan the orchestrator reads each source's in-memory `Health`.
 An unhealthy source is evicted and registered again; failed registrations retry with
 a backoff that doubles up to 5 minutes. The `trigger-unhealthy` system alert reports
-triggers stuck in that state.
+triggers stuck in that state, and also a registered `databaseTrigger` whose last two or
+more polls failed; such a source keeps polling and is not re-created.
 
 Event data appears under `manual.*` and as parameters of the trigger.
 `databaseTrigger` reacts to a change of the sentinel value. The trigger scan runs
