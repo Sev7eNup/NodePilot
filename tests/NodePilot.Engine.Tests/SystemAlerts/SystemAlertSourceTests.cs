@@ -187,6 +187,33 @@ public class SystemAlertSourceTests
         ((long)single.Fields["staleSeconds"]!).Should().BeGreaterThan(250);
     }
 
+    [Theory]
+    [InlineData(30, 170, false)]        // fast service, short delay
+    [InlineData(30, 200, true)]         // fast service, no longer reporting
+    [InlineData(3600, 3500, false)]     // hourly retention between two reports
+    [InlineData(3600, 10_700, false)]
+    [InlineData(3600, 10_900, true)]
+    [InlineData(86_400, 80_000, false)] // daily retention between two reports
+    [InlineData(86_400, 260_000, true)]
+    public async Task ServiceStaleSource_Preset_ComparesWithTheExpectedInterval(
+        int expectedIntervalSeconds, int heartbeatAgeSeconds, bool expectedMatch)
+    {
+        await using var db = TestDbFactory.Create();
+        db.SystemHealth.Add(new SystemHealthHeartbeat
+        {
+            ServiceName = "Service",
+            LastHeartbeatAt = DateTime.UtcNow.AddSeconds(-heartbeatAgeSeconds),
+            ExpectedIntervalSeconds = expectedIntervalSeconds,
+        });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var source = new ServiceStaleSource();
+
+        var observation = (await source.ObserveAsync(db, SystemAlertQuery.Empty, TestContext.Current.CancellationToken)).Single();
+
+        SystemAlertEvaluator.Matches(source.Describe().Presets.Single().ConditionJson, SystemAlertEvaluator.FieldMap(observation))
+            .Should().Be(expectedMatch);
+    }
+
     // ---- newer sources: stuck / workflow-health / alert-delivery-failed / schedule-missed ----
 
     [Fact]
