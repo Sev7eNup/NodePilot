@@ -108,6 +108,9 @@ internal sealed class StringCatalog
     public string ConfigurationUnusable(string error) => Text(
         $"Konfiguration nicht verwendbar: {error}",
         $"Configuration unusable: {error}");
+    public string NodePilotSwitchUnavailable(string error) => Text(
+        $"Wechsel zu NodePilot nicht möglich: {error}",
+        $"Switch to NodePilot unavailable: {error}");
     public string ErrorTitle => Text("Wechsel fehlgeschlagen", "Switch failed");
     public string ErrorMessage(string error) => Text(
         $"Der Wechsel wurde abgebrochen. Bei einem Fehler nach Beginn des Dienstwechsels werden alle erreichbaren verwalteten Dienste gestoppt und auf manuellen Start gesetzt. Ein Fehler in der Vorprüfung verändert keine Dienste.\n\n{error}",

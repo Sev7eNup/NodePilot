@@ -130,7 +130,8 @@ marker `HKLM\SOFTWARE\NodePilot\Server` (`InstallPath` plus `tools\np`) and then
 PATH; a configured value wins and stays relative to the configuration file. Only the machine PATH
 counts, not the PATH of the elevated session, which also contains the approving administrator's
 user PATH; relative entries are skipped. The template ships without a `cliPath` because a relative
-path only points at the installation while the configuration sits inside it.
+path only points at the installation while the configuration sits inside it. When no `np.exe` is
+found, only the switch to NodePilot is unavailable; the way back to System Center does not use it.
 
 Whichever `np.exe` is used, it and its folder must meet the same rule as the machine-wide
 configuration (owned by Administrators or SYSTEM, writable by nobody else) and must be on a local

@@ -131,12 +131,13 @@ internal sealed class NoOpWorkloadReconciler : IWorkloadReconciler
 internal sealed class FakeConfigurationProbe : ISwitcherConfigurationProbe
 {
     public string? Error { get; set; }
+    public string? NodePilotError { get; set; }
     public int Calls { get; private set; }
 
-    public string? Probe()
+    public SwitcherConfigurationStatus Probe()
     {
         Calls++;
-        return Error;
+        return new SwitcherConfigurationStatus(Error, NodePilotError);
     }
 }
 

@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.IO;
 
 namespace NodePilot.Switcher.Configuration;
@@ -20,7 +21,15 @@ internal sealed record NodePilotWorkloadConfiguration(
     string Profile = "default",
     string? ServerUrl = null,
     int CommandTimeoutSeconds = 30,
-    string? SwitcherKeyPath = null);
+    string? SwitcherKeyPath = null)
+{
+    /// <summary>
+    /// Why no np.exe was found, or null. Only the switch to NodePilot runs np.exe, so this does not
+    /// make the configuration unusable for the way back to System Center.
+    /// </summary>
+    [JsonIgnore]
+    public string? CliError { get; init; }
+}
 
 internal sealed record ScorchWorkloadConfiguration(
     string RunbookAllowListPath,
@@ -113,12 +122,14 @@ internal sealed class SwitcherConfigurationLoader
             throw new InvalidOperationException("Switcher configuration must contain nodePilot and systemCenterOrchestrator sections.");
 
         var directory = Path.GetDirectoryName(path)!;
+        var (cliPath, cliError) = ResolveCliPath(value.NodePilot.CliPath, directory);
         value = value with
         {
             NodePilot = value.NodePilot with
             {
                 WorkflowAllowListPath = ResolveAllowListPath(value.NodePilot.WorkflowAllowListPath, "NodePilot workflow allowlist"),
-                CliPath = ResolveCliPath(value.NodePilot.CliPath, directory),
+                CliPath = cliPath,
+                CliError = cliError,
             },
             SystemCenterOrchestrator = value.SystemCenterOrchestrator with
             {
@@ -172,15 +183,15 @@ internal sealed class SwitcherConfigurationLoader
     /// Configured path wins and stays relative to the configuration file; an empty value falls
     /// back to the machine's NodePilot installation.
     /// </summary>
-    private string ResolveCliPath(string configured, string configurationDirectory)
+    private (string Path, string? Error) ResolveCliPath(string configured, string configurationDirectory)
     {
         if (!string.IsNullOrWhiteSpace(configured))
-            return Path.GetFullPath(configured, configurationDirectory);
+            return (Path.GetFullPath(configured, configurationDirectory), null);
 
         var candidates = _cliCandidates().ToArray();
-        return candidates.FirstOrDefault(File.Exists)
-            ?? throw new InvalidOperationException(
-                "NodePilot CLI not found and no cliPath configured. Checked: "
+        return candidates.FirstOrDefault(File.Exists) is { } found
+            ? (found, null)
+            : (string.Empty, "NodePilot CLI not found and no cliPath configured. Checked: "
                 + (candidates.Length == 0 ? "(no installation found)" : string.Join(", ", candidates)));
     }
 
@@ -313,6 +324,8 @@ internal static class SwitcherConfigurationValidator
 
     public static void ValidateNodePilot(NodePilotWorkloadConfiguration value)
     {
+        if (value.CliError is not null)
+            throw new InvalidOperationException(value.CliError);
         if (!File.Exists(value.CliPath))
             throw new InvalidOperationException($"NodePilot CLI not found: {value.CliPath}");
         // np.exe runs elevated, so neither it nor its folder may be replaceable by a standard user.

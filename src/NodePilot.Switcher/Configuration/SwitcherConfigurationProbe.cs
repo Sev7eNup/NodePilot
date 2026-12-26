@@ -1,9 +1,12 @@
 namespace NodePilot.Switcher.Configuration;
 
+/// <param name="Error">Why the configuration is unusable for either direction, or null.</param>
+/// <param name="NodePilotError">Why only the switch to NodePilot is unavailable, or null.</param>
+internal sealed record SwitcherConfigurationStatus(string? Error, string? NodePilotError = null);
+
 internal interface ISwitcherConfigurationProbe
 {
-    /// <summary>Returns why the configuration is unusable, or null when it loads.</summary>
-    string? Probe();
+    SwitcherConfigurationStatus Probe();
 }
 
 /// <summary>
@@ -16,17 +19,16 @@ internal sealed class SwitcherConfigurationProbe : ISwitcherConfigurationProbe
 
     public SwitcherConfigurationProbe(SwitcherConfigurationLoader loader) => _loader = loader;
 
-    public string? Probe()
+    public SwitcherConfigurationStatus Probe()
     {
         try
         {
-            _loader.Load();
-            return null;
+            return new SwitcherConfigurationStatus(null, _loader.Load().NodePilot.CliError);
         }
         catch (Exception exception)
         {
             // Any failure to read the file is a configuration fault the operator has to see.
-            return exception.Message;
+            return new SwitcherConfigurationStatus(exception.Message);
         }
     }
 }

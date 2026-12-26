@@ -272,16 +272,17 @@ public sealed class SwitcherConfigurationLoaderTests : IDisposable
     }
 
     [Fact]
-    public void Load_WithoutCliPathAndWithoutAnInstallationNamesTheCandidates()
+    public void Load_WithoutCliPathAndWithoutAnInstallationFailsOnlyTheNodePilotValidation()
     {
         var candidate = Path.Combine(_directory, "absent-np.exe");
         var config = Path.Combine(_directory, "custom.json");
         WriteValidConfiguration(config, cliPath: null);
 
-        var action = new SwitcherConfigurationLoader(
-            ["switcher.exe", "--config", config], _directory, _directory, () => [candidate]).Load;
+        var loaded = new SwitcherConfigurationLoader(
+            ["switcher.exe", "--config", config], _directory, _directory, () => [candidate]).Load();
+        var validateNodePilot = () => SwitcherConfigurationValidator.ValidateNodePilot(loaded.NodePilot);
 
-        action.Should().Throw<InvalidOperationException>()
+        validateNodePilot.Should().Throw<InvalidOperationException>()
             .Which.Message.Should().Contain("NodePilot CLI not found").And.Contain(candidate);
     }
 
