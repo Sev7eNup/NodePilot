@@ -38,7 +38,10 @@ public interface IAuditWriter
     /// credential bodies) in here; it is readable by every user with the Audit role. The
     /// implementation runs it through the redactor and caps it at 4 KiB.
     /// </param>
-    /// <param name="ct">Cancellation token; honored by the underlying SaveChangesAsync.</param>
+    /// <param name="ct">
+    /// Accepted for call-site symmetry. The HTTP implementation does not pass it to the save: the
+    /// change is already committed, so a disconnected client must not cost the audit row.
+    /// </param>
     Task LogAsync(
         string action,
         string? resourceType = null,

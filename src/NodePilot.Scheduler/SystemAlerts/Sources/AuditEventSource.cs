@@ -45,11 +45,11 @@ public sealed class AuditEventSource : ISystemAlertSource
     /// Housekeeping codes skipped when <c>actions</c> is empty: <c>CREDENTIAL_DECRYPTED</c> is
     /// written for every
     /// step that resolves a credential, <c>TOKEN_REFRESHED</c> for every session rotation — volume,
-    /// not signal,
-    /// and either would crowd the cap. Naming one explicitly in <c>actions</c> includes it.
+    /// not signal. <c>WORKFLOW_STEP_TEST_ATTEMPTED</c> would report every step test twice, next to
+    /// its <c>WORKFLOW_STEP_TESTED</c> row. Naming one explicitly in <c>actions</c> includes it.
     /// </summary>
     public static readonly IReadOnlyList<string> DefaultExcludedActions =
-        [AuditActions.CredentialDecrypted, AuditActions.TokenRefreshed];
+        [AuditActions.CredentialDecrypted, AuditActions.TokenRefreshed, AuditActions.WorkflowStepTestAttempted];
 
     public string SourceId => "audit-event";
 

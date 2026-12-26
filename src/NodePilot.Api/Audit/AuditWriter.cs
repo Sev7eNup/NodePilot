@@ -54,7 +54,9 @@ public class AuditWriter : IAuditWriter
             var entry = _stager.Build(action, actor, resourceType, resourceId, details);
 
             _db.AuditLog.Add(entry);
-            await _db.SaveChangesAsync(ct);
+            // The audited change is already committed, so the row is written even when the
+            // client has disconnected.
+            await _db.SaveChangesAsync(CancellationToken.None);
             NodePilot.Engine.EngineMetrics.AuditWrites.Add(1,
                 new KeyValuePair<string, object?>("result", "success"));
 

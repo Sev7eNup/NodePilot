@@ -41,6 +41,14 @@ public class AuditWriterTests
     }
 
     [Fact]
+    public async Task LogAsync_CancelledToken_StillPersistsEntry()
+    {
+        var (writer, db) = Create("testuser");
+        await writer.LogAsync("WORKFLOW_CREATED", "Workflow", Guid.NewGuid(), null, new CancellationToken(canceled: true));
+        db.AuditLog.Should().ContainSingle(e => e.Action == "WORKFLOW_CREATED");
+    }
+
+    [Fact]
     public async Task LogAsync_SetsAction_ResourceType_ResourceId()
     {
         var (writer, db) = Create();
