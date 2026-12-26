@@ -82,6 +82,9 @@ Was die Übersetzung leistet:
   gekürzt, und ein Baum tiefer als NodePilots fünf Ebenen wird in die tiefste passende Ebene
   gefaltet — die letzten beiden Fälle werden gemeldet. Zusätzliche Rechte braucht das nicht: alles
   Erzeugte liegt unter dem Ziel, für das ohnehin Schreibrecht nötig ist, und erbt dessen Zugriff.
+- **Namen globaler Variablen** — `{{globals.NAME}}` akzeptiert ASCII-Buchstaben, Ziffern, `_` und
+  `-`. Andere Namen werden umgewandelt (`Größe` wird zu `Groesse`), bleiben innerhalb der Datei
+  eindeutig und werden gemeldet. Die Referenzen in den importierten Runbooks nutzen den neuen Namen.
 - **Layout** — der Graph behält seine eigene Anordnung. SCOrch-Koordinaten lassen sich nicht
   wörtlich übernehmen (dort kleine Icons, hier Karten), deshalb wird der gesamte Graph
   gleichmäßig skaliert, bis die Karten passen — eine Ähnlichkeitsabbildung, das Bild bleibt also

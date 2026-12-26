@@ -188,6 +188,8 @@ Large XML files need considerably more memory while parsing than their file size
 Missing values mean no limit; unusable values produce a warning.
 Runbooks without a trigger get a manual trigger. Target names are resolved through
 the MachineResolver. Connection strings are not carried over.
+Global variable names are converted to the ASCII grammar of `{{globals.NAME}}` (`Größe` becomes
+`Groesse`), unique within the file, with a warning per rename.
 A monitor whose conditions cannot all be mapped is imported as a disabled trigger with a warning.
 
 The import must preserve execution intent and data flow. Report semantics that

@@ -78,6 +78,9 @@ What the translation does:
   NodePilot's five levels is merged into the deepest level that fits — the last two are reported.
   Creating them needs no permission beyond the edit rights on the destination you already need,
   since every new folder sits underneath it and inherits its access.
+- **Global variable names** — `{{globals.NAME}}` accepts ASCII letters, digits, `_` and `-`. Other
+  names are converted (`Größe` becomes `Groesse`), stay unique within the file and are reported. The
+  references in the imported runbooks use the new name.
 - **Layout** — the graph keeps its own arrangement. SCOrch's coordinates cannot be copied verbatim
   (it draws small icons, NodePilot draws cards), so the whole graph is scaled uniformly until the
   cards fit — a similarity transform, so the picture is the author's, just larger. Links are then
