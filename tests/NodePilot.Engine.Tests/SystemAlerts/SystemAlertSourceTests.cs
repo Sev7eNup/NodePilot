@@ -1,6 +1,7 @@
 using FluentAssertions;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Models;
+using NodePilot.Core.WorkflowDefinitions;
 using NodePilot.Scheduler.SystemAlerts;
 using NodePilot.Scheduler.SystemAlerts.Sources;
 using NodePilot.TestCommons;
@@ -285,6 +286,61 @@ public class SystemAlertSourceTests
 
         var observations = await new ScheduleMissedSource().ObserveAsync(db, SystemAlertQuery.Empty, CancellationToken.None);
         observations.Should().ContainSingle().Which.Fields["missed"].Should().Be(expectedMissed);
+    }
+
+    [Theory]
+    [InlineData("stopped", true)]
+    [InlineData("current", false)]          // fired, suppressed by maintenance, or just (re)started
+    [InlineData("other-configuration", false)]
+    [InlineData("unreadable", false)]
+    [InlineData("none", false)]
+    public async Task ScheduleMissedSource_SecondSchedule_IsJudgedByItsOwnCheckpoint(
+        string hourlyCheckpoint, bool expectedMissed)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var db = TestDbFactory.Create();
+        var wf = Wf(Guid.NewGuid(), "two schedules");
+        wf.DefinitionJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            nodes = new[] { ScheduleNode("every-minute", "0 * * * * ?"), ScheduleNode("hourly", "0 0 * * * ?") },
+            edges = Array.Empty<object>(),
+        });
+        WorkflowDefinitionDocument.TryParse(wf.DefinitionJson, out var definition).Should().BeTrue();
+        var hashes = definition!.TriggerDescriptors.ToDictionary(t => t.NodeId, t => t.Hash);
+        db.Workflows.Add(wf);
+        // The frequent schedule works, so the workflow has a recent scheduled run in every case.
+        var execution = Exec(wf.Id, ExecutionStatus.Succeeded, DateTime.UtcNow.AddMinutes(-1));
+        execution.TriggeredBy = "scheduleTrigger";
+        db.WorkflowExecutions.Add(execution);
+        db.TriggerDeliveryCheckpoints.Add(Checkpoint("every-minute", hashes["every-minute"], DateTimeOffset.UtcNow.ToString("O")));
+        if (hourlyCheckpoint != "none")
+            db.TriggerDeliveryCheckpoints.Add(Checkpoint(
+                "hourly",
+                hourlyCheckpoint == "other-configuration" ? "other" : hashes["hourly"],
+                hourlyCheckpoint switch
+                {
+                    "current" => DateTimeOffset.UtcNow.ToString("O"),
+                    "unreadable" => "not a timestamp",
+                    _ => DateTimeOffset.UtcNow.AddHours(-3).ToString("O"),
+                }));
+        await db.SaveChangesAsync(ct);
+
+        var observations = await new ScheduleMissedSource().ObserveAsync(db, SystemAlertQuery.Empty, ct);
+
+        observations.Should().HaveCount(2);
+        observations.Single(o => o.InstanceKey.EndsWith(":every-minute", StringComparison.Ordinal)).Fields["missed"].Should().Be(false);
+        observations.Single(o => o.InstanceKey.EndsWith(":hourly", StringComparison.Ordinal)).Fields["missed"].Should().Be(expectedMissed);
+
+        static object ScheduleNode(string id, string cronExpression) => new
+        {
+            id, type = "activity", data = new { activityType = "scheduleTrigger", config = new { cronExpression } },
+        };
+
+        TriggerDeliveryCheckpoint Checkpoint(string nodeId, string hash, string position) => new()
+        {
+            WorkflowId = wf.Id, TriggerNodeId = nodeId, TriggerType = "scheduleTrigger",
+            ConfigurationHash = hash, Position = position, Version = "v",
+        };
     }
 
     [Theory]

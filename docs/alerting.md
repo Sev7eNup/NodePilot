@@ -250,6 +250,10 @@ explains it. A `fileWatcherTrigger` whose first directory scan is still running 
 > available and healthy: its complete snapshot ends prior trigger-failure episodes so a later
 > failure can alert again. Single-node deployments always own this registry.
 
+`schedule-missed` judges every `scheduleTrigger` node on its own: a run started by one schedule of a
+workflow does not hide that another one stopped firing. Fires skipped while the service was down are
+not replayed, and are reported only as long as the workflow had no scheduled run since.
+
 `audit-event` makes the audit log alertable in-product — before it, a failed login, a lockout, a
 break-glass sign-in or a role change reached an operator only through the ECS-JSON SIEM stream, an OTLP
 collector, or the aggregate `nodepilot_auth_*` Prometheus counters (which cannot say *who*). It is the
