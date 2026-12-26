@@ -1,6 +1,8 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using NodePilot.Core.Enums;
 using NodePilot.Core.Models;
+using NodePilot.Core.WorkflowDefinitions;
 using NodePilot.Data;
 using NodePilot.Scheduler.Gauge;
 using Quartz;
@@ -14,7 +16,8 @@ namespace NodePilot.Scheduler.SystemAlerts.Sources;
 /// reconstructs
 /// the last expected Quartz (the cron-scheduling library NodePilot uses) fire within a lookback
 /// window and checks
-/// whether a schedule-triggered execution was actually created; exposes <c>missed</c> (bool) and
+/// whether a schedule-triggered execution was actually created and whether this node's own delivery
+/// checkpoint reached that fire; exposes <c>missed</c> (bool) and
 /// <c>minutesLate</c>. Keyed per (workflow, node). The <c>graceMinutes</c> parameter debounces the
 /// "just fired,
 /// execution not visible yet" race.
@@ -24,6 +27,7 @@ public sealed class ScheduleMissedSource : ISystemAlertSource
     private const int DefaultGraceMinutes = 5;
     private const int LookbackHours = 48;
     private const int ExecutionSlackSeconds = 30;
+    private const string ScheduleTriggerType = "scheduleTrigger";
 
     public string SourceId => "schedule-missed";
 
@@ -48,6 +52,9 @@ public sealed class ScheduleMissedSource : ISystemAlertSource
         var now = DateTimeOffset.UtcNow;
 
         var workflows = await ScheduledWorkflowSignalHelpers.LoadEnabledScheduledWorkflowsAsync(db, ct);
+        var checkpoints = await db.TriggerDeliveryCheckpoints.AsNoTracking()
+            .Where(c => c.TriggerType == ScheduleTriggerType)
+            .ToDictionaryAsync(c => (c.WorkflowId, c.TriggerNodeId), ct);
         var observations = new List<SystemAlertObservation>();
 
         foreach (var wf in workflows)
@@ -73,9 +80,13 @@ public sealed class ScheduleMissedSource : ISystemAlertSource
                 {
                     var expectedUtc = expected.Value.UtcDateTime;
                     var hasExecution = await db.WorkflowExecutions.AsNoTracking()
-                        .AnyAsync(e => e.WorkflowId == wf.Id && e.TriggeredBy == "scheduleTrigger"
+                        .AnyAsync(e => e.WorkflowId == wf.Id && e.TriggeredBy == ScheduleTriggerType
                             && e.StartedAt >= expectedUtc - slack && e.StartedAt <= now.UtcDateTime, ct);
-                    missed = expected.Value.Add(grace) < now && !hasExecution;
+                    // An execution does not name its trigger node, so with several schedules it can
+                    // belong to another one. The checkpoint belongs to this node.
+                    var passedOver = checkpoints.TryGetValue((wf.Id, trigger.NodeId), out var checkpoint)
+                        && StoppedBefore(checkpoint, trigger, expected.Value - slack);
+                    missed = expected.Value.Add(grace) < now && (!hasExecution || passedOver);
                     minutesLate = missed ? Math.Max(0, (long)(now - expected.Value).TotalMinutes) : 0;
                 }
 
@@ -90,6 +101,18 @@ public sealed class ScheduleMissedSource : ISystemAlertSource
         }
         return observations;
     }
+
+    /// <summary>
+    /// True when the node's last handled fire is older than <paramref name="due"/>. The checkpoint
+    /// also moves when a fire is suppressed or the trigger is (re)started, so neither counts as
+    /// missed. A checkpoint of an earlier configuration says nothing about the current schedule.
+    /// </summary>
+    private static bool StoppedBefore(
+        TriggerDeliveryCheckpoint checkpoint, WorkflowTriggerDescriptor trigger, DateTimeOffset due)
+        => string.Equals(checkpoint.ConfigurationHash, trigger.Hash, StringComparison.Ordinal)
+            && DateTimeOffset.TryParse(checkpoint.Position, CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind, out var position)
+            && position < due;
 
     internal static DateTimeOffset? PreviousFireBefore(CronExpression cron, DateTimeOffset start, DateTimeOffset end)
     {
