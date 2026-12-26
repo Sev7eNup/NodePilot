@@ -265,7 +265,7 @@ second event-style source after `execution-result` and follows the same stateles
 each pass reads the `AuditLog` rows of the last `lookbackSeconds` (default 300), one observation per
 row, `InstanceKey` = row id, `OccurredAt` = the row's timestamp, so the per-policy activation watermark
 and the delivery ledger keep a row from alerting twice. Fields: `action` (the `AuditActions` code — a
-free string, not an enum, so the 169 codes are not duplicated into the descriptor), `outcome`
+free string, not an enum, so the 170 codes are not duplicated into the descriptor), `outcome`
 (`success`/`failure`/`unknown`) and `category` (`iam`/`process`/`configuration`) via the same
 `AuditEventClassification` the SIEM forwarder uses, `username`, `ipAddress`, `resourceType`, and
 `details` — the write-side redacted details JSON, which lets a condition match what a code alone
@@ -279,8 +279,9 @@ force-unlock, backup restore, authentication-settings change). Scope is global o
 
 Two knobs bound the scan. `actions` (optional, comma-separated codes, case-insensitive) is applied in
 the query, not the condition, so non-matching rows never become observations; left empty it reads
-every code **except** `CREDENTIAL_DECRYPTED` (one per credential-resolving step) and `TOKEN_REFRESHED`
-(one per session rotation) — naming either explicitly includes it. `lookbackSeconds` is capped at
+every code **except** `CREDENTIAL_DECRYPTED` (one per credential-resolving step), `TOKEN_REFRESHED`
+(one per session rotation) and `WORKFLOW_STEP_TEST_ATTEMPTED` (written next to every
+`WORKFLOW_STEP_TESTED`) — naming one explicitly includes it. `lookbackSeconds` is capped at
 86 400 (a day), so one sample never reads more than a day of rows. There is deliberately **no per-pass
 row cap**: over a sliding window an oldest-first cap is a cliff, not a load guard — once rows arrive
 faster than the cap per 30-second dispatcher pass, a growing band of them ages past the prefix and out

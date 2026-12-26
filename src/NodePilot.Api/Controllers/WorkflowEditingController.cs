@@ -647,6 +647,19 @@ public class WorkflowEditingController : WorkflowsControllerBase
                 return lockDenied;
         }
 
+        // A step test leaves no execution record, so what runs is recorded before it runs and
+        // stays recorded when the client disconnects.
+        var subject = StepTester.DescribeSubject(workflow.DefinitionJson, stepId, configOverride, stepOverride);
+        await _audit.LogAsync(AuditActions.WorkflowStepTestAttempted, "Workflow", workflow.Id,
+            AuditDetails.Json(
+                ("stepId", stepId),
+                ("override", configOverride.HasValue || stepOverride.HasValue),
+                ("configSha256", subject?.ConfigSha256),
+                ("credentialId", subject?.CredentialId),
+                ("activityType", subject?.ActivityType),
+                ("target", subject?.Target)),
+            CancellationToken.None);
+
         var result = await _stepTester.TestStepAsync(
             workflowId, stepId,
             StepTestAuthorizationSnapshot.Capture(workflow),
@@ -656,7 +669,7 @@ public class WorkflowEditingController : WorkflowsControllerBase
             stepOverride);
         await _audit.LogAsync(AuditActions.WorkflowStepTested, "Workflow", workflow.Id,
             AuditDetails.Json(("stepId", stepId), ("success", result.Success), ("durationMs", result.DurationMs)),
-            ct);
+            CancellationToken.None);
         return Ok(new StepTestResponse(
             result.Success, result.Output, result.ErrorOutput,
             result.OutputParameters, result.DurationMs, result.ErrorMessage));

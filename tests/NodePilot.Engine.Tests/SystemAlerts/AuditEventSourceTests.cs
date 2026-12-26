@@ -208,14 +208,16 @@ public class AuditEventSourceTests
     {
         await using var db = TestDbFactory.Create();
         db.AuditLog.AddRange(
-            Row(AuditActions.CredentialDecrypted), Row(AuditActions.TokenRefreshed), Row(AuditActions.LoginSuccess));
+            Row(AuditActions.CredentialDecrypted), Row(AuditActions.TokenRefreshed),
+            Row(AuditActions.WorkflowStepTestAttempted), Row(AuditActions.LoginSuccess));
         await db.SaveChangesAsync();
 
         var byDefault = await Observe(db);
         byDefault.Select(o => (string)o.Fields["action"]!).Should().Equal("LOGIN_SUCCESS");
 
-        var explicitly = await Observe(db, Query(actions: "CREDENTIAL_DECRYPTED,TOKEN_REFRESHED"));
-        explicitly.Select(o => (string)o.Fields["action"]!).Should().BeEquivalentTo("CREDENTIAL_DECRYPTED", "TOKEN_REFRESHED");
+        var explicitly = await Observe(db, Query(actions: "CREDENTIAL_DECRYPTED,TOKEN_REFRESHED,WORKFLOW_STEP_TEST_ATTEMPTED"));
+        explicitly.Select(o => (string)o.Fields["action"]!).Should().BeEquivalentTo(
+            "CREDENTIAL_DECRYPTED", "TOKEN_REFRESHED", "WORKFLOW_STEP_TEST_ATTEMPTED");
     }
 
     [Fact]

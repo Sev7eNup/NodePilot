@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,6 +41,16 @@ public sealed record StepTestAuthorizationSnapshot(
         workflow.CheckedOutByUserId,
         workflow.CheckedOutAt);
 }
+
+/// <summary>
+/// What a step test is about to run, for the audit row. Holds a hash instead of the config,
+/// because the config can contain script text and secrets.
+/// </summary>
+public sealed record StepTestSubject(
+    string ActivityType,
+    string? Target,
+    string? CredentialId,
+    string ConfigSha256);
 
 public record StepTestResult(
     bool Success,
@@ -102,37 +113,9 @@ public class StepTester : IStepTester
         if (!WorkflowDefinitionDocument.TryParse(workflow.DefinitionJson, out var definition) || definition is null)
             return Fail("Invalid workflow definition JSON", sw);
 
-        var node = definition.FindNode(stepId);
+        var node = ResolveEffectiveNode(definition, stepId, configOverride, stepOverride, out var nodeError);
         if (node is null)
-            return Fail($"Step '{stepId}' not found in workflow", sw);
-
-        if (stepOverride is { } liveData)
-        {
-            if (!TryParseStepOverride(stepId, liveData, out var liveNode) || liveNode is null)
-                return Fail("Step override requires an activityType string, a config object and valid node fields", sw);
-            node = liveNode;
-        }
-        // Config overrides change only activity configuration. Target, credential and other
-        // node metadata come from the authorized persisted definition.
-        else if (configOverride is { ValueKind: JsonValueKind.Object } overrideElement)
-        {
-            node = new WorkflowNode
-            {
-                Id = node.Id,
-                Type = node.Type,
-                Data = new WorkflowNodeData
-                {
-                    Label = node.Data.Label,
-                    OutputVariable = node.Data.OutputVariable,
-                    TargetMachineRaw = node.Data.TargetMachineRaw,
-                    CredentialRaw = node.Data.CredentialRaw,
-                    Config = overrideElement.Clone(),
-                    Disabled = node.Data.Disabled,
-                    Breakpoint = node.Data.Breakpoint,
-                    BreakpointCondition = node.Data.BreakpointCondition,
-                }
-            };
-        }
+            return Fail(nodeError!, sw);
 
         if (node.Data.Disabled)
             return Fail("Step is disabled — enable it before testing", sw);
@@ -246,6 +229,71 @@ public class StepTester : IStepTester
             var redacted = _redactor.Redact(ex.Message);
             return new StepTestResult(false, null, redacted, [], sw.Elapsed.TotalMilliseconds, redacted);
         }
+    }
+
+    /// <summary>
+    /// Describes the node <see cref="TestStepAsync"/> would run for the same arguments, or null
+    /// when they do not resolve to a node and nothing can run.
+    /// </summary>
+    public static StepTestSubject? DescribeSubject(
+        string definitionJson, string stepId, JsonElement? configOverride, JsonElement? stepOverride)
+    {
+        if (!WorkflowDefinitionDocument.TryParse(definitionJson, out var definition) || definition is null
+            || ResolveEffectiveNode(definition, stepId, configOverride, stepOverride, out _) is not { } node)
+            return null;
+
+        var config = node.Data.Config.ValueKind == JsonValueKind.Undefined
+            ? []
+            : JsonSerializer.SerializeToUtf8Bytes(node.Data.Config);
+        return new StepTestSubject(
+            node.Type,
+            string.IsNullOrWhiteSpace(node.Data.TargetMachineRaw) ? null : node.Data.TargetMachineRaw,
+            string.IsNullOrWhiteSpace(node.Data.CredentialRaw) ? null : node.Data.CredentialRaw,
+            Convert.ToHexString(SHA256.HashData(config)).ToLowerInvariant());
+    }
+
+    /// <summary>The persisted node with the caller's unsaved editor state applied.</summary>
+    private static WorkflowNode? ResolveEffectiveNode(
+        WorkflowDefinitionDocument definition, string stepId,
+        JsonElement? configOverride, JsonElement? stepOverride, out string? error)
+    {
+        error = null;
+        var node = definition.FindNode(stepId);
+        if (node is null)
+        {
+            error = $"Step '{stepId}' not found in workflow";
+            return null;
+        }
+
+        if (stepOverride is { } liveData)
+        {
+            if (TryParseStepOverride(stepId, liveData, out var liveNode) && liveNode is not null)
+                return liveNode;
+            error = "Step override requires an activityType string, a config object and valid node fields";
+            return null;
+        }
+
+        if (configOverride is not { ValueKind: JsonValueKind.Object } overrideElement)
+            return node;
+
+        // Config overrides change only activity configuration. Target, credential and other
+        // node metadata come from the authorized persisted definition.
+        return new WorkflowNode
+        {
+            Id = node.Id,
+            Type = node.Type,
+            Data = new WorkflowNodeData
+            {
+                Label = node.Data.Label,
+                OutputVariable = node.Data.OutputVariable,
+                TargetMachineRaw = node.Data.TargetMachineRaw,
+                CredentialRaw = node.Data.CredentialRaw,
+                Config = overrideElement.Clone(),
+                Disabled = node.Data.Disabled,
+                Breakpoint = node.Data.Breakpoint,
+                BreakpointCondition = node.Data.BreakpointCondition,
+            }
+        };
     }
 
     private static StepTestResult Fail(string msg, System.Diagnostics.Stopwatch sw)

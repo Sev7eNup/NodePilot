@@ -74,6 +74,29 @@ public class StepTesterTests
     }
 
     [Fact]
+    public void DescribeSubject_ConfigOverride_ChangesOnlyTheConfigHash()
+    {
+        const string definition = """
+            {"nodes":[{"id":"step-a","type":"activity","data":{"activityType":"delay",
+            "targetMachineId":"srv-01","credentialId":"{{globals.cred}}","config":{"seconds":99}}}],"edges":[]}
+            """;
+
+        var persisted = StepTester.DescribeSubject(definition, "step-a", null, null)!;
+        var overridden = StepTester.DescribeSubject(
+            definition, "step-a", JsonDocument.Parse("""{ "seconds": 0 }""").RootElement, null)!;
+
+        persisted.Should().BeEquivalentTo(new { ActivityType = "delay", Target = "srv-01", CredentialId = "{{globals.cred}}" });
+        overridden.Should().Be(persisted with { ConfigSha256 = overridden.ConfigSha256 });
+        overridden.ConfigSha256.Should().NotBe(persisted.ConfigSha256);
+    }
+
+    [Theory]
+    [InlineData("not json", "step-a")]
+    [InlineData("""{"nodes":[],"edges":[]}""", "step-a")]
+    public void DescribeSubject_NothingToRun_ReturnsNull(string definition, string stepId)
+        => StepTester.DescribeSubject(definition, stepId, null, null).Should().BeNull();
+
+    [Fact]
     public async Task TestStepAsync_NoOverride_UsesPersistedConfig()
     {
         using var db = TestDbFactory.Create();

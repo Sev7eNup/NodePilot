@@ -201,6 +201,7 @@ public static class AuditActions
     public const string WorkflowMoved = "WORKFLOW_MOVED";
     public const string WorkflowPublished = "WORKFLOW_PUBLISHED";
     public const string WorkflowRolledBack = "WORKFLOW_ROLLED_BACK";
+    public const string WorkflowStepTestAttempted = "WORKFLOW_STEP_TEST_ATTEMPTED";
     public const string WorkflowStepTested = "WORKFLOW_STEP_TESTED";
     public const string WorkflowUnlocked = "WORKFLOW_UNLOCKED";
     public const string WorkflowUpdated = "WORKFLOW_UPDATED";
