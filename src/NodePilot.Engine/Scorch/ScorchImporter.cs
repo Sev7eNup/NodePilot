@@ -176,8 +176,8 @@ public sealed class ScorchImporter
     /// <summary>
     /// Walks <c>&lt;GlobalSettings&gt;/&lt;Variables&gt;</c> and returns each SCOrch Variable
     /// object as a (GUID, info) pair. Variables with <c>Name</c> incompatible with NodePilot's
-    /// <c>[A-Za-z0-9_\-]{1,100}</c> grammar are sanitized (non-alphanumeric -> underscore) and
-    /// a warning is raised so the operator sees the rename.
+    /// <c>[A-Za-z0-9_\-]{1,100}</c> grammar are converted to a free valid name and a warning is
+    /// raised so the operator sees the rename.
     /// </summary>
     private static Dictionary<Guid, ScorchVariable> ExtractGlobalVariables(
         XElement root, ScorchImportResult result)
@@ -187,15 +187,27 @@ public sealed class ScorchImporter
         if (variables is null) return map;
 
         // Find every <Object> with ObjectTypeName="Variable" anywhere under <Variables>.
-        foreach (var obj in variables.Descendants("Object")
-                     .Where(o => o.Element("ObjectTypeName")?.Value == "Variable"))
+        var variableObjects = variables.Descendants("Object")
+            .Where(o => o.Element("ObjectTypeName")?.Value == "Variable")
+            .ToList();
+        // Names that need no conversion are taken first, so a converted name never displaces one.
+        var takenNames = variableObjects
+            .Select(o => o.Element("Name")?.Value?.Trim())
+            .OfType<string>()
+            .Where(n => n.Length > 0 && SanitizeVariableName(n) == n)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var obj in variableObjects)
         {
             if (!Guid.TryParse(obj.Element("UniqueID")?.Value, out var guid)) continue;
             var rawName = obj.Element("Name")?.Value?.Trim();
             if (string.IsNullOrEmpty(rawName)) continue;
             var name = SanitizeVariableName(rawName);
             if (name != rawName)
+            {
+                name = UniqueVariableName(name, takenNames);
                 result.Warnings.Add($"Variable '{rawName}' renamed to '{name}' (NodePilot grammar).");
+            }
 
             var value = obj.Element("Value")?.Value ?? "";
             var description = obj.Element("Description")?.Value;
@@ -315,13 +327,52 @@ public sealed class ScorchImporter
             .ToList();
     }
 
+    private const int MaxVariableNameLength = 100;
+
+    /// <summary>
+    /// Converts a name to the ASCII grammar of <c>{{globals.NAME}}</c>. German umlauts are spelled
+    /// out, other accented letters lose the accent, and everything else becomes an underscore.
+    /// </summary>
     private static string SanitizeVariableName(string raw)
     {
         var sb = new System.Text.StringBuilder(raw.Length);
-        foreach (var c in raw)
-            sb.Append((char.IsLetterOrDigit(c) || c is '_' or '-') ? c : '_');
+        foreach (var c in raw.Normalize(System.Text.NormalizationForm.FormC))
+        {
+            sb.Append(c switch
+            {
+                'ä' => "ae",
+                'ö' => "oe",
+                'ü' => "ue",
+                'Ä' => "Ae",
+                'Ö' => "Oe",
+                'Ü' => "Ue",
+                'ß' => "ss",
+                _ => ToAsciiNamePart(c),
+            });
+        }
         var sanitized = sb.ToString().Trim('_');
-        return string.IsNullOrEmpty(sanitized) ? "imported_variable" : sanitized[..Math.Min(100, sanitized.Length)];
+        return string.IsNullOrEmpty(sanitized)
+            ? "imported_variable"
+            : sanitized[..Math.Min(MaxVariableNameLength, sanitized.Length)];
+    }
+
+    private static string ToAsciiNamePart(char c)
+    {
+        if (char.IsSurrogate(c)) return "_";
+        var baseChar = c.ToString().Normalize(System.Text.NormalizationForm.FormD)[0];
+        return char.IsAsciiLetterOrDigit(baseChar) || baseChar is '_' or '-' ? baseChar.ToString() : "_";
+    }
+
+    /// <summary>Appends a number while the name is taken, and reserves the result.</summary>
+    private static string UniqueVariableName(string name, HashSet<string> takenNames)
+    {
+        var candidate = name;
+        for (var n = 2; !takenNames.Add(candidate); n++)
+        {
+            var suffix = $"_{n}";
+            candidate = name[..Math.Min(name.Length, MaxVariableNameLength - suffix.Length)] + suffix;
+        }
+        return candidate;
     }
 
     private ScorchRunbook? BuildRunbook(

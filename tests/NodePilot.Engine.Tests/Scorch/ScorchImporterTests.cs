@@ -1,5 +1,8 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FluentAssertions;
+using NodePilot.Core.Interfaces;
+using NodePilot.Engine.Execution;
 using NodePilot.Engine.Scorch;
 using Xunit;
 
@@ -373,6 +376,79 @@ public class ScorchImporterTests
         var def = JsonSerializer.Deserialize<JsonElement>(result.Workflows[0].DefinitionJson);
         var script = ActivityNodes(def)[0].GetProperty("data").GetProperty("config").GetProperty("script").GetString();
         script.Should().Contain("{{globals.MyHost}}");
+    }
+
+    [Fact]
+    public void Parse_GlobalVariableNamesOutsideTheGrammar_EveryReferenceResolvesToItsOwnValue()
+    {
+        string[] names =
+        [
+            "Größe", "Groesse", "Größe", "Straße Süd", "Café", "変数", "データ", "plain_name-1",
+            new string('ä', 80), new string('ä', 80) + "x",
+        ];
+        var variables = names.Select((name, i) => (Id: Guid.NewGuid(), Name: name, Value: $"value-{i}")).ToArray();
+
+        var result = Importer.Parse(ExportWithVariables(variables));
+
+        result.Variables.Should().HaveCount(names.Length);
+        result.Variables.Select(v => v.Name).Should().OnlyHaveUniqueItems()
+            .And.OnlyContain(name => Regex.IsMatch(name, @"^[A-Za-z0-9_\-]{1,100}$"));
+
+        var stored = result.Variables.ToDictionary(v => v.Name, v => v.Value);
+        var definition = JsonSerializer.Deserialize<JsonElement>(result.Workflows[0].DefinitionJson);
+        ActivityNodes(definition)
+            .Select(n => n.GetProperty("data").GetProperty("config").GetProperty("script").GetString())
+            .Select(script => VariableResolver.ResolveStringValue(
+                script, new Dictionary<string, ActivityResult>(), new Dictionary<string, string>(), stored))
+            .Should().Equal(variables.Select(v => v.Value));
+    }
+
+    [Theory]
+    [InlineData("Größe", "Groesse")]
+    [InlineData("ÄÖÜ äöü ß", "AeOeUe_aeoeue_ss")]
+    [InlineData("Cafe\u0301", "Cafe")]
+    [InlineData("変数", "imported_variable")]
+    [InlineData("My Host", "My_Host")]
+    [InlineData("MyHost_1-a", "MyHost_1-a")]
+    public void Parse_GlobalVariableName_IsConvertedToTheRuntimeGrammar(string source, string expected)
+    {
+        var result = Importer.Parse(ExportWithVariables((Guid.NewGuid(), source, "x")));
+
+        result.Variables.Should().ContainSingle().Which.Name.Should().Be(expected);
+        result.Warnings.Any(w => w.Contains($"'{source}' renamed to '{expected}'")).Should().Be(source != expected);
+    }
+
+    [Fact]
+    public void Parse_ConvertedVariableName_NeverTakesAValidNameThatComesLater()
+    {
+        var result = Importer.Parse(ExportWithVariables(
+            (Guid.NewGuid(), "Größe", "converted"), (Guid.NewGuid(), "GROESSE", "original")));
+
+        result.Variables.Select(v => (v.Name, v.Value)).Should().Equal(
+            ("Groesse_2", "converted"), ("GROESSE", "original"));
+    }
+
+    /// <summary>An export with one script per variable; each script holds only that reference.</summary>
+    private static string ExportWithVariables(params (Guid Id, string Name, string Value)[] variables)
+    {
+        var policyXml = PolicyWith("RB", variables.Select((v, i) =>
+            ActivityXml(Guid.NewGuid(), $"Script {i}", "Run .Net Script",
+                props: new[] { ("ScriptBody", "`d.T.~Vb/{" + v.Id + "}`d.T.~Vb/") })).ToArray());
+        var variableXml = string.Concat(variables.Select(v => $$"""
+            <Object>
+              <UniqueID datatype="string">{{{v.Id}}}</UniqueID>
+              <Name datatype="string">{{v.Name}}</Name>
+              <ObjectTypeName datatype="string">Variable</ObjectTypeName>
+              <Value datatype="string">{{v.Value}}</Value>
+            </Object>
+            """));
+        return $$"""
+            <?xml version="1.0" encoding="utf-8"?>
+            <ExportData>
+              <Policies><Folder><Name>Policies</Name>{{policyXml}}</Folder></Policies>
+              <GlobalSettings><Variables><Folder><Objects>{{variableXml}}</Objects></Folder></Variables></GlobalSettings>
+            </ExportData>
+            """;
     }
 
     [Fact]
