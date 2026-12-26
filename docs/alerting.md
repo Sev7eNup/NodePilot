@@ -231,6 +231,10 @@ The catalog currently ships **14** sources: `backlog`, `pending`, `cancel-rate`,
 `alert-delivery-failed` (self-monitoring: the alarm about broken alarms), `trigger-unhealthy`, and
 `audit-event` (security: the audit log, category `Security`).
 
+`service-stale` exposes `staleSeconds`, `expectedIntervalSeconds` and `overdue`. The shipped preset uses
+`overdue`: the heartbeat is older than three expected intervals, and at least 180 seconds. A policy
+created from the earlier preset keeps its fixed `staleSeconds > 180` until the preset is applied again.
+
 `trigger-unhealthy` reports triggers the orchestrator cannot keep registered — a `fileWatcherTrigger`
 whose UNC share went away, a cron the scheduler rejects — and registered `databaseTrigger`s whose last
 two or more polls failed (these keep polling and are not re-created), exposing `unhealthySeconds`,
