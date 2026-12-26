@@ -32,7 +32,7 @@ public sealed class SwitcherConfigurationProbeTests : IDisposable
             }
             """);
 
-        CreateProbe(config).Probe().Should().BeNull();
+        CreateProbe(config).Probe().Should().Be(new SwitcherConfigurationStatus(null));
     }
 
     [Fact]
@@ -40,7 +40,7 @@ public sealed class SwitcherConfigurationProbeTests : IDisposable
     {
         var config = WriteConfiguration("{ \"nodePilot\": ");
 
-        CreateProbe(config).Probe().Should().Contain("could not be read").And.Contain(config);
+        CreateProbe(config).Probe().Error.Should().Contain("could not be read").And.Contain(config);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class SwitcherConfigurationProbeTests : IDisposable
     {
         var config = Path.Combine(_directory, "nowhere.json");
 
-        CreateProbe(config).Probe().Should().Contain("not found");
+        CreateProbe(config).Probe().Error.Should().Contain("not found");
     }
 
     [Fact]
@@ -62,7 +62,78 @@ public sealed class SwitcherConfigurationProbeTests : IDisposable
             ["switcher.exe"], _directory, _directory,
             findAccessViolation: path => path.EndsWith("switcher.json", StringComparison.Ordinal) ? reason : null));
 
-        probe.Probe().Should().Contain("is not used").And.Contain(reason);
+        probe.Probe().Error.Should().Contain("is not used").And.Contain(reason);
+    }
+
+    [Fact]
+    public void Probe_WithoutNodePilotCli_ReportsItForNodePilotOnly()
+    {
+        var config = WriteConfiguration(ConfigurationWithoutCliPath.Replace("LIST", @"D:\\lists\\scorch.txt", StringComparison.Ordinal));
+
+        var status = CreateProbe(config, () => []).Probe();
+
+        status.Error.Should().BeNull();
+        status.NodePilotError.Should().Contain("NodePilot CLI not found");
+    }
+
+    [Theory]
+    [InlineData(SwitchTarget.SystemCenterOrchestrator, true)]
+    [InlineData(SwitchTarget.NodePilot, false)]
+    public async Task PreflightAsync_WithoutNodePilotCli_PassesOnlyTowardsSystemCenter(object target, bool passes)
+    {
+        var allowList = Path.Combine(_directory, "list.txt");
+        File.WriteAllText(allowList, "Nightly");
+        var config = WriteConfiguration(ConfigurationWithoutCliPath.Replace(
+            "LIST", allowList.Replace("\\", "\\\\", StringComparison.Ordinal), StringComparison.Ordinal));
+        var logger = new RecordingLogger();
+        // The preflight reads the configuration and the allowlist; it uses neither reconciler.
+        var reconciler = new WorkloadReconciler(
+            CreateLoader(config, () => []), new AllowListReader(), null!, null!, logger);
+
+        var preflight = () => reconciler.PreflightAsync((SwitchTarget)target, TestContext.Current.CancellationToken);
+
+        if (passes)
+            (await preflight()).AllowList.Should().Equal("Nightly");
+        else
+            (await preflight.Should().ThrowAsync<InvalidOperationException>())
+                .Which.Message.Should().Contain("NodePilot CLI not found");
+    }
+
+    [Fact]
+    public async Task RefreshAsync_WithoutNodePilotCli_BlocksOnlyTheSwitchToNodePilot()
+    {
+        var strings = new StringCatalog();
+        var logger = new RecordingLogger();
+        var probe = new FakeConfigurationProbe { NodePilotError = "NodePilot CLI not found" };
+        var viewModel = CreateViewModel(
+            logger, probe, strings, new AcceptingUserInteraction(), ServiceRuntimeState.Stopped);
+
+        await viewModel.RefreshAsync();
+        await viewModel.RefreshAsync();
+
+        viewModel.CanSwitchToNodePilot.Should().BeFalse();
+        viewModel.CanSwitchToSystemCenter.Should().BeTrue();
+        viewModel.FooterStatusIsError.Should().BeFalse();
+        viewModel.FooterStatusIsWarning.Should().BeTrue();
+        viewModel.FooterDetailText.Should().Be(probe.NodePilotError);
+        logger.Entries.Should().ContainSingle(entry => entry.Level == "ERROR")
+            .Which.Message.Should().Be(strings.NodePilotSwitchUnavailable(probe.NodePilotError));
+    }
+
+    [Theory]
+    [InlineData(SwitchTarget.SystemCenterOrchestrator, 1)]
+    [InlineData(SwitchTarget.NodePilot, 0)]
+    public async Task SwitchAsync_WithoutNodePilotCli_RunsOnlyTowardsSystemCenter(object target, int confirmations)
+    {
+        var interaction = new RecordingUserInteraction();
+        var probe = new FakeConfigurationProbe { NodePilotError = "NodePilot CLI not found" };
+        var viewModel = CreateViewModel(new RecordingLogger(), probe, new StringCatalog(), interaction);
+
+        await viewModel.SwitchAsync((SwitchTarget)target);
+
+        interaction.Confirmations.Should().Be(confirmations);
+        interaction.Errors.Should().Equal(confirmations == 1 ? [] : ["NodePilot CLI not found"]);
+        viewModel.SystemCenterRunning.Should().Be(confirmations == 1);
     }
 
     [Fact]
@@ -131,6 +202,13 @@ public sealed class SwitcherConfigurationProbeTests : IDisposable
         logger.Entries.Should().NotContain(entry => entry.Message.StartsWith("Switch to", StringComparison.Ordinal));
     }
 
+    private const string ConfigurationWithoutCliPath = """
+        {
+          "nodePilot": { "workflowAllowListPath": "D:\\lists\\nodepilot.txt", "cliPath": null },
+          "systemCenterOrchestrator": { "runbookAllowListPath": "LIST", "apiBaseUrl": "http://localhost:81" }
+        }
+        """;
+
     private string WriteConfiguration(string content)
     {
         var path = Path.Combine(_directory, "switcher.json");
@@ -138,19 +216,24 @@ public sealed class SwitcherConfigurationProbeTests : IDisposable
         return path;
     }
 
-    private SwitcherConfigurationProbe CreateProbe(string configurationPath) =>
-        new(new SwitcherConfigurationLoader(
-            ["switcher.exe", "--config", configurationPath], _directory, _directory));
+    private SwitcherConfigurationProbe CreateProbe(
+        string configurationPath, Func<IEnumerable<string>>? cliCandidates = null) =>
+        new(CreateLoader(configurationPath, cliCandidates));
+
+    private SwitcherConfigurationLoader CreateLoader(
+        string configurationPath, Func<IEnumerable<string>>? cliCandidates) =>
+        new(["switcher.exe", "--config", configurationPath], _directory, _directory, cliCandidates);
 
     private static MainWindowViewModel CreateViewModel(
         RecordingLogger logger,
         ISwitcherConfigurationProbe probe,
         StringCatalog strings,
-        IUserInteraction interaction)
+        IUserInteraction interaction,
+        ServiceRuntimeState nodePilotState = ServiceRuntimeState.Running)
     {
         var gateway = new FakeServiceControlGateway();
         gateway.Services["NodePilot"] = TestServices.Service(
-            "NodePilot", ServiceRuntimeState.Running, ServiceStartMode.Automatic, delayed: true);
+            "NodePilot", nodePilotState, ServiceStartMode.Automatic, delayed: true);
         gateway.Services["omanagement"] = TestServices.Service("omanagement");
         var discovery = new ServiceDiscovery(gateway, () => ["NodePilot"]);
         var coordinator = new SwitchCoordinator(

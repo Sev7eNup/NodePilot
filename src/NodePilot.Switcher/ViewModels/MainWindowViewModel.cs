@@ -31,6 +31,7 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool _isBusy;
     private bool _initialRefreshLogged;
     private string? _configurationError;
+    private string? _nodePilotError;
     private string? _loggedConfigurationError;
     private bool _lastSwitchFailed;
     private DateTimeOffset? _lastSuccessfulSwitchAt;
@@ -104,15 +105,16 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
     public string NodePilotAvailabilityText => NodePilotAvailable ? Strings.Yes : Strings.No;
     public string SystemCenterAvailabilityText => SystemCenterAvailable ? Strings.Yes : Strings.No;
     public bool HasActivity => ActivityItems.Count > 0;
-    public bool CanSwitchToNodePilot => !IsBusy && _configurationError is null
+    public bool CanSwitchToNodePilot => !IsBusy && SwitchError(SwitchTarget.NodePilot) is null
                                         && NodePilotAvailable && _state != EnvironmentState.NodePilotActive;
-    public bool CanSwitchToSystemCenter => !IsBusy && _configurationError is null
+    public bool CanSwitchToSystemCenter => !IsBusy && SwitchError(SwitchTarget.SystemCenterOrchestrator) is null
                                            && SystemCenterAvailable && _state != EnvironmentState.SystemCenterActive;
     public bool FooterStatusIsBusy => IsBusy;
     public bool FooterStatusIsError => !IsBusy && (_lastSwitchFailed || _configurationError is not null);
     public bool FooterStatusIsWarning => !IsBusy && !FooterStatusIsError
-                                         && _state is not EnvironmentState.NodePilotActive
-                                         and not EnvironmentState.SystemCenterActive;
+                                         && (_nodePilotError is not null
+                                             || _state is not EnvironmentState.NodePilotActive
+                                                 and not EnvironmentState.SystemCenterActive);
     public string FooterStatusText => IsBusy
         ? Strings.SwitchInProgress
         : _configurationError is not null
@@ -122,7 +124,8 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
                 : FooterStatusIsWarning ? Strings.CheckRequired : Strings.Ready;
     public string FooterDetailText => IsBusy && _activeSwitchTarget is { } target
         ? $"{Strings.SwitchDestination(target)} · {ProgressText}"
-        : _configurationError ?? (_lastSwitchFailed ? Strings.DetailsInActivityHistory : StateTitle);
+        : _configurationError
+          ?? (_lastSwitchFailed ? Strings.DetailsInActivityHistory : _nodePilotError ?? StateTitle);
     public string FooterLastSwitchText => _lastSuccessfulSwitchAt is { } timestamp
         ? Strings.LastSuccessfulSwitch(timestamp)
         : Strings.NoSuccessfulSwitch;
@@ -133,7 +136,9 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
         try
         {
             _snapshot = await Task.Run(_coordinator.Refresh);
-            _configurationError = await Task.Run(_configuration.Probe);
+            var configuration = await Task.Run(_configuration.Probe);
+            _configurationError = configuration.Error;
+            _nodePilotError = configuration.NodePilotError;
             _state = EnvironmentStateEvaluator.Assess(_snapshot);
             ProgressText = Strings.Ready;
             LogConfigurationState();
@@ -154,12 +159,15 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
     /// </summary>
     private void LogConfigurationState()
     {
-        if (_configurationError is not null)
+        var problem = _configurationError is not null
+            ? Strings.ConfigurationUnusable(_configurationError)
+            : _nodePilotError is not null ? Strings.NodePilotSwitchUnavailable(_nodePilotError) : null;
+        if (problem is not null)
         {
-            if (_loggedConfigurationError == _configurationError) return;
-            _loggedConfigurationError = _configurationError;
+            if (_loggedConfigurationError == problem) return;
+            _loggedConfigurationError = problem;
             _initialRefreshLogged = false;
-            _logger.Error(Strings.ConfigurationUnusable(_configurationError));
+            _logger.Error(problem);
             return;
         }
 
@@ -168,6 +176,10 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
         _initialRefreshLogged = true;
         _logger.Info(Strings.SystemCheckCompleted);
     }
+
+    /// <summary>Why the configuration does not allow a switch to the target, or null.</summary>
+    private string? SwitchError(SwitchTarget target) =>
+        _configurationError ?? (target == SwitchTarget.NodePilot ? _nodePilotError : null);
 
     /// <summary>
     /// Last resort for a command that faulted anyway. The switch itself reports its own failures;
@@ -184,9 +196,9 @@ internal sealed class MainWindowViewModel : INotifyPropertyChanged
     {
         await RefreshAsync();
         // The file can break between two refreshes, so the button state alone is not a guarantee.
-        if (_configurationError is not null)
+        if (SwitchError(target) is { } error)
         {
-            _interaction.ShowError(_configurationError);
+            _interaction.ShowError(error);
             return;
         }
 
