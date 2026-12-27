@@ -116,7 +116,7 @@ Beispiel: Eine Regel für **Ausführung fehlgeschlagen** kann global gelten, E-M
 
 ## Vorschau und Test
 
-Die beiden Prüfungen haben unterschiedliche Aufgaben:
+Die drei Prüfungen haben unterschiedliche Aufgaben:
 
 | Prüfung | Ergebnis |
 |---|---|

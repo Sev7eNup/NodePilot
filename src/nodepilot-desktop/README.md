@@ -54,7 +54,7 @@ built on GDI+ and is invoked through Windows PowerShell (5.1) both here and in t
 - **Electron is pinned exactly** in `package.json`, without a range. Runtime-only Node APIs must be checked
   against Electron's embedded Node release rather than inferred from `@types/node` — typing against
   APIs the shipped runtime does not have is how this breaks silently.
-- **Archive extraction is vendor-hardened.** Packager 20.3.0 and Electron's native extractor 1.0.5
+- **Archive extraction is vendor-hardened.** Packager 20.3.1 and Electron's native extractor 1.0.11
   are exact pins. The legacy `extract-zip` package is absent; tests exercise symlink escape rejection,
   and packaging rejects links/reparse paths before the output reaches the installer stage.
 - **Security-relevant code is unit-tested.** `config.ts`, `security.ts` and `skins.ts` have vitest
