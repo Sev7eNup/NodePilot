@@ -271,6 +271,60 @@ public class ObservabilityControllerPromQlTests
         json.GetProperty("message").GetString().Should().Contain("credentials");
     }
 
+    public static TheoryData<Exception, string> UpstreamFailures => new()
+    {
+        { new HttpRequestException("connection refused"), "PROMETHEUS_UNREACHABLE" },
+        // The shape HttpClient throws when its own timeout elapses.
+        { new TaskCanceledException("timed out", new TimeoutException()), "PROMETHEUS_TIMEOUT" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UpstreamFailures))]
+    public async Task Query_PrometheusDoesNotAnswer_Returns502Problem(Exception failure, string expectedCode)
+    {
+        // Unhandled, the timeout is classified as a database timeout by the exception handler.
+        var controller = CreateController(handler: new StubHttpMessageHandler(_ => throw failure));
+
+        var result = await controller.Query("nodepilot_executions_started", null, CancellationToken.None);
+
+        AssertBadGateway(result, expectedCode);
+    }
+
+    [Theory]
+    [MemberData(nameof(UpstreamFailures))]
+    public async Task QueryRange_PrometheusDoesNotAnswer_Returns502Problem(Exception failure, string expectedCode)
+    {
+        var controller = CreateController(handler: new StubHttpMessageHandler(_ => throw failure));
+
+        var result = await controller.QueryRange("nodepilot_executions_started", 0, 1000, "15s", CancellationToken.None);
+
+        AssertBadGateway(result, expectedCode);
+    }
+
+    [Fact]
+    public async Task Query_CallerCancels_IsNotReportedAsPrometheusTimeout()
+    {
+        using var cts = new CancellationTokenSource();
+        var controller = CreateController(handler: new StubHttpMessageHandler(_ =>
+        {
+            cts.Cancel();
+            throw new TaskCanceledException();
+        }));
+
+        var act = () => controller.Query("nodepilot_executions_started", null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static void AssertBadGateway(IActionResult result, string expectedCode)
+    {
+        var status = result.Should().BeOfType<ObjectResult>().Subject;
+        status.StatusCode.Should().Be(502);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(status.Value);
+        json.GetProperty("code").GetString().Should().Be(expectedCode);
+        json.GetProperty("message").GetString().Should().Contain("Prometheus");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.BadRequest, "application/json", """{"status":"error","errorType":"bad_data"}""")]
     [InlineData(HttpStatusCode.UnprocessableEntity, "application/json", """{"status":"error"}""")]
