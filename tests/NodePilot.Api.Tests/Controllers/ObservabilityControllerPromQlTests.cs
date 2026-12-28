@@ -233,4 +233,73 @@ public class ObservabilityControllerPromQlTests
         resp.Available.Should().BeFalse();
         resp.Panels.Should().BeEmpty();
     }
+
+    private static StubHttpMessageHandler StatusHandler(HttpStatusCode status, string body = "{}") =>
+        new(_ => new HttpResponseMessage(status) { Content = new StringContent(body) });
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task Query_PrometheusAuthFailure_Returns502Problem(HttpStatusCode upstream)
+    {
+        // A Prometheus 401/403 is an upstream credential problem. Returning it as-is makes
+        // the CLI and the SPA treat the valid NodePilot session as expired.
+        var controller = CreateController(handler: StatusHandler(upstream));
+
+        var result = await controller.Query("nodepilot_executions_started", null, CancellationToken.None);
+
+        var status = result.Should().BeOfType<ObjectResult>().Subject;
+        status.StatusCode.Should().Be(502);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(status.Value);
+        json.GetProperty("code").GetString().Should().Be("PROMETHEUS_UNAUTHORIZED");
+        json.GetProperty("message").GetString().Should().Contain("credentials");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task QueryRange_PrometheusAuthFailure_Returns502Problem(HttpStatusCode upstream)
+    {
+        var controller = CreateController(handler: StatusHandler(upstream));
+
+        var result = await controller.QueryRange("nodepilot_executions_started", 0, 1000, "15s", CancellationToken.None);
+
+        var status = result.Should().BeOfType<ObjectResult>().Subject;
+        status.StatusCode.Should().Be(502);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(status.Value);
+        json.GetProperty("code").GetString().Should().Be("PROMETHEUS_UNAUTHORIZED");
+        json.GetProperty("message").GetString().Should().Contain("credentials");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "application/json", """{"status":"error","errorType":"bad_data"}""")]
+    [InlineData(HttpStatusCode.UnprocessableEntity, "application/json", """{"status":"error"}""")]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "text/plain", "overloaded")]
+    public async Task Query_OtherUpstreamStatus_PassesThrough(HttpStatusCode upstream, string contentType, string body)
+    {
+        var handler = new StubHttpMessageHandler(_ => new HttpResponseMessage(upstream)
+        {
+            Content = new StringContent(body, System.Text.Encoding.UTF8, contentType),
+        });
+        var controller = CreateController(handler: handler);
+
+        var result = await controller.Query("nodepilot_executions_started", null, CancellationToken.None);
+
+        var content = result.Should().BeOfType<ContentResult>().Subject;
+        content.StatusCode.Should().Be((int)upstream);
+        content.Content.Should().Be(body);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task QueryRange_OtherUpstreamStatus_PassesThrough(HttpStatusCode upstream)
+    {
+        var controller = CreateController(handler: StatusHandler(upstream, "{}"));
+
+        var result = await controller.QueryRange("nodepilot_executions_started", 0, 1000, "15s", CancellationToken.None);
+
+        var content = result.Should().BeOfType<ContentResult>().Subject;
+        content.StatusCode.Should().Be((int)upstream);
+    }
 }
