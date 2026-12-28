@@ -1012,8 +1012,9 @@ public sealed partial class NodePilotApiClient
 
     /// <summary>
     /// Forwards <c>GET /api/observability/query</c>. The server returns a raw Prometheus
-    /// JSON payload (whatever the upstream returned, with the upstream status code preserved
-    /// via ContentResult). Returned as a parsed JsonDocument so the CLI can pretty-print it.
+    /// JSON payload with the upstream status code. An upstream 401/403, a timeout or an
+    /// unreachable Prometheus arrives as 502 with a <c>PROMETHEUS_*</c> code instead. Returned
+    /// as a parsed JsonDocument so the CLI can pretty-print it.
     /// </summary>
     public async Task<JsonDocument> ObservabilityQueryAsync(string query, long? time, CancellationToken ct)
     {

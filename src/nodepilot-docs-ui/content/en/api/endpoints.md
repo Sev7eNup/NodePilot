@@ -309,6 +309,14 @@ curl -s -b cookie.jar "$NP/api/observability/summary" | jq '.panels[] | {key,val
 
 `query` is limited to 8 KiB, with a metric-name prefix allow-list, and a `__name__` selector is rejected. 503 `{"message":"Prometheus query endpoint is not configured."}` if it is not configured.
 
+`query` and `query_range` pass the Prometheus status through, for example 400 for an invalid expression. When Prometheus itself is the problem, they answer 502 with one of these codes:
+
+| Code | Cause |
+|---|---|
+| `PROMETHEUS_UNAUTHORIZED` | Prometheus answered 401 or 403. Check the credentials under `OpenTelemetry:Prometheus`; the NodePilot session is still valid. |
+| `PROMETHEUS_UNREACHABLE` | No connection to `OpenTelemetry:Prometheus:QueryEndpoint`. |
+| `PROMETHEUS_TIMEOUT` | No answer within `OpenTelemetry:Prometheus:TimeoutSeconds`. |
+
 ## Backup, users, maintenance, folders, settings, database admin
 
 ```bash

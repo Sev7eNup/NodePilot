@@ -180,8 +180,7 @@ public class ObservabilityController : ControllerBase
             return StatusCode(503, new { message = "Prometheus query endpoint is not configured." });
         if (ValidatePromQl(query) is { } bad) return bad;
 
-        var result = await _prom.InstantAsync(query, time, ct);
-        return ToProxyResult(result);
+        return await ToProxyResultAsync(_prom.InstantAsync(query, time, ct), ct);
     }
 
     [HttpGet("query_range")]
@@ -197,27 +196,47 @@ public class ObservabilityController : ControllerBase
             return StatusCode(503, new { message = "Prometheus query endpoint is not configured." });
         if (ValidatePromQl(query) is { } bad) return bad;
 
-        var result = await _prom.RangeAsync(query, start, end, step, ct);
-        return ToProxyResult(result);
+        return await ToProxyResultAsync(_prom.RangeAsync(query, start, end, step, ct), ct);
     }
 
-    // A Prometheus 401/403 is an upstream credential failure, not a NodePilot session
-    // failure: the CLI and the SPA both treat any 401 as an expired NodePilot session and
-    // ask the operator to sign in again. Report upstream auth failures as a bad gateway
-    // instead so the operator looks at the Prometheus credentials.
-    private IActionResult ToProxyResult(PrometheusProxyResult result)
+    // Prometheus failures must not look like NodePilot failures: clients read a 401 as an expired
+    // NodePilot session, and the exception handler reads an unhandled timeout as a database
+    // timeout. Both are reported as a bad gateway; other upstream statuses pass through.
+    private async Task<IActionResult> ToProxyResultAsync(Task<PrometheusProxyResult> request, CancellationToken ct)
     {
+        PrometheusProxyResult result;
+        try
+        {
+            result = await request;
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogWarning(ex, "Prometheus is not reachable");
+            return PrometheusBadGateway("PROMETHEUS_UNREACHABLE",
+                "Prometheus is not reachable. Check OpenTelemetry:Prometheus:QueryEndpoint and that Prometheus is running.");
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Prometheus did not answer in time");
+            return PrometheusBadGateway("PROMETHEUS_TIMEOUT",
+                $"Prometheus did not answer within {_options.Prometheus.TimeoutSeconds} seconds (OpenTelemetry:Prometheus:TimeoutSeconds).");
+        }
+
         if (result.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden)
         {
-            return StatusCode(StatusCodes.Status502BadGateway, new
-            {
-                code = "PROMETHEUS_UNAUTHORIZED",
-                message = $"Prometheus rejected NodePilot's credentials (HTTP {result.StatusCode}). Check the OpenTelemetry:Prometheus password, bearer token or basic-auth settings.",
-            });
+            // The response body often names the reason, which the client does not get to see.
+            var reason = result.Body.ReplaceLineEndings(" ");
+            _logger.LogWarning("Prometheus rejected NodePilot's credentials with HTTP {StatusCode}: {Reason}",
+                result.StatusCode, reason.Length > 200 ? reason[..200] : reason);
+            return PrometheusBadGateway("PROMETHEUS_UNAUTHORIZED",
+                $"Prometheus rejected NodePilot's credentials (HTTP {result.StatusCode}). Check the OpenTelemetry:Prometheus password, bearer token or basic-auth settings.");
         }
 
         return new ContentResult { Content = result.Body, ContentType = result.ContentType, StatusCode = result.StatusCode };
     }
+
+    private ObjectResult PrometheusBadGateway(string code, string message)
+        => StatusCode(StatusCodes.Status502BadGateway, new { code, message });
 
     /// <summary>
     /// Pre-composed telemetry-mode dashboard summary. Runs a curated set of PromQL
