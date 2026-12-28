@@ -181,7 +181,7 @@ public class ObservabilityController : ControllerBase
         if (ValidatePromQl(query) is { } bad) return bad;
 
         var result = await _prom.InstantAsync(query, time, ct);
-        return new ContentResult { Content = result.Body, ContentType = result.ContentType, StatusCode = result.StatusCode };
+        return ToProxyResult(result);
     }
 
     [HttpGet("query_range")]
@@ -198,6 +198,24 @@ public class ObservabilityController : ControllerBase
         if (ValidatePromQl(query) is { } bad) return bad;
 
         var result = await _prom.RangeAsync(query, start, end, step, ct);
+        return ToProxyResult(result);
+    }
+
+    // A Prometheus 401/403 is an upstream credential failure, not a NodePilot session
+    // failure: the CLI and the SPA both treat any 401 as an expired NodePilot session and
+    // ask the operator to sign in again. Report upstream auth failures as a bad gateway
+    // instead so the operator looks at the Prometheus credentials.
+    private IActionResult ToProxyResult(PrometheusProxyResult result)
+    {
+        if (result.StatusCode is StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, new
+            {
+                code = "PROMETHEUS_UNAUTHORIZED",
+                message = $"Prometheus rejected NodePilot's credentials (HTTP {result.StatusCode}). Check the OpenTelemetry:Prometheus password, bearer token or basic-auth settings.",
+            });
+        }
+
         return new ContentResult { Content = result.Body, ContentType = result.ContentType, StatusCode = result.StatusCode };
     }
 
