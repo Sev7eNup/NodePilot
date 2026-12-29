@@ -57,6 +57,8 @@ so in an HA cluster only the leader dispatches. Each pass:
 2. **Collect** terminal executions whose collection flag is false, ordered by `(CompletedAt, Id)`.
    The first run marks currently visible terminal history collected without alerting. Later commits
    remain eligible regardless of their completion timestamp, including commits delayed by an outage.
+   A pass reads pages of 200 and keeps going while a page is full, up to 10 pages or 30 seconds, so a
+   backlog drains without holding up the other alert sources; the next pass continues from there.
 3. **Match** each event against enabled rules: event-type pre-filter → scope → filter AST (via the
    shared `ConditionEvaluator`, `EventFields` = `NotificationContext.ToFieldMap()`) → route-local filters.
 4. **Suppress** after excluding routes with an existing delivery attempt for this occurrence.

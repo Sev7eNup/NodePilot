@@ -23,7 +23,7 @@ internal sealed record ExecRow(
 /// </summary>
 internal static class ExecutionEventSupport
 {
-    /// <summary>Per-pass scan cap shared by the execution-shaped collectors.</summary>
+    /// <summary>Page size shared by the execution-shaped collectors.</summary>
     public const int ScanBatchSize = 200;
 
     /// <summary>
