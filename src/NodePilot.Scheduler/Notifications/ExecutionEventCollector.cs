@@ -67,7 +67,8 @@ internal sealed class ExecutionEventCollector : INotificationCollector
 
         // Execution rules aren't pre-filterable by a single event type (a batch spans
         // Succeeded/Failed/Cancelled/CredentialFailure) — pass all enabled rules through.
-        return new NotificationCollection(enabledRules, contexts);
+        return new NotificationCollection(
+            enabledRules, contexts, HasMore: batch.Count == ExecutionEventSupport.ScanBatchSize);
     }
 
     public async Task<NotificationContext?> TryReconstructContextAsync(

@@ -44,8 +44,10 @@ internal interface INotificationCollector
 /// A collector's per-pass output: the rule subset the pipeline should match against
 /// (pre-filtered where the event family allows it; the execution collector passes all
 /// enabled rules) plus the contexts gathered this pass. Contexts may be empty when the
-/// collector still needs the pipeline's SaveChanges to flush staged state.
+/// collector still needs the pipeline's SaveChanges to flush staged state. <c>HasMore</c> asks
+/// the dispatcher to collect the next page in the same pass.
 /// </summary>
 internal sealed record NotificationCollection(
     IReadOnlyList<NotificationRule> Rules,
-    IReadOnlyList<NotificationContext> Contexts);
+    IReadOnlyList<NotificationContext> Contexts,
+    bool HasMore = false);

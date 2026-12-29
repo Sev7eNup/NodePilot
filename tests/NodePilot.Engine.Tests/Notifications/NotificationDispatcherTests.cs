@@ -375,6 +375,79 @@ public class NotificationDispatcherTests
         finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
     }
 
+    [Fact]
+    public async Task CompletedBacklog_LargerThanOnePage_IsDeliveredInOnePass()
+    {
+        var (db, factory, conn) = CreateEnv();
+        try
+        {
+            SeedInitialization(db, DateTime.UtcNow.AddHours(-1));
+            SeedRule(db, "ExecutionFailed", Route(NotificationChannel.Email, "a@x"));
+            await SeedCompletedAsync(db, ExecutionStatus.Failed, 450);
+            var sink = new RecordingSink(NotificationChannel.Email);
+
+            (await Build(factory, sink).DispatchOnceAsync(CancellationToken.None)).Should().Be(450);
+
+            sink.Sends.Select(s => s.ctx.ExecutionId).Should().OnlyHaveUniqueItems().And.HaveCount(450);
+        }
+        finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task CompletedBacklog_StopsAtThePageLimit_AndTheNextPassContinues()
+    {
+        var (db, factory, conn) = CreateEnv();
+        try
+        {
+            SeedInitialization(db, DateTime.UtcNow.AddHours(-1));
+            SeedRule(db, "ExecutionFailed", Route(NotificationChannel.Email, "a@x"));
+            await SeedCompletedAsync(db, ExecutionStatus.Succeeded, 2_050);
+            var dispatcher = Build(factory, new RecordingSink(NotificationChannel.Email));
+
+            await dispatcher.DispatchOnceAsync(CancellationToken.None);
+            (await db.WorkflowExecutions.CountAsync(e => !e.TerminalNotificationCollected)).Should().Be(50);
+
+            await dispatcher.DispatchOnceAsync(CancellationToken.None);
+            (await db.WorkflowExecutions.CountAsync(e => !e.TerminalNotificationCollected)).Should().Be(0);
+        }
+        finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
+    [Fact]
+    public async Task CompletedBacklog_SlowReceiver_StopsAfterTheTimeBudget()
+    {
+        var (db, factory, conn) = CreateEnv();
+        try
+        {
+            SeedInitialization(db, DateTime.UtcNow.AddHours(-1));
+            SeedRule(db, "ExecutionFailed", Route(NotificationChannel.Email, "a@x"));
+            await SeedCompletedAsync(db, ExecutionStatus.Failed, 250);
+            var clock = new ManualClock(DateTimeOffset.UtcNow);
+            var sink = new RecordingSink(NotificationChannel.Email)
+            {
+                Behavior = () => { clock.Advance(TimeSpan.FromSeconds(1)); return NotificationSendResult.Ok; },
+            };
+            var dispatcher = Build(factory, sink);
+            dispatcher.Clock = clock;
+
+            (await dispatcher.DispatchOnceAsync(CancellationToken.None)).Should().Be(200);
+            (await dispatcher.DispatchOnceAsync(CancellationToken.None)).Should().Be(50);
+        }
+        finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
+    private static async Task SeedCompletedAsync(NodePilotDbContext db, ExecutionStatus status, int count)
+    {
+        var workflow = SeedWorkflow(db);
+        var completedAt = DateTime.UtcNow.AddMinutes(-30);
+        db.WorkflowExecutions.AddRange(Enumerable.Range(0, count).Select(i => new WorkflowExecution
+        {
+            Id = Guid.NewGuid(), WorkflowId = workflow, Status = status,
+            StartedAt = completedAt, CompletedAt = completedAt.AddMilliseconds(i),
+        }));
+        await db.SaveChangesAsync();
+    }
+
     private static Guid SeedWorkflow(NodePilotDbContext db, string name = "WF")
     {
         var wf = new Workflow { Id = Guid.NewGuid(), Name = name, DefinitionJson = "{\"nodes\":[],\"edges\":[]}" };

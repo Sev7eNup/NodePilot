@@ -43,6 +43,11 @@ public class NotificationDispatcher : BackgroundService
     private const int RecoverBatchSize = 100;
     private const int MaxAttempts = 5;
 
+    // Limits for draining a backlog of completed executions within one pass. No further page
+    // starts once either is reached; the next pass continues.
+    private const int MaxPagesPerPass = 10;
+    private static readonly TimeSpan DrainBudget = TimeSpan.FromSeconds(30);
+
     // Wait after try n before try n+1, measured from the last try (SentAt). One entry per retry,
     // so MaxAttempts - 1 entries; the last try lands roughly 42 minutes after the first.
     private static readonly TimeSpan[] RetryDelays =
@@ -173,14 +178,23 @@ public class NotificationDispatcher : BackgroundService
         var rules = await store.GetEnabledAsync(ct);
         foreach (var collector in _collectors)
         {
-            var now = UtcNow();
-            var collection = await collector.CollectAsync(db, rules, now, ct);
-            if (collection is null) continue;
+            var started = UtcNow();
+            for (var page = 1; ; page++)
+            {
+                var now = UtcNow();
+                var collection = await collector.CollectAsync(db, rules, now, ct);
+                if (collection is null) break;
 
-            var suppressionCache = new Dictionary<(Guid, string), NotificationSuppressionState>();
-            total += await MatchAndSendAsync(
-                db, store, collection.Rules, collection.Contexts, suppressionCache, now, leaseEpoch, ct);
-            if (!StillOwnsLease(leaseEpoch)) return total;
+                var suppressionCache = new Dictionary<(Guid, string), NotificationSuppressionState>();
+                total += await MatchAndSendAsync(
+                    db, store, collection.Rules, collection.Contexts, suppressionCache, now, leaseEpoch, ct);
+                if (!StillOwnsLease(leaseEpoch)) return total;
+
+                // Drain a backlog in this pass, but leave time for the other alert sources.
+                if (!collection.HasMore || page >= MaxPagesPerPass || UtcNow() - started >= DrainBudget) break;
+                // Everything is saved; tracked rows would only slow down the next page.
+                db.ChangeTracker.Clear();
+            }
         }
 
         total += await DispatchSystemAlertsAsync(db, store, rules, leaseEpoch, ct);
