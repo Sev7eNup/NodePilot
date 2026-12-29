@@ -193,20 +193,23 @@ public static class WorkflowSecretContent
     // suspicious (mask it) rather than silently passing through. SafeReplace returns null on a
     // timeout so the caller can treat the value as secret instead of scanning it unstripped.
     internal static bool SafeIsMatch(Regex rx, string input)
-    {
-        try { return rx.IsMatch(input); }
-        catch (RegexMatchTimeoutException) { return true; }
-    }
+        => RepeatOnTimeout(() => rx.IsMatch(input), onTimeout: true);
 
     internal static Match? SafeMatch(Regex rx, string input)
-    {
-        try { return rx.Match(input); }
-        catch (RegexMatchTimeoutException) { return null; }
-    }
+        => RepeatOnTimeout<Match?>(() => rx.Match(input), onTimeout: null);
 
     internal static string? SafeReplace(Regex rx, string input, string replacement)
+        => RepeatOnTimeout<string?>(() => rx.Replace(input, replacement), onTimeout: null);
+
+    // The regex timeout is wall-clock time, so a paused thread can exceed it on harmless text.
+    // One repetition tells the two apart: a pathological input times out again.
+    internal static T RepeatOnTimeout<T>(Func<T> match, T onTimeout)
     {
-        try { return rx.Replace(input, replacement); }
-        catch (RegexMatchTimeoutException) { return null; }
+        try { return match(); }
+        catch (RegexMatchTimeoutException)
+        {
+            try { return match(); }
+            catch (RegexMatchTimeoutException) { return onTimeout; }
+        }
     }
 }
