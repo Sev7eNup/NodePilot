@@ -80,6 +80,33 @@ public sealed class TriggerOrchestratorLeaderGatingTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task SyncAsync_AsFollower_LeavesTheLeadersHealthRowUntouched()
+    {
+        var lastBeat = DateTime.UtcNow.AddMinutes(-20);
+        _db.SystemHealth.Add(new SystemHealthHeartbeat
+        {
+            ServiceName = "TriggerOrchestrator", LastHeartbeatAt = lastBeat,
+            ExpectedIntervalSeconds = 30, Status = "degraded: 2 trigger(s) retrying",
+        });
+        await _db.SaveChangesAsync();
+        // A beat from another test inside the debounce window would hide the write under test.
+        SystemHealthWriter.ResetDebounceForTests();
+        var orchestrator = new TriggerOrchestrator(
+            _services.GetRequiredService<IServiceScopeFactory>(),
+            _services,
+            new FollowerCluster(),
+            NullLogger<TriggerOrchestrator>.Instance,
+            NodePilot.TestCommons.TestDatabaseAvailability.Available,
+            new TriggerHealthRegistry());
+
+        await orchestrator.SyncAsync(CancellationToken.None);
+
+        var row = await _db.SystemHealth.AsNoTracking().SingleAsync();
+        row.Status.Should().Be("degraded: 2 trigger(s) retrying");
+        row.LastHeartbeatAt.Should().BeCloseTo(lastBeat, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
     public async Task FireAsync_AsFollower_IsNoOp()
     {
         var orchestrator = new TriggerOrchestrator(
