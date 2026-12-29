@@ -52,6 +52,8 @@ Every audit write flows through `IAuditStager` (in `NodePilot.Core/Audit/`). HTT
 
 `AuditLogRetentionService.ArchiveAsync` writes gzip-compressed `audit-{date}-{ticks}-{rand}.ndjson.gz` files plus a SHA-256 sidecar. A periodic verify pass (daily by default) recomputes the hashes and warns through the metric `nodepilot.audit_archive.hash_drift` on drift.
 
+If an archive file cannot be written, for example because the volume is full, the entries stay in the database. The sweep then counts as failed: `nodepilot.retention.sweep.errors` increases, the service status starts with `error:`, and the heartbeat turns stale until an archive succeeds again.
+
 ## Access
 
 Admin only, cursor pagination, export as CSV/NDJSON (`GET /api/audit/export?format=csv|ndjson`). The export itself writes `AUDIT_LOG_EXPORTED` with the filters and the actual row count.

@@ -72,7 +72,7 @@ public static class SchedulerMetrics
 
     public static readonly Counter<long> RetentionSweepErrors = Meter.CreateCounter<long>(
         "nodepilot.retention.sweep.errors", unit: "1",
-        description: "Retention sweep passes that threw an exception, tagged by service.");
+        description: "Retention sweep passes that failed, tagged by service.");
 
     // Audit archive integrity — pinned via SHA-256 sidecars next to each gzipped batch
     // file. The verify pass walks the archive volume and counts drifts; one mismatch is

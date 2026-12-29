@@ -91,6 +91,40 @@ internal static class SystemHealthWriter
     }
 
     /// <summary>
+    /// Records a failed pass: sets the status but keeps the last heartbeat time, so the service
+    /// also turns stale while the failure lasts. The next successful beat is written at once.
+    /// Best-effort like <see cref="BeatAsync"/>.
+    /// </summary>
+    public static async Task ReportErrorAsync(NodePilotDbContext db, string serviceName,
+        int expectedIntervalSeconds, string status, CancellationToken ct = default)
+    {
+        LastWriteAt.TryRemove(serviceName, out _);
+        try
+        {
+            var existing = await db.SystemHealth.FindAsync([serviceName], ct);
+            if (existing is null)
+            {
+                db.SystemHealth.Add(new SystemHealthHeartbeat
+                {
+                    ServiceName = serviceName,
+                    LastHeartbeatAt = DateTime.UtcNow,
+                    ExpectedIntervalSeconds = Math.Max(expectedIntervalSeconds, DebounceSeconds),
+                    Status = status,
+                });
+            }
+            else
+            {
+                existing.Status = status;
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            // The missing beat already makes the service stale; the host must keep running.
+        }
+    }
+
+    /// <summary>
     /// Resets the per-service debounce table. Test-only — use to isolate cases that
     /// run multiple BeatAsync calls inside a single second.
     /// </summary>

@@ -172,6 +172,16 @@ public abstract class LeaderGatedRetentionService : BackgroundService
     /// tag.</summary>
     protected TagList RetentionTags() => new TagList { new("nodepilot.retention.service", MetricServiceTag) };
 
+    /// <summary>Records a failed sweep under <see cref="ServiceName"/> without a liveness
+    /// beat.</summary>
+    protected async Task ReportErrorAsync(int intervalMinutes, string status, CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<NodePilotDbContext>();
+        await SystemHealthWriter.ReportErrorAsync(db, ServiceName,
+            expectedIntervalSeconds: intervalMinutes * 60, status: status, ct: ct);
+    }
+
     /// <summary>Liveness beat recorded under <see cref="ServiceName"/>.</summary>
     protected async Task HeartbeatAsync(int intervalMinutes, string status, CancellationToken ct)
     {
