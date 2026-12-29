@@ -57,6 +57,9 @@ public class NotificationDeliveryAttempt
     public bool IsTest { get; set; }
     /// <summary>Redacted one-line summary of what was sent (for the UI/ledger view).</summary>
     public string? Summary { get; set; }
+    /// <summary>The event as first observed (JSON), so a retry sends the same content. Set only
+    /// while the attempt is Pending; null on attempts created before this column existed.</summary>
+    public string? ContextJson { get; set; }
 }
 
 /// <summary>

@@ -32,7 +32,9 @@ and matches this optional `Filter`, deliver via these `Routes` — unless suppre
     samples refresh `LastObservedAt` without increasing the count; retention removes stale identities.
   - `NotificationDeliveryAttempt` — the per-occurrence, per-route ledger **and** the idempotency
     guard, unique on `(RuleId, RouteId, EventKey)`. `IsTest` marks test-fires (they never touch
-    suppression).
+    suppression). While an attempt is `Pending`, `ContextJson` holds the event as first observed, so
+    a retry reports that state and time instead of the current ones; it is cleared once the attempt
+    is `Sent` or `Failed`.
   - `NotificationDispatcherState` — initialization timestamp for terminal collection.
     `WorkflowExecution.TerminalNotificationCollected` records each consumed execution durably.
 - Store `INotificationRuleStore` → `NotificationRuleStore` (`NodePilot.Data`). Route secrets are

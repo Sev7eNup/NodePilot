@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -52,6 +54,11 @@ public class NotificationDispatcher : BackgroundService
         TimeSpan.FromMinutes(10),
         TimeSpan.FromMinutes(30),
     ];
+
+    private static readonly JsonSerializerOptions ContextJsonOptions = new()
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IClusterStateProvider _cluster;
@@ -273,6 +280,7 @@ public class NotificationDispatcher : BackgroundService
                 Id = Guid.NewGuid(), NotificationRuleId = rule.Id, NotificationRouteId = route.Id,
                 EventKey = ctx.EventKey, DedupKey = dedupKey,
                 Status = NotificationDeliveryStatus.Pending, CreatedAt = now,
+                ContextJson = JsonSerializer.Serialize(ctx, ContextJsonOptions),
             };
             db.NotificationDeliveryAttempts.Add(attempt);
             toSend.Add((attempt, route, ctx));
@@ -307,13 +315,17 @@ public class NotificationDispatcher : BackgroundService
             await SendOneAsync(db, store, attempt, route, ctx, now, leaseEpoch, ct);
             if (attempt.Status == NotificationDeliveryStatus.Sent) sent++;
         }
-        if (toSend.Count > 0) await db.SaveChangesAsync(ct);
+        if (toSend.Count > 0)
+        {
+            DropFinishedContexts(toSend.Select(s => s.attempt));
+            await db.SaveChangesAsync(ct);
+        }
         return sent;
     }
 
     // Re-send Pending attempts: those orphaned by a crash between persist and send, and failed
-    // tries whose backoff has elapsed. Context is re-derived by the collector that owns the
-    // attempt's EventKey shape; if the source is gone the attempt is failed out with the reason.
+    // tries whose backoff has elapsed. The source is looked up by the collector that owns the
+    // attempt's EventKey shape; if it is gone the attempt is failed out with the reason.
     private async Task<int> RecoverPendingAsync(
         NodePilotDbContext db,
         INotificationRuleStore store,
@@ -381,11 +393,36 @@ public class NotificationDispatcher : BackgroundService
                 }
                 continue;
             }
-            await SendOneAsync(db, store, attempt, route, ctx, now, leaseEpoch, ct);
+            // The reconstruction proves that the source still exists, but it describes the state of
+            // now. The stored event is what the alert was about.
+            await SendOneAsync(db, store, attempt, route, StoredContext(attempt) ?? ctx, now, leaseEpoch, ct);
             if (attempt.Status == NotificationDeliveryStatus.Sent) sent++;
         }
+        DropFinishedContexts(pending);
         await db.SaveChangesAsync(ct);
         return sent;
+    }
+
+    private NotificationContext? StoredContext(NotificationDeliveryAttempt attempt)
+    {
+        if (attempt.ContextJson is null) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<NotificationContext>(attempt.ContextJson, ContextJsonOptions);
+        }
+        catch (JsonException ex)
+        {
+            _logger.LogWarning(ex,
+                "Stored event of delivery attempt {AttemptId} is unreadable; the retry uses the current state.", attempt.Id);
+            return null;
+        }
+    }
+
+    // A finished attempt needs no content anymore, and the ledger outlives the execution it names.
+    private static void DropFinishedContexts(IEnumerable<NotificationDeliveryAttempt> attempts)
+    {
+        foreach (var attempt in attempts)
+            if (attempt.Status != NotificationDeliveryStatus.Pending) attempt.ContextJson = null;
     }
 
     private async Task<ContextReconstruction> ReconstructContextAsync(NodePilotDbContext db, string eventKey, CancellationToken ct)
