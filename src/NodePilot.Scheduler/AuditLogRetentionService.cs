@@ -103,7 +103,16 @@ public class AuditLogRetentionService : LeaderGatedRetentionService
             SchedulerMetrics.RetentionRowsDeleted.Add(deleted, tags);
             SchedulerMetrics.RetentionSweepDuration.Record(sw.Elapsed.TotalMilliseconds, tags);
 
-            await HeartbeatAsync(intervalMinutes, $"ok: {deleted} deleted", ct);
+            if (_archiveFailed)
+            {
+                SchedulerMetrics.RetentionSweepErrors.Add(1, tags);
+                await ReportErrorAsync(intervalMinutes,
+                    $"error: audit archive write failed, {deleted} deleted", ct);
+            }
+            else
+            {
+                await HeartbeatAsync(intervalMinutes, $"ok: {deleted} deleted", ct);
+            }
 
             // Archive integrity verify pass — independent cadence (default daily) so a
             // 12h-interval retention doesn't pay the SHA-256 walk twice per day. The
@@ -133,11 +142,15 @@ public class AuditLogRetentionService : LeaderGatedRetentionService
         }
     }
 
+    // Whether the last purge stopped because a batch could not be archived.
+    private bool _archiveFailed;
+
     internal async Task<int> PurgeOnceAsync(int maxAgeDays, int batchSize, CancellationToken ct)
     {
         var cutoff = DateTime.UtcNow.AddDays(-maxAgeDays);
         var archivePath = ValidateArchivePath(Opts.ArchivePath);
         int totalDeleted = 0;
+        _archiveFailed = false;
 
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NodePilotDbContext>();
@@ -161,7 +174,13 @@ public class AuditLogRetentionService : LeaderGatedRetentionService
             if (!string.IsNullOrWhiteSpace(archivePath))
             {
                 archivedFilePath = await ArchiveAsync(archivePath, rows, ct);
-                if (archivedFilePath is null) break;   // bail out of this pass; next interval retries.
+                if (archivedFilePath is null)
+                {
+                    // Bail out of this pass; the next interval retries. A shutdown is no failure.
+                    ct.ThrowIfCancellationRequested();
+                    _archiveFailed = true;
+                    break;
+                }
             }
 
             try

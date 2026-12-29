@@ -41,6 +41,25 @@ public sealed class SystemHealthWriterTests : IDisposable
         row.ExpectedIntervalSeconds.Should().Be(60);
     }
 
+    [Fact]
+    public async Task ReportErrorAsync_KeepsTheLastBeat_AndTheNextBeatRecoversAtOnce()
+    {
+        using var db = TestDbFactory.Create();
+        await SystemHealthWriter.BeatAsync(db, "TestService-Error", expectedIntervalSeconds: 60, status: "ok");
+        var lastBeat = (await db.SystemHealth.FindAsync("TestService-Error"))!.LastHeartbeatAt;
+
+        await SystemHealthWriter.ReportErrorAsync(db, "TestService-Error", 60, "error: disk full");
+
+        var failed = (await db.SystemHealth.FindAsync("TestService-Error"))!;
+        failed.Status.Should().Be("error: disk full");
+        failed.LastHeartbeatAt.Should().Be(lastBeat);
+
+        await SystemHealthWriter.BeatAsync(db, "TestService-Error", expectedIntervalSeconds: 60, status: "ok again");
+
+        failed.Status.Should().Be("ok again", "a recovery must not wait for the debounce window");
+        failed.LastHeartbeatAt.Should().BeOnOrAfter(lastBeat);
+    }
+
     /// <summary>
     /// A service physically cannot beat more often than the 30 s debounce window, so an
     /// interval below it is floored. Without this, the dashboard's

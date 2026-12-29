@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Core.Models;
 using NodePilot.Data;
 using NodePilot.Engine.Cluster;
+using NodePilot.Engine.Tests.Helpers;
 using NodePilot.Scheduler;
 using NodePilot.Scheduler.Options;
 using NodePilot.TestCommons;
@@ -126,6 +127,38 @@ public sealed class AuditLogRetentionIterationTests : IAsyncDisposable
         var act = () => service.RunIterationAsync(TestContext.Current.CancellationToken);
 
         await act.Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task RunIterationAsync_ArchiveCannotBeWritten_ReportsAFailedSweep()
+    {
+        SeedEntries(ageDays: 400, count: 2);
+        var lastBeat = DateTime.UtcNow.AddHours(-13);
+        _db.SystemHealth.Add(new SystemHealthHeartbeat
+        {
+            ServiceName = "AuditLogRetentionService", LastHeartbeatAt = lastBeat,
+            ExpectedIntervalSeconds = 43_200, Status = "ok: 5 deleted",
+        });
+        await _db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        var blockingFile = Path.GetTempFileName();
+        using var metrics = new MetricCollector("NodePilot.Scheduler");
+        try
+        {
+            await Service(new AuditLogRetentionOptions
+            {
+                Enabled = true, MaxAgeDays = 365, BatchSize = 100, VerifyIntervalMinutes = 0,
+                ArchivePath = Path.Combine(blockingFile, "sub"), // a child of a file cannot be created
+            }).RunIterationAsync(TestContext.Current.CancellationToken);
+        }
+        finally { File.Delete(blockingFile); }
+
+        (await EntryCountAsync()).Should().Be(2, "rows stay in the database until they are archived");
+        var health = await _db.SystemHealth.AsNoTracking().SingleAsync(TestContext.Current.CancellationToken);
+        health.Status.Should().StartWith("error: audit archive write failed");
+        health.LastHeartbeatAt.Should().BeCloseTo(lastBeat, TimeSpan.FromSeconds(1),
+            "a failing sweep must turn stale so the dashboard and the stale-service alert show it");
+        metrics.SumLong("nodepilot.retention.sweep.errors", ("nodepilot.retention.service", "audit_log"))
+            .Should().BeGreaterThanOrEqualTo(1);
     }
 
     // ---------------------------------------------------------------- helpers
