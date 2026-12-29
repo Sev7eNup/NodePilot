@@ -257,6 +257,10 @@ public class TriggerOrchestrator : BackgroundService
 
     private async Task WriteHeartbeat(CancellationToken ct, string? status)
     {
+        // All nodes share one health row. A follower manages no triggers, so its "ok" would hide a
+        // stuck or degraded leader.
+        if (!_cluster.IsLeader) return;
+
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<NodePilotDbContext>();
         // We tick every SyncInterval (5 s) but SystemHealthWriter debounces writes to once
