@@ -34,8 +34,10 @@ public sealed class StartupRecoveryProviderTests
         renewDb.Database.SetCommandTimeout(30);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var elapsed = Stopwatch.StartNew();
+        // The commit count below needs every batch to finish inside its budget. On a slow server the
+        // default budget can expire during a commit, which recovery then verifies instead of counting.
         var recovery = StartupRecovery.RecoverOrphanedExecutionsAsync(
-            db, NullLogger.Instance, timeout.Token, "new", 7);
+            db, NullLogger.Instance, timeout.Token, "new", 7, clusterBatchTimeout: TimeSpan.FromSeconds(15));
         var renewals = 0;
         async Task RenewWhileRecoveringAsync()
         {
