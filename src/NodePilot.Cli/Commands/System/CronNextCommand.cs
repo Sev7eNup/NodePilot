@@ -32,7 +32,7 @@ public sealed class CronNextCommand : BaseCommand<CronNextSettings>
         {
             console.MarkupLine($"[bold]{Markup.Escape(settings.Cron)}[/]");
             foreach (var f in v.Fires)
-                console.MarkupLine($"  {f.ToLocalTime():u}");
+                console.MarkupLine($"  {DisplayTimestamp.FormatUtcInstant(f)}");
         });
         return ExitCodes.Success;
     }

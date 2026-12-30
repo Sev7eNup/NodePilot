@@ -20,6 +20,11 @@ exhaustive.
 
 Planned version: **1.5.8**.
 
+### Fixed
+
+- CLI table and detail views now print local timestamps with a numeric offset instead of
+  appending a `Z` suffix to local clock times (`np` audit, execution, and cron output).
+
 ## [1.5.7] - 2026-12-17
 
 ### Changed

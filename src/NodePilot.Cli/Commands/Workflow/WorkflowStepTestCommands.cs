@@ -147,7 +147,7 @@ public sealed class WorkflowStepTestContextCommand : BaseCommand<WorkflowStepTes
                 foreach (var r in list)
                     t.AddRow(
                         r.ExecutionId.ToString()[..8],
-                        r.StartedAt.ToLocalTime().ToString("u"),
+                        DisplayTimestamp.FormatUtcInstant(r.StartedAt),
                         Renderers.StatusMarkup(r.Status),
                         Markup.Escape(r.TriggeredBy ?? "-"),
                         r.StepRan ? "[green]yes[/]" : "[grey]no[/]");
@@ -161,7 +161,7 @@ public sealed class WorkflowStepTestContextCommand : BaseCommand<WorkflowStepTes
         {
             var grid = new Grid().AddColumn().AddColumn();
             grid.AddRow("Source Execution", value.ExecutionId?.ToString() ?? "-");
-            grid.AddRow("Executed At", value.ExecutedAt?.ToLocalTime().ToString("u") ?? "-");
+            grid.AddRow("Executed At", value.ExecutedAt is { } executedAt ? DisplayTimestamp.FormatUtcInstant(executedAt) : "-");
             grid.AddRow("Status", value.Status ?? "-");
             console.Write(grid);
 
