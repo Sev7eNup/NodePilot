@@ -35,8 +35,12 @@ internal static class MachineResolver
         // Skip the DB roundtrip entirely when we recently confirmed this string maps to
         // no registered machine. The resulting ad-hoc machine is purely synthesized from
         // the hostname, so there's nothing to refresh from the database.
-        if (_adHocCache.TryGetValue(resolved, out var expires) && expires > DateTime.UtcNow)
-            return AdHoc(resolved);
+        if (_adHocCache.TryGetValue(resolved, out var expires))
+        {
+            if (expires > DateTime.UtcNow)
+                return AdHoc(resolved);
+            _adHocCache.TryRemove(resolved, out _);
+        }
 
         // Direct GUID lookup
         if (Guid.TryParse(resolved, out var guid))

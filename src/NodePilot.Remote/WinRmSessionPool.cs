@@ -51,7 +51,7 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
     private readonly int _maxConcurrentPerMachine;
     private readonly bool _enabled;
     private readonly ConcurrentDictionary<PoolKey, ConcurrentQueue<PoolEntry>> _idle = new();
-    private readonly ConcurrentDictionary<PoolKey, SemaphoreSlim> _machineGates = new();
+    private readonly ConcurrentDictionary<PoolKey, PoolKeyState> _keyStates = new();
     private readonly Timer? _sweeper;
     private int _disposed;
 
@@ -90,12 +90,21 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
             return await CreateFreshAsync(machine, credential, ct);
 
         var key = BuildKey(machine, credential);
-        var gate = _machineGates.GetOrAdd(key, _ => new SemaphoreSlim(_maxConcurrentPerMachine, _maxConcurrentPerMachine));
+        var state = _keyStates.GetOrAdd(key, _ => new PoolKeyState(_maxConcurrentPerMachine));
 
         // Per-machine throttle: queue for a slot first, only then touch the pool/open a new
         // session. If the caller cancels while waiting, WaitAsync throws OperationCanceledException
         // and nothing leaks — the semaphore slot was never acquired in that case.
-        await gate.WaitAsync(ct);
+        state.IncrementWaiting();
+        try
+        {
+            await state.Gate.WaitAsync(ct);
+            state.IncrementLeased();
+        }
+        finally
+        {
+            state.DecrementWaiting();
+        }
 
         try
         {
@@ -123,7 +132,9 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
         {
             // Open failed — release the slot regardless, otherwise the quota counter stays
             // permanently off and blocks later callers.
-            gate.Release();
+            state.DecrementLeased();
+            state.Gate.Release();
+            TryReleaseInactiveKey(key);
             throw;
         }
     }
@@ -167,8 +178,13 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
             // Always release the per-machine slot, even if the session ended up being disposed.
             // The slot represents an "active lease", which ends on Return regardless of whether
             // the session goes back into the pool or gets closed.
-            if (_machineGates.TryGetValue(key, out var gate))
-                gate.Release();
+            if (_keyStates.TryGetValue(key, out var state))
+            {
+                state.DecrementLeased();
+                state.Gate.Release();
+            }
+
+            TryReleaseInactiveKey(key);
         }
     }
 
@@ -176,7 +192,7 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         var cutoff = DateTime.UtcNow - _idleTtl;
-        foreach (var (_, queue) in _idle)
+        foreach (var (key, queue) in _idle)
         {
             // We only look at the head of the queue — entries are time-ordered (FIFO, with equal
             // return timestamps possible in quick succession), so the first still-fresh entry
@@ -188,7 +204,26 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
                 else
                     break;
             }
+
+            if (queue.IsEmpty)
+                TryReleaseInactiveKey(key);
         }
+    }
+
+    private void TryReleaseInactiveKey(PoolKey key)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        if (!_keyStates.TryGetValue(key, out var state) || !state.IsInactive())
+            return;
+        if (_idle.TryGetValue(key, out var queue) && !queue.IsEmpty)
+            return;
+
+        if (!_keyStates.TryRemove(key, out var removed) || !ReferenceEquals(removed, state))
+            return;
+
+        _idle.TryRemove(key, out _);
+        if (removed.IsInactive())
+            removed.Gate.Dispose();
     }
 
     /// <summary>
@@ -241,13 +276,32 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
                 CloseSession(entry.Inner);
         }
         _idle.Clear();
-        foreach (var (_, gate) in _machineGates)
-            gate.Dispose();
-        _machineGates.Clear();
+        foreach (var (_, state) in _keyStates)
+            state.Gate.Dispose();
+        _keyStates.Clear();
     }
 
     internal readonly record struct PoolKey(
         Guid MachineId, Guid CredentialId, string CredentialFingerprint, string Hostname, int Port, bool UseSsl);
+
+    private sealed class PoolKeyState
+    {
+        public SemaphoreSlim Gate { get; }
+        private int _leased;
+        private int _waiting;
+
+        public PoolKeyState(int maxConcurrent) =>
+            Gate = new SemaphoreSlim(maxConcurrent, maxConcurrent);
+
+        public void IncrementLeased() => Interlocked.Increment(ref _leased);
+        public void DecrementLeased() => Interlocked.Decrement(ref _leased);
+        public void IncrementWaiting() => Interlocked.Increment(ref _waiting);
+        public void DecrementWaiting() => Interlocked.Decrement(ref _waiting);
+
+        public bool IsInactive() =>
+            Volatile.Read(ref _leased) == 0 && Volatile.Read(ref _waiting) == 0;
+    }
+
     private sealed record PoolEntry(WinRmSession Inner, DateTime ReturnedAt);
 }
 

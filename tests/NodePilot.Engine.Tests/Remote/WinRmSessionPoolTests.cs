@@ -397,4 +397,76 @@ public class WinRmSessionPoolTests
 
         session.IsAlive.Should().BeFalse("abgelaufene Idle-Session wird vom Sweeper geschlossen");
     }
+
+    [Fact]
+    public async Task Sweep_AllSessionsEvicted_RemovesIdleQueuesAndPoolKeys()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Remote:Pool:IdleTtlSeconds"] = "0",
+        }).Build();
+        var (pool, _) = BuildPool(config);
+        await using var _p = pool;
+
+        var ct = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 12; i++)
+        {
+            var machine = Machine($"ephemeral-{i}.example.net");
+            var session = await pool.CreateSessionAsync(machine, null, ct);
+            await session.DisposeAsync();
+        }
+
+        await Task.Delay(50, ct);
+
+        var sweep = typeof(WinRmSessionPool).GetMethod("Sweep", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        sweep.Invoke(pool, null);
+
+        GetDictionaryCount(pool, "_idle").Should().Be(0,
+            "empty idle queues for retired targets must not be retained after sweep");
+        GetGateDictionaryCount(pool).Should().Be(0,
+            "per-target gates with no checked-out sessions or waiters must be released after sweep");
+    }
+
+    [Fact]
+    public async Task CreateSessionAsync_ConnectionFailure_RemovesUnusedPoolKey()
+    {
+        var failingFactory = new Mock<WinRmSessionFactory>(MockBehavior.Loose, Mock.Of<ICredentialStore>());
+        failingFactory.Setup(f => f.CreateSessionAsync(It.IsAny<ManagedMachine>(), It.IsAny<Credential?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("connect refused"));
+
+        var services = new ServiceCollection();
+        services.AddSingleton(failingFactory.Object);
+        var sp = services.BuildServiceProvider();
+        await using var pool = new WinRmSessionPool(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            new ConfigurationBuilder().AddInMemoryCollection().Build(),
+            NullLogger<WinRmSessionPool>.Instance);
+
+        var machine = Machine();
+        var ct = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => pool.CreateSessionAsync(machine, null, ct));
+
+        GetGateDictionaryCount(pool).Should().Be(0,
+            "a gate created for a failed connect must be reclaimed once the waiter leaves");
+    }
+
+    private static int GetDictionaryCount(WinRmSessionPool pool, string fieldName)
+    {
+        var field = typeof(WinRmSessionPool).GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var dict = (System.Collections.ICollection)field.GetValue(pool)!;
+        return dict.Count;
+    }
+
+    private static int GetGateDictionaryCount(WinRmSessionPool pool)
+    {
+        foreach (var fieldName in new[] { "_keyStates", "_machineGates" })
+        {
+            var field = typeof(WinRmSessionPool).GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Instance);
+            if (field is not null)
+                return ((System.Collections.ICollection)field.GetValue(pool)!).Count;
+        }
+
+        throw new InvalidOperationException("WinRmSessionPool gate dictionary field not found");
+    }
 }
