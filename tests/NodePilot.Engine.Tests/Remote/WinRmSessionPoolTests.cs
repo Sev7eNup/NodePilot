@@ -447,20 +447,29 @@ public class WinRmSessionPoolTests
 
         var machine = Machine();
         var ct = TestContext.Current.CancellationToken;
-        var failures = await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+        const int workers = 2;
+        const int calls = 4000;
+        using var start = new Barrier(workers);
+        var failures = new System.Collections.Concurrent.ConcurrentBag<Exception>();
+        await Task.WhenAll(Enumerable.Range(0, workers).Select(worker => Task.Run(async () =>
         {
-            try
+            start.SignalAndWait(ct);
+            for (var i = worker; i < calls; i += workers)
             {
-                await pool.CreateSessionAsync(machine, null, ct);
-                return (Exception?)null;
+                try
+                {
+                    await pool.CreateSessionAsync(machine, null, ct);
+                    failures.Add(new Exception("the connection was expected to fail"));
+                }
+                catch (Exception ex)
+                {
+                    failures.Add(ex);
+                }
             }
-            catch (Exception ex)
-            {
-                return ex;
-            }
-        }));
+        }, ct)));
 
-        failures.Should().OnlyContain(ex => ex is InvalidOperationException,
+        failures.Should().HaveCount(calls);
+        failures.Should().OnlyContain(ex => ex.GetType() == typeof(InvalidOperationException) && ex.Message == "connect refused",
             "gate teardown must not surface as ObjectDisposedException to concurrent callers");
         GetGateDictionaryCount(pool).Should().Be(0);
     }

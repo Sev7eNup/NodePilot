@@ -52,6 +52,7 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
     private readonly bool _enabled;
     private readonly ConcurrentDictionary<PoolKey, ConcurrentQueue<PoolEntry>> _idle = new();
     private readonly ConcurrentDictionary<PoolKey, PoolKeyState> _keyStates = new();
+    private readonly object _keyStatesLock = new();
     private readonly Timer? _sweeper;
     private int _disposed;
 
@@ -90,8 +91,15 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
             return await CreateFreshAsync(machine, credential, ct);
 
         var key = BuildKey(machine, credential);
-        var state = _keyStates.GetOrAdd(key, _ => new PoolKeyState(_maxConcurrentPerMachine));
-        state.EnterCreatePath();
+        PoolKeyState state;
+        // Registering a caller has to be atomic with removing an inactive key. Otherwise another
+        // caller can remove this entry and dispose its gate between GetOrAdd and EnterCreatePath,
+        // and WaitAsync then throws ObjectDisposedException (#1215).
+        lock (_keyStatesLock)
+        {
+            state = _keyStates.GetOrAdd(key, _ => new PoolKeyState(_maxConcurrentPerMachine));
+            state.EnterCreatePath();
+        }
 
         try
         {
@@ -226,16 +234,22 @@ public sealed class WinRmSessionPool : IRemoteSessionFactory, IAsyncDisposable
     private void TryReleaseInactiveKey(PoolKey key)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
-        if (!_keyStates.TryGetValue(key, out var state) || !state.IsInactive())
-            return;
-        if (_idle.TryGetValue(key, out var queue) && !queue.IsEmpty)
-            return;
+        // Same lock as CreateSessionAsync, so a caller cannot register on this entry between the
+        // inactive check and the removal. Without it the entry could be removed while in use and a
+        // later caller would create a second entry for the same key, exceeding the per-host limit.
+        lock (_keyStatesLock)
+        {
+            if (!_keyStates.TryGetValue(key, out var state) || !state.IsInactive())
+                return;
+            if (_idle.TryGetValue(key, out var queue) && !queue.IsEmpty)
+                return;
 
-        if (!_keyStates.TryRemove(key, out var removed) || !ReferenceEquals(removed, state))
-            return;
+            if (!_keyStates.TryRemove(key, out var removed) || !ReferenceEquals(removed, state))
+                return;
 
-        _idle.TryRemove(key, out _);
-        removed.DisposeGateIfIdle();
+            _idle.TryRemove(key, out _);
+            removed.DisposeGateIfIdle();
+        }
     }
 
     /// <summary>
