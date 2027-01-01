@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -6,6 +7,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using NodePilot.Api.Dtos;
 using NodePilot.Core.Audit;
+using NodePilot.Core.Models;
 using NodePilot.Data;
 using NodePilot.Api.Export;
 
@@ -21,6 +23,8 @@ namespace NodePilot.Api.Controllers;
 [EnableRateLimiting("audit")]
 public class AuditController : ControllerBase
 {
+    private const int ExportPageSize = 1000;
+
     // Upper bound on page size so a large `take` value cannot overload the database.
     // Callers reach further back with the `since`/`until` filters.
     private const int MaxTake = 500;
@@ -166,7 +170,6 @@ public class AuditController : ControllerBase
         if (!string.IsNullOrEmpty(ipAddress))    query = query.Where(a => a.IpAddress == ipAddress);
         if (since.HasValue)                      query = query.Where(a => a.Timestamp >= since.Value);
         if (until.HasValue)                      query = query.Where(a => a.Timestamp < until.Value);
-        query = query.OrderByDescending(a => a.Timestamp).ThenByDescending(a => a.Id);
 
         var ts = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
         var filename = $"nodepilot-audit-{ts}.{(isNdjson ? "ndjson" : "csv")}";
@@ -180,11 +183,9 @@ public class AuditController : ControllerBase
             await writer.WriteLineAsync("Id,Timestamp,UserId,Username,Action,ResourceType,ResourceId,IpAddress,Details");
         }
 
-        // AsAsyncEnumerable streams rows directly off the data reader so the response body
-        // starts flushing before the DB finishes scanning — a 500k-row pull never lives in
-        // memory all at once. Periodic flushes keep the client connection alive on slow links.
+        // Periodic flushes keep the client connection alive on slow links.
         var batch = 0;
-        await foreach (var row in query.AsAsyncEnumerable().WithCancellation(ct))
+        await foreach (var row in ReadPagesAsync(query, ct))
         {
             if (isNdjson)
             {
@@ -249,4 +250,25 @@ public class AuditController : ControllerBase
         { Kind: DateTimeKind.Local } local => local.ToUniversalTime(),
         { } unspecified => DateTime.SpecifyKind(unspecified, DateTimeKind.Utc),
     };
+
+    /// <summary>
+    /// Reads the filtered rows newest first, one page at a time. The retrying execution strategies
+    /// buffer a whole query result in memory, so an unpaged query would load the full export.
+    /// </summary>
+    private static async IAsyncEnumerable<AuditLogEntry> ReadPagesAsync(
+        IQueryable<AuditLogEntry> filtered, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var next = filtered;
+        while (true)
+        {
+            var page = await next.OrderByDescending(a => a.Timestamp).ThenByDescending(a => a.Id)
+                .Take(ExportPageSize).ToListAsync(ct);
+            foreach (var row in page) yield return row;
+            if (page.Count < ExportPageSize) yield break;
+
+            var (ts, id) = (page[^1].Timestamp, page[^1].Id);
+            next = filtered.Where(a => a.Timestamp <= ts
+                && (a.Timestamp < ts || a.Id.CompareTo(id) < 0));
+        }
+    }
 }
