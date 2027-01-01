@@ -473,7 +473,7 @@
         "activityType": "startProgram",
         "targetMachineId": "localhost",
         "config": {
-          "filePath": "C:\\Windows\\System32\\WindowsPowerShell\u000b1.0\\powershell.exe",
+          "filePath": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
           "arguments": "-NoProfile -Command \"Write-Output 'ps-ok'\"",
           "waitForExit": true,
           "timeoutSeconds": 30,
