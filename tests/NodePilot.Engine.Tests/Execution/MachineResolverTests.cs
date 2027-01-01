@@ -252,6 +252,20 @@ public class MachineResolverTests
     }
 
     [Fact]
+    public void PurgeExpiredNegativeCache_RemovesStaleEntriesWithoutLookup()
+    {
+        MachineResolver.InvalidateCache();
+        const string host = "never-queried-again.contoso.local";
+        SetNegativeCacheExpiry(host, DateTime.UtcNow.AddSeconds(-5));
+        NegativeCacheCount().Should().Be(1);
+
+        MachineResolver.PurgeExpiredNegativeCache();
+
+        NegativeCacheCount().Should().Be(0,
+            "expired negative cache rows must be reclaimed without another resolve for that host");
+    }
+
+    [Fact]
     public async Task ResolveAsync_ExpiredNegativeCache_RemovesEntryAndHitsDatabase()
     {
         await using var db = TestDbContext.Create();

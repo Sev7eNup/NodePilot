@@ -428,6 +428,102 @@ public class WinRmSessionPoolTests
     }
 
     [Fact]
+    public async Task CreateSessionAsync_ConcurrentConnectionFailures_DoNotThrowObjectDisposedException()
+    {
+        var failingFactory = new Mock<WinRmSessionFactory>(MockBehavior.Loose, Mock.Of<ICredentialStore>());
+        failingFactory.Setup(f => f.CreateSessionAsync(It.IsAny<ManagedMachine>(), It.IsAny<Credential?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("connect refused"));
+
+        var services = new ServiceCollection();
+        services.AddSingleton(failingFactory.Object);
+        var sp = services.BuildServiceProvider();
+        await using var pool = new WinRmSessionPool(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Remote:Pool:MaxConcurrentPerMachine"] = "3",
+            }).Build(),
+            NullLogger<WinRmSessionPool>.Instance);
+
+        var machine = Machine();
+        var ct = TestContext.Current.CancellationToken;
+        var failures = await Task.WhenAll(Enumerable.Range(0, 12).Select(async _ =>
+        {
+            try
+            {
+                await pool.CreateSessionAsync(machine, null, ct);
+                return (Exception?)null;
+            }
+            catch (Exception ex)
+            {
+                return ex;
+            }
+        }));
+
+        failures.Should().OnlyContain(ex => ex is InvalidOperationException,
+            "gate teardown must not surface as ObjectDisposedException to concurrent callers");
+        GetGateDictionaryCount(pool).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CreateSessionAsync_CancelBeforeAcquire_RemovesUnusedPoolKey()
+    {
+        var (pool, _) = BuildPool();
+        await using var _p = pool;
+
+        var machine = Machine();
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => pool.CreateSessionAsync(machine, null, cts.Token));
+
+        GetGateDictionaryCount(pool).Should().Be(0,
+            "a cancelled wait that never acquired a lease must not leave an orphaned pool key");
+    }
+
+    [Fact]
+    public async Task CreateSessionAsync_CancelWhileWaiting_DoesNotLeaveExtraPoolKey()
+    {
+        var slowFactory = new Mock<WinRmSessionFactory>(MockBehavior.Loose, Mock.Of<ICredentialStore>());
+        slowFactory.Setup(f => f.CreateSessionAsync(It.IsAny<ManagedMachine>(), It.IsAny<Credential?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (ManagedMachine _, Credential? _, CancellationToken token) =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), token);
+                var rs = RunspaceFactory.CreateRunspace();
+                rs.Open();
+                return (IRemoteSession)new WinRmSession(rs, "held");
+            });
+
+        var services = new ServiceCollection();
+        services.AddSingleton(slowFactory.Object);
+        var sp = services.BuildServiceProvider();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Remote:Pool:MaxConcurrentPerMachine"] = "1",
+        }).Build();
+        await using var pool = new WinRmSessionPool(
+            sp.GetRequiredService<IServiceScopeFactory>(),
+            config,
+            NullLogger<WinRmSessionPool>.Instance);
+
+        var machine = Machine();
+        await using var holder = await pool.CreateSessionAsync(machine, null, CancellationToken.None);
+
+        using var waiterCts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        waiterCts.CancelAfter(TimeSpan.FromMilliseconds(100));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => pool.CreateSessionAsync(machine, null, waiterCts.Token));
+
+        GetGateDictionaryCount(pool).Should().Be(1,
+            "the holder still owns the lone lease; only the cancelled waiter must not leave a second key");
+        await holder.DisposeAsync();
+        GetGateDictionaryCount(pool).Should().Be(1,
+            "the holder returns its session to the idle pool under the same key");
+    }
+
+    [Fact]
     public async Task CreateSessionAsync_ConnectionFailure_RemovesUnusedPoolKey()
     {
         var failingFactory = new Mock<WinRmSessionFactory>(MockBehavior.Loose, Mock.Of<ICredentialStore>());
