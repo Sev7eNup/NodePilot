@@ -40,9 +40,10 @@
   "Secrets": {
     "//8": "DPAPI is machine-bound and is REJECTED at boot when Cluster:Enabled=true — a standby could not decrypt Node A's ciphertexts after failover.",
     "//9": "Clusters MUST use AES-GCM with a shared MasterKey covering both stores (Credentials + Secret-Globals).",
-    "//10": "MasterKey: base64-encoded 32 bytes, IDENTICAL on every node. Ship via the Secrets__MasterKey env var, never in this file. See docs/secrets-providers.md.",
+    "//10": "Master key: base64-encoded 32 bytes, IDENTICAL on every node. Never paste it into this file.",
+    "//11": "Point MasterKeyFile at a file only the service account can read, or deliver the key through the Secrets__MasterKey env var. See docs/secrets-providers.md.",
     "Provider": "AesGcm",
-    "MasterKey": "{{SECRETS_MASTER_KEY_BASE64_32_BYTES}}"
+    "MasterKeyFile": "C:\\ProgramData\\NodePilot\\secrets\\aesgcm-masterkey.txt"
   },
   "Logging": {
     "File": {
