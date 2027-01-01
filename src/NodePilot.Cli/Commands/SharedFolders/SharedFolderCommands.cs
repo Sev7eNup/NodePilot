@@ -194,7 +194,7 @@ public sealed class SharedFolderPermissionsListCommand : BaseCommand<SharedFolde
                 var who = p.PrincipalDisplayName is not null
                     ? $"{Markup.Escape(p.PrincipalDisplayName)} [grey]({Markup.Escape(p.PrincipalKey)})[/]"
                     : Markup.Escape(p.PrincipalKey);
-                t.AddRow(p.Id.ToString()[..8], Markup.Escape(p.PrincipalType), who, Markup.Escape(p.Role), p.GrantedAt.ToLocalTime().ToString("u"));
+                t.AddRow(p.Id.ToString()[..8], Markup.Escape(p.PrincipalType), who, Markup.Escape(p.Role), DisplayTimestamp.FormatUtcInstant(p.GrantedAt));
             }
             console.Write(t);
         });

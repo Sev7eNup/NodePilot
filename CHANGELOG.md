@@ -25,6 +25,8 @@ Planned version: **1.5.8**.
 - The WinRM session pool and the ad-hoc machine resolver cache no longer retain entries for
   hosts that are not in use. Idle queues, per-target throttle gates, and expired negative
   lookups are reclaimed once every checked-out session is returned and no caller is waiting.
+- CLI table and detail views now print local timestamps with a numeric offset instead of
+  appending a `Z` suffix to local clock times (`np` audit, execution, and cron output).
 
 ## [1.5.7] - 2026-12-17
 

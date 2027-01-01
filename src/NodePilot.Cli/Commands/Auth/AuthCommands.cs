@@ -393,7 +393,7 @@ public sealed class WhoamiCommand : BaseCommand<GlobalSettings>
             grid.AddRow("Username", value.Username);
             grid.AddRow("Role", value.Role);
             grid.AddRow("UserId", value.UserId.ToString());
-            grid.AddRow("ExpiresAt", value.ExpiresAt.ToLocalTime().ToString("u"));
+            grid.AddRow("ExpiresAt", DisplayTimestamp.FormatUtcInstant(value.ExpiresAt));
             console.Write(grid);
         });
         return ExitCodes.Success;
