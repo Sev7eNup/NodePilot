@@ -112,7 +112,7 @@ every orphan has been cleaned up within that period.
   },
   "Secrets": {
     "Provider": "AesGcm",                 // MANDATORY in a cluster — DPAPI is rejected at boot
-    "MasterKey": "<base64-32-bytes-shared>" // identical on both nodes (through the Secrets__MasterKey env var)
+    "MasterKeyFile": "C:\\ProgramData\\NodePilot\\secrets\\aesgcm-masterkey.txt" // identical on both nodes (or deliver the key through the Secrets__MasterKey env var)
   }
 }
 ```
