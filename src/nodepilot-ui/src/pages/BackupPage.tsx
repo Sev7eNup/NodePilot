@@ -314,7 +314,7 @@ function RestoreTab() {
           <button
             onClick={runRestore}
             disabled={busy || !passphrase}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-md text-sm font-label font-medium bg-error text-white shadow-sm hover:shadow-md transition-all disabled:opacity-50"
+            className="flex items-center gap-2 px-5 py-2.5 rounded-md text-sm font-label font-medium bg-error text-on-error shadow-sm hover:shadow-md transition-all disabled:opacity-50"
           >
             <Archive size={16} /> {busy && !result ? t('backup:restore.running') : t('backup:restore.run')}
           </button>

@@ -42,6 +42,9 @@ describe('ConfirmHost', () => {
     expect(await screen.findByText('Careful')).toBeInTheDocument();
     const dropBtn = screen.getByRole('button', { name: 'Drop' });
     expect(dropBtn.className).toContain('bg-error');
+    // White text on the dark-mode error colour is about 1.7:1; the on-error colour is the readable one.
+    expect(dropBtn.className).toContain('text-on-error');
+    expect(dropBtn.className).not.toContain('text-white');
     expect(screen.getByRole('button', { name: 'Keep' })).toBeInTheDocument();
   });
 
