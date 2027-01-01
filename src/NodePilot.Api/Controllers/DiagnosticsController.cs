@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
@@ -7,6 +8,7 @@ using Microsoft.EntityFrameworkCore;
 using NodePilot.Api.Diagnostics;
 using NodePilot.Api.Dtos;
 using NodePilot.Core.Audit;
+using NodePilot.Core.Models;
 using NodePilot.Data;
 using NodePilot.Api.Export;
 
@@ -22,6 +24,8 @@ namespace NodePilot.Api.Controllers;
 [Authorize(Roles = "Admin")]
 public class DiagnosticsController : ControllerBase
 {
+    private const int ExportPageSize = 1000;
+
     // Hard cap on the tail response, so a 10 MB daily log file is never serialized all at
     // once. UI default is 200 lines.
     private const int MaxTailLines = 1000;
@@ -362,7 +366,6 @@ public class DiagnosticsController : ControllerBase
             var needle = q.ToLowerInvariant();
             query = query.Where(e => e.Message.ToLower().Contains(needle));
         }
-        query = query.OrderByDescending(e => e.Timestamp).ThenByDescending(e => e.Id);
 
         var ts = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss");
         var filename = $"nodepilot-support-events-{ts}.{(isNdjson ? "ndjson" : "csv")}";
@@ -377,7 +380,7 @@ public class DiagnosticsController : ControllerBase
         }
 
         var batch = 0;
-        await foreach (var row in query.AsAsyncEnumerable().WithCancellation(ct))
+        await foreach (var row in ReadPagesAsync(query, ct))
         {
             if (isNdjson)
             {
@@ -439,5 +442,25 @@ public class DiagnosticsController : ControllerBase
                 ("exported", batch)),
             ct);
     }
-}
 
+    /// <summary>
+    /// Reads the filtered rows newest first, one page at a time. The retrying execution strategies
+    /// buffer a whole query result in memory, so an unpaged query would load the full export.
+    /// </summary>
+    private static async IAsyncEnumerable<SupportEvent> ReadPagesAsync(
+        IQueryable<SupportEvent> filtered, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var next = filtered;
+        while (true)
+        {
+            var page = await next.OrderByDescending(e => e.Timestamp).ThenByDescending(e => e.Id)
+                .Take(ExportPageSize).ToListAsync(ct);
+            foreach (var row in page) yield return row;
+            if (page.Count < ExportPageSize) yield break;
+
+            var (ts, id) = (page[^1].Timestamp, page[^1].Id);
+            next = filtered.Where(e => e.Timestamp <= ts
+                && (e.Timestamp < ts || e.Id.CompareTo(id) < 0));
+        }
+    }
+}

@@ -798,6 +798,117 @@ public class NotificationDispatcherTests
         finally { conn.Dispose(); }
     }
 
+    [Theory]
+    [InlineData("ExecutionRunningLong", ExecutionStatus.Running)]
+    [InlineData("ExecutionQueuedLong", ExecutionStatus.Pending)]
+    public async Task RecoverPending_ExecutionFinishedMeanwhile_SendsTheOriginalEvent(string eventType, ExecutionStatus status)
+    {
+        var (db, factory, conn) = CreateEnv();
+        try
+        {
+            var executionId = Guid.NewGuid();
+            db.WorkflowExecutions.Add(new WorkflowExecution
+            {
+                Id = executionId, WorkflowId = SeedWorkflow(db), Status = status, StartedAt = DateTime.UtcNow.AddHours(-2),
+            });
+            await db.SaveChangesAsync();
+            SeedRule(db, eventType, Route(NotificationChannel.Email, "a@x"));
+            var email = new RecordingSink(NotificationChannel.Email) { Behavior = () => NotificationSendResult.Fail("smtp down") };
+            var clock = new ManualClock(DateTimeOffset.UtcNow);
+            var dispatcher = Build(factory, email);
+            dispatcher.Clock = clock;
+            await dispatcher.DispatchOnceAsync(TestContext.Current.CancellationToken);
+            await db.WorkflowExecutions.Where(e => e.Id == executionId).ExecuteUpdateAsync(s => s
+                .SetProperty(e => e.Status, ExecutionStatus.Succeeded).SetProperty(e => e.CompletedAt, DateTime.UtcNow));
+
+            email.Behavior = () => NotificationSendResult.Ok;
+            clock.Advance(TimeSpan.FromSeconds(31));
+            await dispatcher.DispatchOnceAsync(TestContext.Current.CancellationToken);
+
+            email.Sends.Should().HaveCount(2);
+            email.Sends[1].ctx.Should().Be(email.Sends[0].ctx);
+        }
+        finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoverPending_MachineReachableAgain_DescribesTheStoredObservation(bool hasStoredEvent)
+    {
+        var (db, factory, conn) = CreateEnv();
+        try
+        {
+            var machine = new ManagedMachine
+            {
+                Id = Guid.NewGuid(), Name = "SRV-A", Hostname = "srv-a",
+                IsReachable = false, LastConnectivityCheck = DateTime.UtcNow,
+            };
+            db.ManagedMachines.Add(machine);
+            db.NotificationRules.Add(new NotificationRule
+            {
+                Id = Guid.NewGuid(), Name = "machine-down", IsEnabled = true,
+                Kind = NotificationRuleKind.System, EventTypes = "SystemAlert", SystemSourceId = "machine-unreachable",
+                ScopeKind = NotificationScopeKind.Global,
+                FilterExpressionJson = SystemAlertConditions.Unary("reachable", "isFalse"),
+                Routes = [Route(NotificationChannel.Email, "a@x")],
+            });
+            await db.SaveChangesAsync();
+            var email = new RecordingSink(NotificationChannel.Email) { Behavior = () => NotificationSendResult.Fail("smtp down") };
+            var clock = new ManualClock(DateTimeOffset.UtcNow);
+            var dispatcher = new NotificationDispatcher(factory, new SingleNodeClusterStateProvider(), [email],
+                new SystemAlertCatalog([new MachineUnreachableSource()]), new ConfigurationBuilder().Build(),
+                NullLogger<NotificationDispatcher>.Instance, TestDatabaseAvailability.Available)
+            { Clock = clock };
+            await dispatcher.DispatchOnceAsync(TestContext.Current.CancellationToken);
+            await db.ManagedMachines.ExecuteUpdateAsync(s => s.SetProperty(m => m.IsReachable, true));
+            // An attempt from before the column existed has no stored event.
+            if (!hasStoredEvent)
+                await db.NotificationDeliveryAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.ContextJson, (string?)null));
+
+            email.Behavior = () => NotificationSendResult.Ok;
+            clock.Advance(TimeSpan.FromSeconds(31));
+            await dispatcher.DispatchOnceAsync(TestContext.Current.CancellationToken);
+
+            email.Sends.Should().HaveCount(2);
+            if (hasStoredEvent) email.Sends[1].ctx.Should().BeEquivalentTo(email.Sends[0].ctx);
+            email.Sends[1].ctx.Title.Should().Be(hasStoredEvent ? "Machine unreachable: SRV-A" : "Machine reachable: SRV-A");
+        }
+        finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DeliveryAttempt_KeepsTheEventOnlyWhilePending(bool delivered)
+    {
+        var (db, factory, conn) = CreateEnv();
+        try
+        {
+            SeedInitialization(db, DateTime.UtcNow.AddHours(-1));
+            SeedRule(db, "ExecutionFailed", Route(NotificationChannel.Email, "a@x"));
+            SeedExecution(db, SeedWorkflow(db), ExecutionStatus.Failed, DateTime.UtcNow);
+            var email = new RecordingSink(NotificationChannel.Email) { Behavior = () => NotificationSendResult.Fail("smtp down") };
+            var clock = new ManualClock(DateTimeOffset.UtcNow);
+            var dispatcher = Build(factory, email);
+            dispatcher.Clock = clock;
+            await dispatcher.DispatchOnceAsync(TestContext.Current.CancellationToken);
+            (await db.NotificationDeliveryAttempts.AsNoTracking().SingleAsync()).ContextJson.Should().NotBeNull();
+
+            if (delivered) email.Behavior = () => NotificationSendResult.Ok;
+            for (var pass = 0; pass < 4; pass++)
+            {
+                clock.Advance(TimeSpan.FromMinutes(31));
+                await dispatcher.DispatchOnceAsync(TestContext.Current.CancellationToken);
+            }
+
+            var attempt = await db.NotificationDeliveryAttempts.AsNoTracking().SingleAsync();
+            attempt.Status.Should().Be(delivered ? NotificationDeliveryStatus.Sent : NotificationDeliveryStatus.Failed);
+            attempt.ContextJson.Should().BeNull();
+        }
+        finally { await db.DisposeAsync(); await conn.DisposeAsync(); }
+    }
+
     [Fact]
     public async Task RecoverPending_BeforeBackoffElapsed_DoesNotRetry_ThenRetriesWhenDue()
     {
