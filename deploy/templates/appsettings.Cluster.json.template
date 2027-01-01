@@ -42,6 +42,7 @@
     "//9": "Clusters MUST use AES-GCM with a shared MasterKey covering both stores (Credentials + Secret-Globals).",
     "//10": "Master key: base64-encoded 32 bytes, IDENTICAL on every node. Never paste it into this file.",
     "//11": "Point MasterKeyFile at a file only the service account can read, or deliver the key through the Secrets__MasterKey env var. See docs/secrets-providers.md.",
+    "//12": "If MasterKeyFile is set and the file is missing, NodePilot fails to start even when Secrets__MasterKey is set, so remove the MasterKeyFile entry when using the environment variable.",
     "Provider": "AesGcm",
     "MasterKeyFile": "C:\\ProgramData\\NodePilot\\secrets\\aesgcm-masterkey.txt"
   },
