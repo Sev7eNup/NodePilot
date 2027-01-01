@@ -48,17 +48,16 @@
     "Packaging is the only consumer; nothing ships it at runtime."
   ],
   "//minimatch-security": [
-    "@electron/packager -> @electron/asar -> minimatch 10.x carries GHSA-g3hv-75wg-m249 (DoS via",
-    "globparts amplification), fixed only in minimatch 11. glob 13 inside asar needs minimatch 10,",
-    "so asar gets glob 14, which uses minimatch 11. asar only calls glob(dir, options), which glob 14",
-    "keeps. Packaging is the only consumer; nothing ships it at runtime."
+    "Electron's ASAR packager needs patched versions of glob and minimatch.",
+    "Remove these overrides once @electron/asar accepts glob 15 and minimatch 11.",
+    "Only the packaging tools use these dependencies."
   ],
   "overrides": {
     "@xmldom/xmldom": "0.9.12",
     "plist": "5.2.2",
     "@electron/asar": {
-      "glob": "14.0.7",
-      "minimatch": "11.0.10"
+      "glob": "15.0.21",
+      "minimatch": "11.0.33"
     }
   },
   "devDependencies": {
