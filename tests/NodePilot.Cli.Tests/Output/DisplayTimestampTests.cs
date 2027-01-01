@@ -7,26 +7,22 @@ namespace NodePilot.Cli.Tests.Output;
 
 public class DisplayTimestampTests
 {
+    private static readonly TimeZoneInfo UtcZone = TimeZoneInfo.Utc;
+
+    private static readonly TimeZoneInfo FixedPlusTwo = TimeZoneInfo.CreateCustomTimeZone(
+        id: "test-fixed-plus-two",
+        baseUtcOffset: TimeSpan.FromHours(2),
+        displayName: "UTC+02",
+        standardDisplayName: "UTC+02");
+
     [Fact]
     public void FormatUtcInstant_InNonUtcZone_ShowsLocalClockWithNumericOffset()
     {
-        var previousTz = Environment.GetEnvironmentVariable("TZ");
-        try
-        {
-            Environment.SetEnvironmentVariable("TZ", "Europe/Berlin");
-            TimeZoneInfo.ClearCachedData();
+        var utc = new DateTime(2026, 6, 15, 12, 30, 0, DateTimeKind.Utc);
+        var text = DisplayTimestamp.FormatUtcInstant(utc, FixedPlusTwo);
 
-            var utc = new DateTime(2026, 6, 15, 12, 30, 0, DateTimeKind.Utc);
-            var text = DisplayTimestamp.FormatUtcInstant(utc);
-
-            text.Should().Be("2026-06-15 14:30:00 +02:00");
-            text.Should().NotEndWith("Z");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("TZ", previousTz);
-            TimeZoneInfo.ClearCachedData();
-        }
+        text.Should().Be("2026-06-15 14:30:00 +02:00");
+        text.Should().NotEndWith("Z");
     }
 
     [Fact]
@@ -43,41 +39,24 @@ public class DisplayTimestampTests
     [Fact]
     public void FormatUtcInstant_UtcZone_ShowsZeroOffset()
     {
-        var previousTz = Environment.GetEnvironmentVariable("TZ");
-        try
-        {
-            Environment.SetEnvironmentVariable("TZ", "UTC");
-            TimeZoneInfo.ClearCachedData();
+        var utc = new DateTime(2026, 6, 15, 12, 30, 0, DateTimeKind.Utc);
+        DisplayTimestamp.FormatUtcInstant(utc, UtcZone).Should().Be("2026-06-15 12:30:00 +00:00");
+    }
 
-            var utc = new DateTime(2026, 6, 15, 12, 30, 0, DateTimeKind.Utc);
-            DisplayTimestamp.FormatUtcInstant(utc).Should().Be("2026-06-15 12:30:00 +00:00");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("TZ", previousTz);
-            TimeZoneInfo.ClearCachedData();
-        }
+    [Fact]
+    public void FormatUtcInstant_DefaultOverload_MatchesOperatorLocalZone()
+    {
+        var utc = new DateTime(2026, 6, 15, 12, 30, 0, DateTimeKind.Utc);
+        DisplayTimestamp.FormatUtcInstant(utc).Should().Be(DisplayTimestamp.FormatUtcInstant(utc, TimeZoneInfo.Local));
     }
 
     [Fact]
     public void LegacyToLocalUniversalFormat_WasMisleadingOutsideUtc()
     {
-        var previousTz = Environment.GetEnvironmentVariable("TZ");
-        try
-        {
-            Environment.SetEnvironmentVariable("TZ", "Europe/Berlin");
-            TimeZoneInfo.ClearCachedData();
+        var wallClock = new DateTime(2026, 6, 15, 14, 30, 0, DateTimeKind.Local);
+        var legacy = wallClock.ToString("u", CultureInfo.InvariantCulture);
 
-            var utc = new DateTime(2026, 6, 15, 12, 30, 0, DateTimeKind.Utc);
-            var legacy = utc.ToLocalTime().ToString("u", CultureInfo.InvariantCulture);
-
-            legacy.Should().EndWith("Z", "documents the regression the fix removes");
-            legacy.Should().Be("2026-06-15 14:30:00Z");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("TZ", previousTz);
-            TimeZoneInfo.ClearCachedData();
-        }
+        legacy.Should().EndWith("Z", "documents the regression the fix removes");
+        legacy.Should().Be("2026-06-15 14:30:00Z");
     }
 }
