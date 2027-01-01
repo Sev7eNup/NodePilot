@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodePilot.Core.Models;
@@ -247,5 +249,64 @@ public class MachineResolverTests
         resolved.Should().NotBeNull();
         resolved!.Id.Should().Be(machine.Id); // resolved to the registered row, not ad-hoc
         resolved.UseSsl.Should().BeTrue();
+    }
+
+    [Fact]
+    public void PurgeExpiredNegativeCache_RemovesStaleEntriesWithoutLookup()
+    {
+        MachineResolver.InvalidateCache();
+        const string host = "never-queried-again.contoso.local";
+        SetNegativeCacheExpiry(host, DateTime.UtcNow.AddSeconds(-5));
+        NegativeCacheCount().Should().Be(1);
+
+        MachineResolver.PurgeExpiredNegativeCache();
+
+        NegativeCacheCount().Should().Be(0,
+            "expired negative cache rows must be reclaimed without another resolve for that host");
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ExpiredNegativeCache_RemovesEntryAndHitsDatabase()
+    {
+        await using var db = TestDbContext.Create();
+        const string host = "later-registered.contoso.local";
+        var ct = TestContext.Current.CancellationToken;
+
+        var first = await MachineResolver.ResolveAsync(db, host, NullLogger.Instance, ct);
+        first!.Id.Should().Be(Guid.Empty);
+        NegativeCacheCount().Should().Be(1);
+
+        SetNegativeCacheExpiry(host, DateTime.UtcNow.AddSeconds(-1));
+
+        var machine = new ManagedMachine
+        {
+            Id = Guid.NewGuid(),
+            Name = host,
+            Hostname = host,
+            WinRmPort = 5986,
+            UseSsl = true,
+        };
+        db.ManagedMachines.Add(machine);
+        await db.SaveChangesAsync(ct);
+
+        var resolved = await MachineResolver.ResolveAsync(db, host, NullLogger.Instance, ct);
+
+        resolved.Should().NotBeNull();
+        resolved!.Id.Should().Be(machine.Id, "an expired negative entry must not block a fresh DB lookup");
+        NegativeCacheCount().Should().Be(0,
+            "expired negative entries must be removed and a registered hit must not leave stale cache rows");
+    }
+
+    private static int NegativeCacheCount()
+    {
+        var field = typeof(MachineResolver).GetField("_adHocCache", BindingFlags.NonPublic | BindingFlags.Static)!;
+        return ((ConcurrentDictionary<string, DateTime>)field.GetValue(null)!).Count;
+    }
+
+    private static void SetNegativeCacheExpiry(string key, DateTime expiresUtc)
+    {
+        var field = typeof(MachineResolver).GetField("_adHocCache", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var cache = (ConcurrentDictionary<string, DateTime>)field.GetValue(null)!;
+        cache[key] = expiresUtc;
     }
 }

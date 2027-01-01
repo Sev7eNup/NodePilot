@@ -17,6 +17,14 @@ internal static class MachineResolver
     private static readonly ConcurrentDictionary<string, DateTime> _adHocCache =
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan AdHocCacheTtl = TimeSpan.FromSeconds(30);
+    private static readonly Timer NegativeCacheSweeper = new(_ => PurgeExpiredNegativeCache());
+
+    static MachineResolver()
+    {
+        // Expire negative lookups even when the same hostname is not queried again.
+        var sweepSeconds = Math.Max(5, (int)AdHocCacheTtl.TotalSeconds / 2);
+        NegativeCacheSweeper.Change(TimeSpan.FromSeconds(sweepSeconds), TimeSpan.FromSeconds(sweepSeconds));
+    }
 
     /// <summary>
     /// Resolves a raw target machine value to a <see cref="ManagedMachine"/> instance.
@@ -35,8 +43,12 @@ internal static class MachineResolver
         // Skip the DB roundtrip entirely when we recently confirmed this string maps to
         // no registered machine. The resulting ad-hoc machine is purely synthesized from
         // the hostname, so there's nothing to refresh from the database.
-        if (_adHocCache.TryGetValue(resolved, out var expires) && expires > DateTime.UtcNow)
-            return AdHoc(resolved);
+        if (_adHocCache.TryGetValue(resolved, out var expires))
+        {
+            if (expires > DateTime.UtcNow)
+                return AdHoc(resolved);
+            _adHocCache.TryRemove(resolved, out _);
+        }
 
         // Direct GUID lookup
         if (Guid.TryParse(resolved, out var guid))
@@ -86,6 +98,16 @@ internal static class MachineResolver
     /// the API so the next workflow step picks it up without waiting for the TTL.
     /// </summary>
     internal static void InvalidateCache() => _adHocCache.Clear();
+
+    internal static void PurgeExpiredNegativeCache()
+    {
+        var now = DateTime.UtcNow;
+        foreach (var (key, expires) in _adHocCache)
+        {
+            if (expires <= now)
+                _adHocCache.TryRemove(key, out _);
+        }
+    }
 }
 
 /// <summary>A target text that matches several registered machines; the step fails without running.</summary>
