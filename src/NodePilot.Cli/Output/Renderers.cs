@@ -50,7 +50,7 @@ public static class Renderers
         grid.AddRow("Activities", w.ActivityCount.ToString());
         grid.AddRow("Lock", string.IsNullOrEmpty(w.CheckedOutByUserName) ? "-" : $"[yellow]{w.CheckedOutByUserName}[/] @ {w.CheckedOutAt:u}");
         grid.AddRow("Max Concurrent", w.MaxConcurrentExecutions?.ToString() ?? "unlimited");
-        grid.AddRow("Updated", w.UpdatedAt.ToLocalTime().ToString("u"));
+        grid.AddRow("Updated", DisplayTimestamp.FormatUtcInstant(w.UpdatedAt));
         grid.AddRow("Updated By", w.UpdatedBy ?? "-");
         if (w.LastExecution is not null)
             grid.AddRow("Last Exec", $"{StatusMarkup(w.LastExecution.Status)} {w.LastExecution.StartedAt.ToLocalTime():g} ({w.LastExecution.DurationMs}ms)");
@@ -88,8 +88,8 @@ public static class Renderers
         grid.AddRow("Id", e.Id.ToString());
         grid.AddRow("Workflow", e.WorkflowId.ToString());
         grid.AddRow("Status", StatusMarkup(e.Status));
-        grid.AddRow("Started", e.StartedAt.ToLocalTime().ToString("u"));
-        grid.AddRow("Completed", e.CompletedAt?.ToLocalTime().ToString("u") ?? "-");
+        grid.AddRow("Started", DisplayTimestamp.FormatUtcInstant(e.StartedAt));
+        grid.AddRow("Completed", e.CompletedAt is { } completed ? DisplayTimestamp.FormatUtcInstant(completed) : "-");
         grid.AddRow("Triggered By", e.TriggeredBy ?? "-");
         if (!string.IsNullOrEmpty(e.ErrorMessage)) grid.AddRow("Error", Markup.Escape(e.ErrorMessage));
         if (!string.IsNullOrEmpty(e.TraceId)) grid.AddRow("Trace", e.TraceId);
@@ -143,7 +143,7 @@ public static class Renderers
                 ? a.Username
                 : (a.UserId is null ? "-" : ShortGuid(a.UserId.Value));
             table.AddRow(
-                a.Timestamp.ToLocalTime().ToString("u"),
+                DisplayTimestamp.FormatUtcInstant(a.Timestamp),
                 Markup.Escape(a.Action),
                 Markup.Escape(user),
                 Markup.Escape(a.IpAddress ?? "-"),
@@ -171,7 +171,7 @@ public static class Renderers
             table.AddRow(
                 v.Version.ToString(),
                 Markup.Escape(v.Name),
-                v.CreatedAt.ToLocalTime().ToString("u"),
+                DisplayTimestamp.FormatUtcInstant(v.CreatedAt),
                 v.CreatedBy ?? "-",
                 Markup.Escape(v.ChangeNote ?? "-"),
                 v.IsCurrent ? "[green]*[/]" : "");
@@ -185,7 +185,7 @@ public static class Renderers
         grid.AddRow("Version", v.Version.ToString());
         grid.AddRow("Name", Markup.Escape(v.Name));
         grid.AddRow("Description", Markup.Escape(v.Description ?? ""));
-        grid.AddRow("Created", v.CreatedAt.ToLocalTime().ToString("u"));
+        grid.AddRow("Created", DisplayTimestamp.FormatUtcInstant(v.CreatedAt));
         grid.AddRow("Author", v.CreatedBy ?? "-");
         grid.AddRow("Note", Markup.Escape(v.ChangeNote ?? "-"));
         grid.AddRow("Current", v.IsCurrent ? "[green]yes[/]" : "no");
@@ -228,7 +228,7 @@ public static class Renderers
         grid.AddRow("Reachable", m.IsReachable ? "[green]yes[/]" : "[red]no[/]");
         grid.AddRow("Default Credential", m.DefaultCredentialId?.ToString() ?? "-");
         grid.AddRow("Tags", Markup.Escape(m.Tags ?? "-"));
-        grid.AddRow("Last Check", m.LastConnectivityCheck?.ToLocalTime().ToString("u") ?? "-");
+        grid.AddRow("Last Check", m.LastConnectivityCheck is { } lastCheck ? DisplayTimestamp.FormatUtcInstant(lastCheck) : "-");
         console.Write(grid);
     }
 
@@ -482,7 +482,7 @@ public static class Renderers
                 Markup.Escape(u.Username),
                 Markup.Escape(u.Role),
                 u.IsActive ? "[green]yes[/]" : "[grey]no[/]",
-                u.CreatedAt.ToLocalTime().ToString("u"));
+                DisplayTimestamp.FormatUtcInstant(u.CreatedAt));
         }
         console.Write(table);
     }

@@ -101,7 +101,7 @@ public sealed class WorkflowCoverageCommand : BaseCommand<WorkflowCoverageSettin
             hdr.AddRow("Workflow", $"{Markup.Escape(w.Name)} ({value.WorkflowId})");
             hdr.AddRow("Window", $"{value.WindowDays} days");
             hdr.AddRow("Total Executions", value.TotalExecutions.ToString());
-            hdr.AddRow("Oldest in Window", value.OldestExecutionInWindow?.ToLocalTime().ToString("u") ?? "-");
+            hdr.AddRow("Oldest in Window", value.OldestExecutionInWindow is { } oldest ? DisplayTimestamp.FormatUtcInstant(oldest) : "-");
             console.Write(hdr);
 
             if (value.Nodes.Count == 0)

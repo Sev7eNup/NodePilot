@@ -75,7 +75,8 @@ public sealed class ObservabilityQueryCommand : BaseCommand<ObservabilityQuerySe
                 string val = "-", at = "-";
                 if (row.TryGetProperty("value", out var pair) && pair.ValueKind == JsonValueKind.Array && pair.GetArrayLength() == 2)
                 {
-                    if (pair[0].TryGetDouble(out var ts)) at = DateTimeOffset.FromUnixTimeMilliseconds((long)(ts * 1000)).ToLocalTime().ToString("u");
+                    if (pair[0].TryGetDouble(out var ts))
+                        at = DisplayTimestamp.FormatUtcInstant(DateTimeOffset.FromUnixTimeMilliseconds((long)(ts * 1000)));
                     val = pair[1].GetString() ?? "-";
                 }
                 t.AddRow(Markup.Escape(labels), Markup.Escape(val), Markup.Escape(at));
