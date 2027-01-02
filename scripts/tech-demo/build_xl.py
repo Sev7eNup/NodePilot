@@ -189,7 +189,7 @@ N("r04-wmi-os", 2460, 60, "wmiQuery: Win32_OperatingSystem", "wmiQuery",
   config={"className": "Win32_OperatingSystem", "namespace": "root\\cimv2", "timeoutSeconds": 30})
 N("r05-prog-cmd", 2460, 240, "startProgram: cmd /c echo", "startProgram",
   targetMachineId="localhost",
-  config={"filePath": "C:\Windows\System32\cmd.exe",
+  config={"filePath": r"C:\Windows\System32\cmd.exe",
           "arguments": "/c echo Hello from {{host.param.userName}}@{{host.param.hostName}}",
           "waitForExit": True, "timeoutSeconds": 30, "successExitCodes": "0",
           "retry": {"maxAttempts": 3, "backoff": "linear", "initialDelayMs": 1000, "maxDelayMs": 5000}})
@@ -217,7 +217,7 @@ N("r10-wmi-cpu", 3180, 60, "wmiQuery: Win32_Processor", "wmiQuery",
   config={"className": "Win32_Processor", "namespace": "root\\cimv2", "timeoutSeconds": 30})
 N("r11-prog-ps", 3180, 240, "startProgram: powershell -c", "startProgram",
   targetMachineId="localhost",
-  config={"filePath": "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+  config={"filePath": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
           "arguments": "-NoProfile -Command \"Write-Output 'ps-ok'\"",
           "waitForExit": True, "timeoutSeconds": 30, "successExitCodes": "0"})
 N("r12-wmi-disk", 3180, 420, "wmiQuery: Win32_LogicalDisk", "wmiQuery",

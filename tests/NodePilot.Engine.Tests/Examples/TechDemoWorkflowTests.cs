@@ -33,6 +33,26 @@ public class TechDemoWorkflowTests
         programs.Should().OnlyContain(path => Path.IsPathFullyQualified(path!));
     }
 
+    [Theory]
+    [InlineData("main.json")]
+    [InlineData("child.json")]
+    [InlineData("planar.json")]
+    [InlineData("xl.json")]
+    public async Task StartProgramPaths_ContainNoControlCharacters(string file)
+    {
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(
+            Path.Combine(RepositoryRoot(), "scripts", "tech-demo", file),
+            TestContext.Current.CancellationToken));
+
+        // A backslash escape such as \v in the generator's Python source turns into a control
+        // character, which leaves a path that no longer exists on the target machine.
+        var programs = document.RootElement.GetProperty("nodes").EnumerateArray()
+            .Select(node => node.GetProperty("data"))
+            .Where(data => data.GetProperty("activityType").GetString() == "startProgram")
+            .Select(data => data.GetProperty("config").GetProperty("filePath").GetString());
+        programs.Should().OnlyContain(path => path!.All(c => !char.IsControl(c)));
+    }
+
     private static string RepositoryRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
