@@ -239,7 +239,6 @@ html:is([data-skin="light-minimal"], [data-skin="dark-minimal"]) {
   /* Legacy solid-blue CTAs carry text-white; the pale dark accent needs dark ink. */
   & .np-shell :is(.bg-blue-600, .bg-blue-700),
   & .bg-primary.text-white { color: var(--np-min-on-accent); background-image: none; }
-  & .bg-error.text-white { color: var(--color-on-error); }
   & .np-ai-create { background: var(--np-min-panel); color: var(--np-min-accent); outline: 1px solid var(--np-min-control); outline-offset: -1px; }
   & .np-ai-create:hover:not(:disabled) { background: var(--np-min-accent-soft); }
 

@@ -46,7 +46,7 @@ export function ConfirmHost() {
           autoFocus
           onClick={() => settle(true)}
           className={`rounded-lg px-3.5 py-1.5 text-sm font-medium hover:opacity-90 ${
-            pending.danger ? 'bg-error text-white' : 'bg-primary text-on-primary'
+            pending.danger ? 'bg-error text-on-error' : 'bg-primary text-on-primary'
           }`}
         >
           {pending.confirmLabel ?? t('common:ok')}

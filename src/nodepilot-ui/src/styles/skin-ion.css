@@ -202,7 +202,6 @@ html.dark[data-skin="dark-ion"] {
     background: linear-gradient(115deg, #d0faff, #8bedff 48%, #74d1ff);
     color: var(--np-ion-on-accent);
   }
-  & .bg-error.text-white { color: var(--color-on-error); }
   & .np-ai-create { background: linear-gradient(115deg, #163c50, #262340); color: var(--np-ion-accent); outline: 1px solid var(--np-ion-control); outline-offset: -1px; }
   & .np-ai-create:hover:not(:disabled) { background: var(--np-ion-accent-soft); }
   & :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--np-ion-accent); outline-offset: 2px; }
